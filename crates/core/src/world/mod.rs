@@ -168,7 +168,7 @@ impl World {
             FocusRequest::Focused => {
                 if let Some(window) = self.focused_window() {
                     // A window that has the native focus already sends no new report.
-                    self.awaited_focus = Some(window).filter(|_| self.native_focus != Some(window));
+                    self.awaited_focus = (self.native_focus != Some(window)).then_some(window);
                     effects.push(Effect::Focus(window));
                 }
             }
