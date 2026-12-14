@@ -96,6 +96,10 @@ pub struct FakeState {
     /// How often `Desktop::flush` was called, and what it answers.
     pub flushes: usize,
     pub flush_fails: bool,
+    /// A file to read at every `set_frame`, and what it held each time (`None` when
+    /// it did not exist). Shows what a crash right after the call would leave on disk.
+    pub watched_file: Option<PathBuf>,
+    pub watched_contents: Vec<Option<String>>,
 }
 
 /// A platform that records calls. Clones share one state, so a test keeps a handle
@@ -118,6 +122,8 @@ impl FakePlatform {
             sweep_reasons: Vec::new(),
             flushes: 0,
             flush_fails: false,
+            watched_file: None,
+            watched_contents: Vec::new(),
         })))
     }
 
@@ -145,7 +151,12 @@ impl FakePlatform {
 impl Platform for FakePlatform {
     fn set_frame(&mut self, window: WindowId, frame: Rect) -> Result<(), PlatformError> {
         self.check(window)?;
-        self.state().calls.push(Call::SetFrame(window.0, frame));
+        let mut state = self.state();
+        state.calls.push(Call::SetFrame(window.0, frame));
+        if let Some(path) = &state.watched_file {
+            let content = fs::read_to_string(path).ok();
+            state.watched_contents.push(content);
+        }
         Ok(())
     }
 

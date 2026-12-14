@@ -103,7 +103,10 @@ impl StateFile {
     }
 
     /// Writes the frames: to a temporary file in the same directory first, then renamed
-    /// over the state file, so a crash never leaves half a file.
+    /// over the state file, so a crash of the daemon never leaves half a file. The file
+    /// is not synced to the disk: it only has to outlive this process, not the system,
+    /// since no window outlives the system either, and the daemon writes it on the main
+    /// thread before it parks a window.
     ///
     /// # Errors
     ///
@@ -135,7 +138,6 @@ impl StateFile {
         let mut file = File::create(&temp)?;
         file.write_all(bytes)?;
         file.write_all(b"\n")?;
-        file.sync_all()?;
         drop(file);
         fs::rename(&temp, &self.path)
     }

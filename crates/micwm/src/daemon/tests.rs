@@ -222,6 +222,45 @@ fn a_workspace_switch_parks_and_saves_then_restores_and_removes_the_file() {
 }
 
 #[test]
+fn the_state_file_holds_a_window_whenever_a_write_can_leave_it_parked() {
+    let mut rig = Rig::with_windows(1);
+    let path = rig.state_file().path().to_path_buf();
+    rig.platform.state().watched_file = Some(path);
+    let on_disk = |rig: &Rig| std::mem::take(&mut rig.platform.state().watched_contents);
+    let holds_window_1 = |content: &Option<String>| {
+        content
+            .as_ref()
+            .is_some_and(|text| text.contains("\"window\":1,"))
+    };
+
+    // A crash right after the parking write must find the frame on disk.
+    rig.ok("workspace 2");
+    let seen = on_disk(&rig);
+    assert_eq!(seen.len(), 1);
+    assert!(holds_window_1(&seen[0]), "{seen:?}");
+
+    // A crash right after the write that brings it back must still find it: the
+    // write may not have been carried out yet.
+    rig.ok("workspace 1");
+    let seen = on_disk(&rig);
+    assert_eq!(seen.len(), 1);
+    assert!(holds_window_1(&seen[0]), "{seen:?}");
+    assert_eq!(rig.saved(), None);
+}
+
+#[test]
+fn frames_that_were_not_confirmed_at_stop_stay_in_the_state_file() {
+    let mut rig = Rig::with_windows(2);
+    rig.ok("workspace 2");
+    rig.platform.take_calls();
+    // The platform took the writes, but an app did not carry them out in time.
+    rig.platform.state().flush_fails = true;
+    rig.daemon.shutdown();
+    assert_eq!(rig.frames_set(), vec![(1, LEFT), (2, RIGHT)]);
+    assert_eq!(rig.saved(), Some(vec![(1, LEFT), (2, RIGHT)]));
+}
+
+#[test]
 fn windows_coming_on_screen_are_written_before_the_ones_being_parked() {
     let mut rig = Rig::with_windows(1);
     rig.ok("workspace 2");
@@ -490,6 +529,30 @@ fn a_platform_that_sweeps_in_the_background_is_asked_and_not_waited_for() {
     // The list arrives later, as an input.
     rig.input(Input::Sweep(vec![info(1, "com.example.app")]));
     assert_eq!(rig.platform.take_calls(), vec![Call::SetFrame(1, FULL)]);
+}
+
+#[test]
+fn a_floating_window_of_a_crashed_run_returns_to_its_own_frame() {
+    let dir = TempDir::new();
+    save_state(&dir, &[(1, LEFT)]);
+    let platform = FakePlatform::new();
+    platform.state().background_sweeps = true;
+    platform.state().missing.insert(1);
+    let mut rig = Rig::build(FakeConfig::new(Config::default()), platform, dir);
+    rig.daemon.start();
+
+    // The platform finds the window where the crashed run parked it, first on its
+    // own and then in the list of all windows.
+    let stranded = WindowInfo {
+        frame: parked(LEFT),
+        ..floating(1, "a")
+    };
+    rig.platform.state().missing.clear();
+    rig.input(Input::WindowAppeared(stranded.clone()));
+    assert_eq!(rig.platform.take_calls(), vec![]);
+    rig.input(Input::Sweep(vec![stranded]));
+    assert_eq!(rig.platform.take_calls(), vec![Call::SetFrame(1, LEFT)]);
+    assert_eq!(rig.saved(), None);
 }
 
 #[test]

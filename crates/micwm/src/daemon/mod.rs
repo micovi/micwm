@@ -75,6 +75,9 @@ pub struct Daemon<P: Desktop> {
     saved: Frames,
     /// Frames from a previous run that could not be written back yet.
     unrecovered: Frames,
+    /// Frames from a previous run, until the first list of all windows was handled.
+    /// The platform may still describe these windows at the parking corner.
+    recovering: Frames,
     parents: Box<dyn ParentLookup>,
     phase: Phase,
 }
@@ -114,6 +117,7 @@ impl<P: Desktop> Daemon<P> {
             state: StateFile::new(options.state_path),
             saved: Frames::new(),
             unrecovered: Frames::new(),
+            recovering: Frames::new(),
             parents: Box::new(ProcParents),
             phase: Phase::Running,
         };
@@ -193,9 +197,6 @@ impl<P: Desktop> Daemon<P> {
         self.phase = Phase::Stopped;
         log::info("stopping: putting parked windows back on screen");
         self.restore_parked();
-        if !self.platform.flush(FLUSH_TIMEOUT) {
-            log::warn("some windows did not confirm their frame before the deadline");
-        }
         self.hotkeys.clear();
         self.subscribers.clear();
     }
@@ -234,9 +235,11 @@ impl<P: Desktop> Daemon<P> {
     }
 
     /// Applies an input to the model, carries out the effects, and brings hotkeys and
-    /// the state file in line with the new state.
+    /// the state file in line with the new state. The state file learns about windows
+    /// that are about to be parked before the first frame is written.
     fn apply(&mut self, input: Input) -> Result<(), Error> {
         let effects = self.world.apply(input)?;
+        self.persist_ahead();
         self.perform(effects);
         self.hotkeys.sync(&self.world);
         self.persist();
@@ -246,11 +249,17 @@ impl<P: Desktop> Daemon<P> {
     /// Handles what the window system reported. A list of all windows is also the
     /// moment to retry frames a crashed run left behind: the platform now knows its
     /// windows, which it may not have at start (no permission yet, or a slow app).
-    fn platform_input(&mut self, input: Input) {
-        match &input {
-            Input::Sweep(_) => self.retry_recovery(),
-            Input::WindowAppeared(_)
-            | Input::WindowGone(_)
+    fn platform_input(&mut self, mut input: Input) {
+        match &mut input {
+            Input::Sweep(windows) => {
+                self.retry_recovery();
+                for window in windows {
+                    self.describe_recovered(window);
+                }
+                self.recovering.clear();
+            }
+            Input::WindowAppeared(window) => self.describe_recovered(window),
+            Input::WindowGone(_)
             | Input::WindowFocused(_)
             | Input::NativeStateChanged { .. }
             | Input::FrameObserved { .. }

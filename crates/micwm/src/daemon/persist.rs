@@ -1,8 +1,8 @@
 //! Parked frames on disk: saving them, and putting windows back on screen.
 
-use micwm_core::PlatformError;
+use micwm_core::{PlatformError, WindowInfo};
 
-use super::Daemon;
+use super::{Daemon, FLUSH_TIMEOUT};
 use crate::log;
 use crate::seams::Desktop;
 use crate::state_file::Frames;
@@ -16,10 +16,24 @@ impl<P: Desktop> Daemon<P> {
         frames
     }
 
+    /// Adds what the model wants parked to the state file before any frame is written,
+    /// and drops nothing yet: a window on its way back on screen stays in the file
+    /// until its frame was requested. A crash between the two leaves a frame too many,
+    /// which only costs a write at the next start.
+    pub(super) fn persist_ahead(&mut self) {
+        let mut frames = self.saved.clone();
+        frames.extend(self.frames_to_keep());
+        self.save(frames);
+    }
+
     /// Brings the state file in line with the model. The file exists only while there
     /// is something to put back.
     pub(super) fn persist(&mut self) {
         let frames = self.frames_to_keep();
+        self.save(frames);
+    }
+
+    fn save(&mut self, frames: Frames) {
         if frames == self.saved {
             return;
         }
@@ -46,7 +60,17 @@ impl<P: Desktop> Daemon<P> {
             }
         };
         self.saved.clone_from(&frames);
+        self.recovering.clone_from(&frames);
         self.unrecovered = self.write_frames(frames, Unknown::Keep);
+    }
+
+    /// Gives a window that is being recovered the frame it is written back to. Until
+    /// that write was carried out the platform still describes it at the parking
+    /// corner, and the model would take that for the place the user gave it.
+    pub(super) fn describe_recovered(&self, window: &mut WindowInfo) {
+        if let Some(frame) = self.recovering.get(&window.id) {
+            window.frame = *frame;
+        }
     }
 
     /// Tries the frames that [`Daemon::recover`] could not write once more. Called
@@ -60,11 +84,20 @@ impl<P: Desktop> Daemon<P> {
         self.unrecovered = self.write_frames(frames, Unknown::Forget);
     }
 
-    /// Puts every parked window back on screen and settles the state file: deleted
-    /// when all writes were accepted, otherwise reduced to the windows still off screen.
+    /// Puts every parked window back on screen, waits for the platform to carry the
+    /// writes out, and settles the state file: deleted when every write was carried
+    /// out, otherwise reduced to the windows that may still be off screen. When the
+    /// platform did not finish in time nobody knows which those are, so all stay.
     pub(super) fn restore_parked(&mut self) {
         let frames = self.frames_to_keep();
-        self.unrecovered = self.write_frames(frames, Unknown::Forget);
+        self.unrecovered = self.write_frames(frames.clone(), Unknown::Forget);
+        if !self.platform.flush(FLUSH_TIMEOUT) {
+            log::warn(
+                "some windows did not confirm their frame before the deadline; \
+                 the next start puts them back",
+            );
+            self.unrecovered = frames;
+        }
         let result = if self.unrecovered.is_empty() {
             self.state.remove()
         } else {
