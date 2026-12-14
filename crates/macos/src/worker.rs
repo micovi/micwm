@@ -181,9 +181,10 @@ impl Worker {
             self.note(error);
         }
         if initial_scan {
-            self.relist(Depth::All);
+            appkit::with_pool(|| self.relist(Depth::All));
         }
-        while self.turn(rx) == Flow::Continue {}
+        // One pool per round, so nothing autoreleased outlives the round it was made in.
+        while appkit::with_pool(|| self.turn(rx)) == Flow::Continue {}
         self.observer = None;
         source.invalidate();
     }

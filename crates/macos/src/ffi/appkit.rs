@@ -3,7 +3,7 @@
 use std::ptr::NonNull;
 
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{
@@ -65,7 +65,17 @@ pub fn frontmost_app() -> Option<AppInfo> {
     Some(describe(&app))
 }
 
+/// Runs `work` inside an autorelease pool. Threads that are not run by `AppKit` have
+/// none, and system frameworks autorelease objects behind C calls too; without a
+/// pool those objects pile up until the thread ends.
+pub fn with_pool<T>(work: impl FnOnce() -> T) -> T {
+    autoreleasepool(|_| work())
+}
+
 /// Brings an app to the front. Returns whether the request was accepted.
+///
+/// May be called from any thread: `NSRunningApplication` is documented as thread
+/// safe. Off the main thread, call it inside [`with_pool`].
 pub fn activate(pid: i32) -> bool {
     let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
         return false;
