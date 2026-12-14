@@ -93,8 +93,35 @@ pub struct Shared {
     pub own_pid: i32,
 }
 
+impl Shared {
+    /// Changes the registry and sends the input that tells the daemon about the
+    /// change, as one step. A sweep takes its snapshot and is sent under the same
+    /// lock ([`Shared::send_sweep`]), so the daemon never gets a sweep that is older
+    /// than an input it was sent before: such a sweep would drop a window that just
+    /// appeared or bring back one that just went away.
+    pub fn publish(&self, change: impl FnOnce(&mut Registry), input: Input) {
+        let mut registry = lock(&self.registry);
+        change(&mut registry);
+        // Sending never blocks: the channel is unbounded and the wake only signals.
+        self.sink.send(input);
+    }
+
+    /// Sends everything known as one [`Input::Sweep`].
+    pub fn send_sweep(&self) {
+        let registry = lock(&self.registry);
+        self.sink.send(Input::Sweep(registry.all()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, AtomicI32};
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+
+    use micwm_core::{Pid, Rect, WindowId, WindowInfo, WindowKind};
+
     use super::*;
     use crate::ax_error::AxFailure;
 
@@ -111,6 +138,95 @@ mod tests {
                 failures: 1
             }
         );
+    }
+
+    fn shared(tx: Sender<Input>) -> Shared {
+        Shared {
+            sink: Sink::new(tx, Waker::detached().unwrap()),
+            registry: Mutex::new(Registry::new()),
+            apps: Mutex::new(HashMap::new()),
+            frontmost: AtomicI32::new(0),
+            active: AtomicBool::new(false),
+            locked: AtomicBool::new(false),
+            exceptions: Vec::new(),
+            counters: Counters::default(),
+            own_pid: 0,
+        }
+    }
+
+    fn window(id: u32) -> WindowInfo {
+        WindowInfo {
+            id: WindowId(id),
+            pid: Pid(1),
+            app_id: "a".to_owned(),
+            title: String::new(),
+            frame: Rect::new(0, 0, 10, 10),
+            kind: WindowKind::Tiled,
+        }
+    }
+
+    /// Applies the inputs in order, as the daemon does, and counts the sweeps that
+    /// disagree with what the inputs before them said.
+    fn stale_sweeps(inputs: impl Iterator<Item = Input>) -> usize {
+        let mut known = BTreeSet::new();
+        let mut stale = 0;
+        for input in inputs {
+            match input {
+                Input::WindowAppeared(info) => {
+                    known.insert(info.id);
+                }
+                Input::WindowGone(id) => {
+                    known.remove(&id);
+                }
+                Input::Sweep(windows) => {
+                    let swept: BTreeSet<WindowId> = windows.iter().map(|info| info.id).collect();
+                    if swept != known {
+                        stale += 1;
+                    }
+                    known = swept;
+                }
+                _ => {}
+            }
+        }
+        stale
+    }
+
+    #[test]
+    fn a_sweep_is_never_older_than_the_inputs_sent_before_it() {
+        let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(shared(tx));
+        let mut threads = Vec::new();
+        for app in 0..4u32 {
+            let shared = Arc::clone(&shared);
+            threads.push(thread::spawn(move || {
+                for round in 0..2_000u32 {
+                    let id = app * 1000 + round % 7;
+                    let info = window(id);
+                    shared.publish(
+                        |registry| registry.upsert(info.clone()),
+                        Input::WindowAppeared(info.clone()),
+                    );
+                    if round % 3 == 0 {
+                        shared.publish(
+                            |registry| {
+                                registry.remove(WindowId(id));
+                            },
+                            Input::WindowGone(WindowId(id)),
+                        );
+                    }
+                }
+            }));
+        }
+        let sweeper = Arc::clone(&shared);
+        threads.push(thread::spawn(move || {
+            for _ in 0..2_000 {
+                sweeper.send_sweep();
+            }
+        }));
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(stale_sweeps(rx.try_iter()), 0);
     }
 
     #[test]

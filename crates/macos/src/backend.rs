@@ -350,11 +350,16 @@ fn wait_for(rx: &Receiver<()>, count: usize, timeout: Duration) -> bool {
 /// Has every app describe its windows, then lists everything known. An app that does
 /// not answer in time keeps its last known windows in the list.
 fn collect_sweep(shared: &Arc<Shared>) -> Vec<WindowInfo> {
+    ask_all_to_scan(shared);
+    lock(&shared.registry).all()
+}
+
+/// Has every app describe its windows and waits for them, at most the deadline.
+fn ask_all_to_scan(shared: &Arc<Shared>) {
     let (tx, rx) = mpsc::channel();
     let waiting = ask_all(shared, || Request::Scan(Some(tx.clone())));
     drop(tx);
     let _ = wait_for(&rx, waiting, SWEEP_DEADLINE);
-    lock(&shared.registry).all()
 }
 
 fn request_sweep(shared: &Arc<Shared>) {
@@ -362,8 +367,8 @@ fn request_sweep(shared: &Arc<Shared>) {
     let spawned = thread::Builder::new()
         .name("micwm-sweep".to_owned())
         .spawn(move || {
-            let windows = collect_sweep(&shared);
-            shared.sink.send(Input::Sweep(windows));
+            ask_all_to_scan(&shared);
+            shared.send_sweep();
             report_focus(&shared);
         });
     drop(spawned);

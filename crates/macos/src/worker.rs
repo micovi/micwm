@@ -368,14 +368,16 @@ impl Worker {
 
     fn report_description(&self, before: Option<&WindowInfo>, info: &WindowInfo) {
         if before.is_none_or(|before| differs_beyond_frame(before, info)) {
-            lock(&self.shared.registry).upsert(info.clone());
-            self.send(Input::WindowAppeared(info.clone()));
+            self.shared.publish(
+                |registry| registry.upsert(info.clone()),
+                Input::WindowAppeared(info.clone()),
+            );
         } else if before.is_some_and(|before| before.frame != info.frame) {
-            lock(&self.shared.registry).set_frame(info.id, info.frame);
-            self.send(Input::FrameObserved {
-                id: info.id,
-                frame: info.frame,
-            });
+            let (id, frame) = (info.id, info.frame);
+            self.shared.publish(
+                |registry| registry.set_frame(id, frame),
+                Input::FrameObserved { id, frame },
+            );
         }
     }
 
@@ -496,8 +498,12 @@ impl Worker {
             return;
         }
         lock(&self.writes).cancel(id);
-        lock(&self.shared.registry).remove(id);
-        self.send(Input::WindowGone(id));
+        self.shared.publish(
+            |registry| {
+                registry.remove(id);
+            },
+            Input::WindowGone(id),
+        );
     }
 
     fn forget_all(&mut self) {
@@ -619,8 +625,10 @@ impl Worker {
             return;
         }
         tracked.info.frame = frame;
-        lock(&self.shared.registry).set_frame(id, frame);
-        self.send(Input::FrameObserved { id, frame });
+        self.shared.publish(
+            |registry| registry.set_frame(id, frame),
+            Input::FrameObserved { id, frame },
+        );
     }
 
     // Effects

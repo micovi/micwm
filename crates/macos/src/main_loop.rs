@@ -34,6 +34,20 @@ impl Waker {
     }
 }
 
+#[cfg(test)]
+impl Waker {
+    /// A waker on the calling thread's run loop that runs nothing, for tests of code
+    /// that sends inputs.
+    pub(crate) fn detached() -> Option<Self> {
+        extern "C-unwind" fn nothing(_info: *mut c_void) {}
+        let source = WakeSource::install(nothing)?;
+        Some(Self(Arc::new(WakerInner {
+            source,
+            stop: AtomicBool::new(false),
+        })))
+    }
+}
+
 impl std::fmt::Debug for Waker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Waker").finish_non_exhaustive()
