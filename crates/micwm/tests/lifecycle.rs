@@ -204,8 +204,8 @@ mod lifecycle {
     }
 
     #[test]
-    fn sigterm_and_sigint_stop_the_daemon_cleanly() {
-        for signal in ["-TERM", "-INT"] {
+    fn sigterm_sigint_and_sighup_stop_the_daemon_cleanly() {
+        for signal in ["-TERM", "-INT", "-HUP"] {
             let mut daemon = Daemon::start();
             daemon.ok(&["server", "status"]);
             let pid = daemon.child.id().to_string();

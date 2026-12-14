@@ -26,6 +26,7 @@ impl World {
             Command::Workspace(name) => {
                 let id = self.ensure_workspace(&name, out);
                 if id != self.monitor.visible {
+                    self.assume_native_focus();
                     self.show(id, out);
                     self.focus_moved(id, Request::Ours, out);
                 }
@@ -231,6 +232,7 @@ impl World {
         if to == from {
             return Ok(());
         }
+        self.assume_native_focus();
         if let Some(workspace) = self.workspaces.get_mut(&from) {
             workspace.detach(id);
         }

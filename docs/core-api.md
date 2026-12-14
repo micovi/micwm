@@ -62,6 +62,12 @@ enum EventKind {
 focus in the model without a `Focus` effect. Ignored windows get no effects or events;
 send `WindowAppeared` again when their classification changes.
 
+`WindowFocused` for a window on a hidden workspace shows that workspace, except when it
+repeats the previous report (the system keeps the focus on a parked window after a
+switch to an empty workspace) or when it is the first report after a `Focus` effect and
+names another window (it was sent before the request). A `WindowAppeared` that puts a
+new window on a hidden workspace ends with a `Focus` effect for the visible one.
+
 ## World
 
 ```rust
@@ -87,7 +93,8 @@ enum Resolved<T> { One(T), None, Several(Vec<T>) }  // .one(&target) -> Result<T
 ```
 
 Parked windows sit at `(screen.right() - 1, screen.bottom() - 1)` with their on-screen
-size. The daemon persists `restore_frames()` and writes those frames at quit.
+size. The daemon persists `restore_frames()` and writes those frames at quit. A window
+that left the layout while parked (minimized, app hidden) stays in `restore_frames()`.
 
 ## Config
 

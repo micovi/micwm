@@ -2,6 +2,7 @@ mod commands;
 mod inputs;
 mod invariants;
 mod queries;
+mod races;
 mod workspaces;
 
 use super::*;

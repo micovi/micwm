@@ -165,7 +165,9 @@ get them back:
 
 1. `micwm server stop`, or Ctrl-C in the daemon's terminal, or `kill <pid>` (SIGTERM).
    All three write every parked window back to its on-screen frame and wait for the
-   apps to carry that out before the process exits.
+   apps to carry that out before the process exits. Closing the daemon's terminal
+   (SIGHUP) does the same. Frames an app did not confirm within three seconds stay
+   in the state file and are written again at the next start.
 2. If the daemon crashed or was killed with `kill -9`: the on-screen frame of every
    parked window is saved in `~/.local/state/micwm/state.json` each time it changes.
    Start the daemon again (`micwm server run --no-hotkeys`); it writes those frames
@@ -219,7 +221,13 @@ Two instances that both move windows would fight; do not run two real ones.
 ## Known limits
 
 - One monitor: the primary screen. Other screens are not supported; what happens to
-  windows on them is untested.
+  windows on them is untested. Tiled windows on them are moved to the primary screen,
+  and with a screen to the right of or below the primary one, parked windows show on
+  that screen instead of being hidden.
+- The parking corner is the corner of the usable area, so with the Dock at the bottom
+  a parked window shows as a one-point strip beside the Dock.
+- A window keeps the classification (tiled or floating) it got when it was first
+  seen; only an ignored window is classified again. Use `float` to change it.
 - Layout: binary split only. `layout niri` is refused.
 - A window that refuses its size (fixed-size or with a minimum size) keeps the size it
   chose; the rest of the layout is not rearranged around it, so it can overlap.
@@ -253,9 +261,15 @@ real windows:
 - Native tabs, native fullscreen, minimized and hidden apps.
 - Putting windows back at quit and waiting for the apps (`flush`).
 - `micwm.app` started with `open` (it runs the daemon when started without arguments).
-- Focus reports while an empty workspace is shown: macOS keeps the focus on a parked
-  window, and a later report for it (after `sync`, wake, or unlock) may switch back to
-  that window's workspace.
+- Focus reports that arrive late. The model ignores a report that repeats the last
+  one (macOS keeps the focus on a parked window while an empty workspace is shown)
+  and the first report after its own focus request when it names another window. Two
+  workspace switches within a fraction of a second may still flip back and forth
+  once, and closing the last window of a workspace follows the focus macOS picks,
+  which can be a window on another workspace.
+- A window that a rule sends to a hidden workspace: it is parked and the focus is
+  handed back to the visible workspace; whether macOS reports the new window's focus
+  again afterwards, which would show its workspace, is not known.
 
 ## Manual test checklist
 

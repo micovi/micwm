@@ -1,4 +1,4 @@
-//! SIGINT and SIGTERM become a [`DaemonInput::Shutdown`](crate::queue::DaemonInput) on
+//! SIGINT, SIGTERM, and SIGHUP become a [`DaemonInput::Shutdown`](crate::queue::DaemonInput) on
 //! the queue.
 //!
 //! The handler itself only writes one byte to a pipe, which is async-signal-safe. A
@@ -34,15 +34,15 @@ pub fn watch(
     Ok(())
 }
 
-/// Queues a shutdown when SIGINT or SIGTERM arrives, so parked windows are put back
-/// before the process ends.
+/// Queues a shutdown when SIGINT, SIGTERM, or SIGHUP (the terminal the daemon runs in
+/// was closed) arrives, so parked windows are put back before the process ends.
 ///
 /// # Errors
 ///
 /// See [`watch`].
 pub fn forward_shutdown(sender: &DaemonSender) -> io::Result<()> {
     let sender = sender.clone();
-    watch(&[libc::SIGINT, libc::SIGTERM], move || {
+    watch(&[libc::SIGINT, libc::SIGTERM, libc::SIGHUP], move || {
         sender.shutdown().is_ok()
     })
 }

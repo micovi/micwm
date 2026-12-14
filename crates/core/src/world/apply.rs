@@ -1,6 +1,6 @@
 //! Inputs from the platform: windows appearing, leaving, and changing.
 
-use super::{Out, Request, Window, World};
+use super::{FocusRequest, Out, Request, Window, World};
 use crate::config::{Config, DEFAULT_MODE};
 use crate::event::{EventKind, LockState};
 use crate::geometry::Rect;
@@ -8,6 +8,47 @@ use crate::ids::{WindowId, WorkspaceId};
 use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 
 impl World {
+    /// A window reported on its own, outside a sweep. When it joins a hidden workspace
+    /// (a rule sent it there) the system has still given it the focus: the focus goes
+    /// back to the visible workspace, and the report about the new window is expected.
+    /// Before the first focus report nothing is requested: those are the windows that
+    /// existed before the daemon, and listing them must not move the focus.
+    pub(super) fn new_window(&mut self, info: WindowInfo, out: &mut Out) {
+        let id = info.id;
+        let before = self.parked_in_layout(id);
+        self.window_appeared(info, out);
+        if before || !self.parked_in_layout(id) || self.native_focus.is_none() {
+            return;
+        }
+        self.native_focus = Some(id);
+        out.focus = FocusRequest::Focused;
+    }
+
+    /// Whether a window is arranged on a workspace that is not visible.
+    fn parked_in_layout(&self, id: WindowId) -> bool {
+        self.windows.get(&id).is_some_and(|window| {
+            window.state().is_arranged() && window.workspace != self.monitor.visible
+        })
+    }
+
+    /// Where a new floating window goes. One found exactly at the parking corner was
+    /// left there by a run that could not put it back; it is centered on the screen.
+    fn floating_frame_for(&self, frame: Rect) -> Rect {
+        if (frame.x, frame.y) != self.park_corner() {
+            return frame;
+        }
+        let screen = self.monitor.screen;
+        Rect {
+            x: screen
+                .x
+                .saturating_add(screen.w.saturating_sub(frame.w).max(0) / 2),
+            y: screen
+                .y
+                .saturating_add(screen.h.saturating_sub(frame.h).max(0) / 2),
+            ..frame
+        }
+    }
+
     pub(super) fn window_appeared(&mut self, info: WindowInfo, out: &mut Out) {
         if self.windows.contains_key(&info.id) {
             self.window_updated(&info, out);
@@ -23,7 +64,8 @@ impl World {
             kind,
             native,
             requested: Some(frame),
-            floating_frame: frame,
+            floating_frame: self.floating_frame_for(frame),
+            home: None,
         };
         self.windows.insert(id, window);
         out.touch();
@@ -86,11 +128,12 @@ impl World {
             return;
         }
         let (kind, workspace) = self.classify(info, out);
+        let floating_frame = self.floating_frame_for(info.frame);
         if let Some(window) = self.windows.get_mut(&id) {
             window.kind = kind;
             window.workspace = workspace;
             window.requested = Some(info.frame);
-            window.floating_frame = info.frame;
+            window.floating_frame = floating_frame;
         }
         self.joined(id, out);
     }
@@ -106,6 +149,9 @@ impl World {
         let Some(window) = self.windows.remove(&id) else {
             return;
         };
+        if self.native_focus == Some(id) {
+            self.native_focus = None;
+        }
         out.touch();
         let workspace = window.workspace;
         let had_focus = self
@@ -125,7 +171,18 @@ impl World {
         }
     }
 
+    /// The system reports the focused window. The model follows, and shows the
+    /// window's workspace, with two exceptions for a window on a hidden workspace:
+    ///
+    /// - The same window as in the last report. After a switch to an empty workspace
+    ///   the system keeps the focus on a window that is now parked and reports it
+    ///   again on every sweep and whenever its app comes back to the front.
+    /// - Another window than the one the model just asked the system to focus. That
+    ///   report was on its way before the request; the answer to the request follows.
+    ///   Only the first such report is dropped, in case the request never took effect.
     pub(super) fn window_focused(&mut self, id: WindowId, out: &mut Out) {
+        let awaited = self.awaited_focus.take();
+        let repeated = self.native_focus.replace(id) == Some(id);
         let Some(window) = self.windows.get(&id) else {
             return;
         };
@@ -133,6 +190,16 @@ impl World {
         match window.state() {
             WindowState::Ignored | WindowState::Minimized => return,
             WindowState::Tiled | WindowState::Floating | WindowState::Fullscreen => {}
+        }
+        if workspace != self.monitor.visible {
+            if repeated {
+                return;
+            }
+            if awaited.is_some_and(|awaited| awaited != id) {
+                // Not recorded, so that the same report is followed when it comes again.
+                self.native_focus = None;
+                return;
+            }
         }
         let Some(ws) = self.workspaces.get_mut(&workspace) else {
             return;
@@ -146,6 +213,7 @@ impl World {
     }
 
     pub(super) fn native_changed(&mut self, id: WindowId, state: NativeState, out: &mut Out) {
+        let parked_at = self.parked_frame_home(id);
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
@@ -158,6 +226,9 @@ impl World {
         let workspace = window.workspace;
         if !after.is_arranged() {
             window.requested = None;
+            if before.is_arranged() {
+                window.home = parked_at;
+            }
         }
         out.touch();
         if before.is_arranged() || after == WindowState::Minimized {
@@ -170,6 +241,16 @@ impl World {
                 self.focus_moved(workspace, Request::Native, out);
             }
         }
+    }
+
+    /// The on-screen frame of a window that is parked now, `None` for any other.
+    fn parked_frame_home(&self, id: WindowId) -> Option<Rect> {
+        let window = self.windows.get(&id)?;
+        if window.workspace == self.monitor.visible {
+            return None;
+        }
+        let workspace = self.workspace(window.workspace)?;
+        self.on_screen_frames(workspace).get(&id).copied()
     }
 
     /// A window went fullscreen or was minimized. A fullscreen window keeps its focus; a
