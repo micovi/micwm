@@ -1,0 +1,675 @@
+//! One thread per app. Every Accessibility call for an app happens on its thread, so
+//! an app that hangs delays nothing but its own windows.
+
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+use micwm_core::{Input, NativeState, Pid, PlatformError, Rect, WindowId, WindowInfo, WindowKind};
+
+use crate::apps::AppInfo;
+use crate::ax_error::{AxError, AxFailure, AxResult};
+use crate::classify::{Fixture, classify};
+use crate::coalesce::WriteQueue;
+use crate::ffi::appkit;
+use crate::ffi::ax::{self, Element, Observer, ObserverEvent};
+use crate::ffi::runloop::{RunEnd, WakeSource, run_once};
+use crate::names::{self, Notification};
+use crate::registry::proven_gone;
+use crate::shared::{Shared, lock};
+use crate::window;
+
+/// How long an Accessibility call waits for an app.
+pub const AX_TIMEOUT_SECONDS: f32 = 1.0;
+/// How long the run loop sleeps when nothing is pending. Wakes end the sleep early.
+const IDLE_SECONDS: f64 = 3600.0;
+/// How long to wait before trying again to observe an app that was not ready.
+const RETRY_SECONDS: f64 = 0.5;
+/// How often observing an app is retried on a timer. Later scans try again.
+const MAX_RETRIES: u32 = 20;
+
+/// What the main thread asks of an app thread.
+pub enum Request {
+    /// Frame writes are waiting in the queue.
+    Writes,
+    /// Raise and focus a window.
+    Focus(WindowId),
+    /// Press a window's close button.
+    Close(WindowId),
+    /// Describe every window again; signal on the channel when done.
+    Scan(Option<Sender<()>>),
+    /// Report the focused window when this app is frontmost.
+    ReportFocus,
+    /// Dump the focused window's attributes as a fixture.
+    Dump(Sender<Result<String, PlatformError>>),
+    /// Signal once every pending frame write was carried out.
+    Flush(Sender<()>),
+    /// The app terminated: report its windows gone and exit.
+    Terminated,
+    /// Exit without reporting anything.
+    Stop,
+}
+
+/// The main thread's handle to an app thread.
+pub struct AppHandle {
+    tx: Sender<Request>,
+    wake: Arc<OnceLock<WakeSource>>,
+    writes: Arc<Mutex<WriteQueue>>,
+}
+
+impl AppHandle {
+    /// Starts the thread of an app. With `initial_scan` the thread describes the app's
+    /// windows right away; without, it waits for a [`Request::Scan`].
+    pub fn spawn(app: &AppInfo, shared: Arc<Shared>, initial_scan: bool) -> io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        let wake = Arc::new(OnceLock::new());
+        let writes = Arc::new(Mutex::new(WriteQueue::new()));
+        let (pid, bundle_id) = (app.pid, app.bundle_id.clone());
+        let (thread_wake, thread_writes) = (Arc::clone(&wake), Arc::clone(&writes));
+        thread::Builder::new()
+            .name(format!("micwm-ax-{pid}"))
+            .spawn(move || {
+                let worker = Worker::new(pid, bundle_id, shared, thread_writes);
+                worker.run(&rx, &thread_wake, initial_scan);
+            })?;
+        Ok(Self { tx, wake, writes })
+    }
+
+    /// Sends a request and wakes the thread. Returns whether the thread still runs.
+    pub fn send(&self, request: Request) -> bool {
+        if self.tx.send(request).is_err() {
+            return false;
+        }
+        // Before the thread has installed its wake source it has not yet drained the
+        // channel for the first time, so the request is seen either way.
+        if let Some(wake) = self.wake.get() {
+            wake.wake();
+        }
+        true
+    }
+
+    /// Queues a frame write, replacing a pending one for the same window.
+    pub fn write(&self, window: WindowId, frame: Rect) -> bool {
+        lock(&self.writes).push(window, frame);
+        self.send(Request::Writes)
+    }
+}
+
+/// Whether the thread keeps running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Continue,
+    Stop,
+}
+
+/// What the thread knows about one window.
+struct Tracked {
+    element: Element,
+    info: WindowInfo,
+    native: NativeState,
+    /// Whether the per-window notifications are registered.
+    observed: bool,
+}
+
+/// A window as just read from the app.
+struct Described {
+    info: WindowInfo,
+    native: NativeState,
+}
+
+struct Worker {
+    pid: i32,
+    bundle_id: String,
+    app: Element,
+    observer: Option<Observer>,
+    app_observed: bool,
+    retries: u32,
+    windows: HashMap<WindowId, Tracked>,
+    shared: Arc<Shared>,
+    writes: Arc<Mutex<WriteQueue>>,
+}
+
+extern "C-unwind" fn woke(_info: *mut std::ffi::c_void) {}
+
+impl Worker {
+    fn new(
+        pid: i32,
+        bundle_id: String,
+        shared: Arc<Shared>,
+        writes: Arc<Mutex<WriteQueue>>,
+    ) -> Self {
+        Self {
+            pid,
+            bundle_id,
+            app: Element::application(pid),
+            observer: None,
+            app_observed: false,
+            retries: 0,
+            windows: HashMap::new(),
+            shared,
+            writes,
+        }
+    }
+
+    fn run(mut self, rx: &Receiver<Request>, wake: &OnceLock<WakeSource>, initial_scan: bool) {
+        let Some(source) = WakeSource::install(woke) else {
+            return;
+        };
+        let _ = wake.set(source.clone());
+        if let Err(error) = self.app.set_timeout(AX_TIMEOUT_SECONDS) {
+            self.note(error);
+        }
+        if initial_scan {
+            self.scan();
+        }
+        while self.turn(rx) == Flow::Continue {}
+        self.observer = None;
+        source.invalidate();
+    }
+
+    /// One round: requests, writes, notifications, then sleep in the run loop.
+    fn turn(&mut self, rx: &Receiver<Request>) -> Flow {
+        if self.drain(rx) == Flow::Stop {
+            return Flow::Stop;
+        }
+        self.perform_writes();
+        self.handle_events(ax::take_events());
+        let waiting_to_observe = !self.app_observed && self.retries < MAX_RETRIES;
+        let seconds = if waiting_to_observe {
+            RETRY_SECONDS
+        } else {
+            IDLE_SECONDS
+        };
+        match run_once(seconds) {
+            RunEnd::HandledSource => {}
+            RunEnd::TimedOut => {
+                if waiting_to_observe {
+                    self.retries += 1;
+                    self.scan();
+                }
+            }
+            // Not expected while the wake source is installed; do not spin if it happens.
+            RunEnd::Stopped => thread::sleep(Duration::from_millis(50)),
+        }
+        Flow::Continue
+    }
+
+    fn drain(&mut self, rx: &Receiver<Request>) -> Flow {
+        loop {
+            match rx.try_recv() {
+                Ok(request) => {
+                    if self.handle(request) == Flow::Stop {
+                        return Flow::Stop;
+                    }
+                }
+                Err(TryRecvError::Empty) => return Flow::Continue,
+                Err(TryRecvError::Disconnected) => return Flow::Stop,
+            }
+        }
+    }
+
+    fn handle(&mut self, request: Request) -> Flow {
+        // Writes requested before this request are carried out before it, so a frame
+        // is in place before its window is focused.
+        self.perform_writes();
+        match request {
+            Request::Writes => {}
+            Request::Focus(id) => self.focus(id),
+            Request::Close(id) => self.close(id),
+            Request::Scan(done) => {
+                self.scan();
+                if let Some(done) = done {
+                    let _ = done.send(());
+                }
+            }
+            Request::ReportFocus => self.report_focus(),
+            Request::Dump(reply) => {
+                let _ = reply.send(self.dump().map_err(PlatformError::from));
+            }
+            Request::Flush(done) => {
+                let _ = done.send(());
+            }
+            Request::Terminated => {
+                self.forget_all();
+                return Flow::Stop;
+            }
+            Request::Stop => return Flow::Stop,
+        }
+        Flow::Continue
+    }
+
+    fn note(&self, error: AxError) {
+        self.shared.counters.note(error);
+    }
+
+    fn send(&self, input: Input) {
+        self.shared.sink.send(input);
+    }
+
+    // Observing
+
+    /// Makes sure the app-level notifications are registered. Apps that are still
+    /// launching refuse at first.
+    fn ensure_observer(&mut self) {
+        if self.app_observed {
+            return;
+        }
+        if self.observer.is_none() {
+            match Observer::new(self.pid) {
+                Ok(observer) => self.observer = Some(observer),
+                Err(error) => self.note(error),
+            }
+        }
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        match add_all(observer, &self.app, &Notification::APP, 0) {
+            Ok(()) => self.app_observed = true,
+            Err(error) => self.note(error),
+        }
+    }
+
+    fn observe_window(&self, id: WindowId, element: &Element) -> bool {
+        let Some(observer) = &self.observer else {
+            return false;
+        };
+        let refcon = usize::try_from(id.0).unwrap_or(0);
+        match add_all(observer, element, &Notification::WINDOW, refcon) {
+            Ok(()) => true,
+            Err(error) => {
+                self.note(error);
+                false
+            }
+        }
+    }
+
+    // Describing
+
+    fn describe(&self, id: WindowId, element: &Element) -> AxResult<Described> {
+        let attributes = window::read_attributes(element, id.0, &self.bundle_id)?;
+        let kind = classify(&attributes, &self.shared.exceptions);
+        let title = element.string(names::TITLE)?.unwrap_or_default();
+        let frame = window::read_frame(element)?;
+        let native = window::read_native(element)?;
+        let info = WindowInfo {
+            id,
+            pid: Pid(self.pid),
+            app_id: self.bundle_id.clone(),
+            title,
+            frame,
+            kind,
+        };
+        Ok(Described { info, native })
+    }
+
+    /// Describes a window and reports what changed. An unknown window becomes known; a
+    /// known one keeps its last description when the app does not answer.
+    fn refresh(&mut self, id: WindowId, element: Element) -> AxResult<()> {
+        let described = self.describe(id, &element)?;
+        self.record(element, described);
+        Ok(())
+    }
+
+    fn record(&mut self, element: Element, described: Described) {
+        let Described { info, native } = described;
+        let id = info.id;
+        let previous = self.windows.remove(&id);
+        let was_observed = previous.as_ref().is_some_and(|tracked| tracked.observed);
+        let observed = was_observed || self.observe_window(id, &element);
+        self.report_changes(previous.as_ref(), &info, native);
+        let tracked = Tracked {
+            element,
+            info,
+            native,
+            observed,
+        };
+        self.windows.insert(id, tracked);
+    }
+
+    fn report_changes(&self, previous: Option<&Tracked>, info: &WindowInfo, native: NativeState) {
+        let id = info.id;
+        let before = previous.map(|tracked| &tracked.info);
+        if before.is_none_or(|before| differs_beyond_frame(before, info)) {
+            lock(&self.shared.registry).upsert(info.clone());
+            self.send(Input::WindowAppeared(info.clone()));
+        } else if before.is_some_and(|before| before.frame != info.frame) {
+            lock(&self.shared.registry).set_frame(id, info.frame);
+            self.send(Input::FrameObserved {
+                id,
+                frame: info.frame,
+            });
+        }
+        let native_before = previous.map_or(NativeState::Normal, |tracked| tracked.native);
+        if native_before != native {
+            self.send(Input::NativeStateChanged { id, state: native });
+        }
+    }
+
+    /// Describes every window of the app again and drops the ones that are proven gone.
+    fn scan(&mut self) {
+        self.ensure_observer();
+        let elements = match self.app.elements(names::WINDOWS) {
+            Ok(elements) => elements,
+            Err(error) => return self.note(error),
+        };
+        let mut listed = Vec::with_capacity(elements.len());
+        for element in elements {
+            let Ok(id) = element.window_id() else {
+                continue;
+            };
+            let id = WindowId(id);
+            listed.push(id);
+            if let Err(error) = self.refresh(id, element) {
+                self.note(error);
+                if error == AxError::TimedOut {
+                    // The app stopped answering: everything known stays as it is.
+                    return;
+                }
+            }
+        }
+        self.drop_gone(&listed);
+    }
+
+    fn drop_gone(&mut self, listed: &[WindowId]) {
+        let known: Vec<WindowId> = self.windows.keys().copied().collect();
+        let gone = proven_gone(&known, listed, |id| self.probe(id));
+        for id in gone {
+            self.forget(id);
+        }
+    }
+
+    /// Asks a known window for its role, to learn whether its element still exists.
+    fn probe(&self, id: WindowId) -> AxResult<()> {
+        let Some(tracked) = self.windows.get(&id) else {
+            return Ok(());
+        };
+        tracked.element.string(names::ROLE).map(|_| ())
+    }
+
+    fn forget(&mut self, id: WindowId) {
+        if self.windows.remove(&id).is_none() {
+            return;
+        }
+        lock(&self.writes).cancel(id);
+        lock(&self.shared.registry).remove(id);
+        self.send(Input::WindowGone(id));
+    }
+
+    fn forget_all(&mut self) {
+        let known: Vec<WindowId> = self.windows.keys().copied().collect();
+        for id in known {
+            self.forget(id);
+        }
+    }
+
+    // Notifications
+
+    fn handle_events(&mut self, events: Vec<ObserverEvent>) {
+        let mut frames_read = HashSet::new();
+        for event in events {
+            let Some(notification) = Notification::from_name(&event.notification) else {
+                continue;
+            };
+            let id = u32::try_from(event.refcon).map_or(WindowId(0), WindowId);
+            match notification {
+                Notification::WindowCreated => self.on_created(event.element),
+                Notification::FocusedWindowChanged => self.on_focused(&event.element),
+                Notification::Destroyed => self.forget(id),
+                Notification::Miniaturized => self.set_native(id, NativeState::Minimized),
+                Notification::Deminiaturized => self.refresh_known(id),
+                Notification::Moved | Notification::Resized => {
+                    if frames_read.insert(id) {
+                        self.on_frame_changed(id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_created(&mut self, element: Element) {
+        let Ok(id) = element.window_id() else {
+            return;
+        };
+        if let Err(error) = self.refresh(WindowId(id), element) {
+            self.note(error);
+        }
+    }
+
+    /// The app's focused window changed. The window is described again, since a popup
+    /// can turn into a real window, and reported when the app is frontmost.
+    fn on_focused(&mut self, element: &Element) {
+        let Ok(id) = element.window_id() else {
+            return;
+        };
+        let id = WindowId(id);
+        if let Err(error) = self.refresh(id, element.clone()) {
+            self.note(error);
+        }
+        let frontmost = self.shared.frontmost.load(Ordering::SeqCst) == self.pid;
+        if frontmost && self.windows.contains_key(&id) {
+            self.send(Input::WindowFocused(id));
+        }
+    }
+
+    fn report_focus(&mut self) {
+        match self.app.element(names::FOCUSED_WINDOW) {
+            Ok(Some(element)) => self.on_focused(&element),
+            Ok(None) => {}
+            Err(error) => self.note(error),
+        }
+    }
+
+    fn refresh_known(&mut self, id: WindowId) {
+        let Some(element) = self.windows.get(&id).map(|tracked| tracked.element.clone()) else {
+            return;
+        };
+        if let Err(error) = self.refresh(id, element) {
+            self.note(error);
+        }
+    }
+
+    fn set_native(&mut self, id: WindowId, state: NativeState) {
+        let Some(tracked) = self.windows.get_mut(&id) else {
+            return;
+        };
+        if tracked.native == state {
+            return;
+        }
+        tracked.native = state;
+        self.send(Input::NativeStateChanged { id, state });
+    }
+
+    /// A window moved or changed size. Ignored windows are classified again; others
+    /// report their frame and a change of native fullscreen.
+    fn on_frame_changed(&mut self, id: WindowId) {
+        let Some(tracked) = self.windows.get(&id) else {
+            return;
+        };
+        if tracked.info.kind == WindowKind::Ignored {
+            return self.refresh_known(id);
+        }
+        let element = tracked.element.clone();
+        match window::read_frame(&element) {
+            Ok(frame) => self.observe_frame(id, frame, Report::WhenChanged),
+            Err(error) => return self.note(error),
+        }
+        match window::read_native(&element) {
+            Ok(state) => self.set_native(id, state),
+            Err(error) => self.note(error),
+        }
+    }
+
+    fn observe_frame(&mut self, id: WindowId, frame: Rect, report: Report) {
+        let Some(tracked) = self.windows.get_mut(&id) else {
+            return;
+        };
+        if tracked.info.frame == frame && report == Report::WhenChanged {
+            return;
+        }
+        tracked.info.frame = frame;
+        lock(&self.shared.registry).set_frame(id, frame);
+        self.send(Input::FrameObserved { id, frame });
+    }
+
+    // Effects
+
+    /// Carries out the pending frame writes with `AXEnhancedUserInterface` switched
+    /// off, since apps that have it on animate or delay frame changes.
+    fn perform_writes(&mut self) {
+        if lock(&self.writes).is_empty() {
+            return;
+        }
+        let enhanced = self.app.boolean(names::ENHANCED_USER_INTERFACE) == Ok(Some(true));
+        if enhanced {
+            self.check(self.app.set_boolean(names::ENHANCED_USER_INTERFACE, false));
+        }
+        loop {
+            let next = lock(&self.writes).pop();
+            let Some((id, frame)) = next else {
+                break;
+            };
+            if self.write(id, frame) == Err(AxError::TimedOut) {
+                // The app hangs: the rest would time out one by one. The next sweep
+                // writes again whatever is off.
+                self.drop_pending_writes();
+            }
+        }
+        if enhanced {
+            self.check(self.app.set_boolean(names::ENHANCED_USER_INTERFACE, true));
+        }
+    }
+
+    fn drop_pending_writes(&self) {
+        let mut writes = lock(&self.writes);
+        while writes.pop().is_some() {}
+    }
+
+    fn check(&self, result: AxResult<()>) {
+        if let Err(error) = result {
+            self.note(error);
+        }
+    }
+
+    fn element_of(&self, id: WindowId) -> Option<Element> {
+        self.windows.get(&id).map(|tracked| tracked.element.clone())
+    }
+
+    /// Writes one frame and reports the frame the window really has afterwards.
+    fn write(&mut self, id: WindowId, frame: Rect) -> AxResult<()> {
+        let Some(element) = self.element_of(id) else {
+            return Ok(());
+        };
+        let result =
+            window::write_frame(&element, frame).and_then(|()| window::read_frame(&element));
+        match result {
+            Ok(actual) => {
+                self.observe_frame(id, actual, Report::Always);
+                Ok(())
+            }
+            Err(error) => {
+                self.note(error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Raises the window first, so it is already on top when its app comes forward.
+    fn focus(&self, id: WindowId) {
+        let Some(element) = self.element_of(id) else {
+            return;
+        };
+        self.check(window::raise(&element));
+        appkit::activate(self.pid);
+    }
+
+    fn close(&self, id: WindowId) {
+        let Some(element) = self.element_of(id) else {
+            return;
+        };
+        self.check(window::close(&element));
+    }
+
+    fn dump(&self) -> AxResult<String> {
+        dump_focused(&self.app, &self.bundle_id)
+    }
+}
+
+/// Whether a frame is reported only when it differs from the last known one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Report {
+    WhenChanged,
+    Always,
+}
+
+fn add_all(
+    observer: &Observer,
+    element: &Element,
+    notifications: &[Notification],
+    refcon: usize,
+) -> AxResult<()> {
+    for notification in notifications {
+        observer.add(element, notification.name(), refcon)?;
+    }
+    Ok(())
+}
+
+/// Whether two descriptions of a window differ in more than the frame.
+fn differs_beyond_frame(before: &WindowInfo, after: &WindowInfo) -> bool {
+    let after_with_old_frame = WindowInfo {
+        frame: before.frame,
+        ..after.clone()
+    };
+    *before != after_with_old_frame
+}
+
+/// The fixture JSON for the focused (or else main) window of an app.
+pub fn dump_focused(app: &Element, bundle_id: &str) -> AxResult<String> {
+    let focused = match app.element(names::FOCUSED_WINDOW)? {
+        Some(element) => Some(element),
+        None => app.element(names::MAIN_WINDOW)?,
+    };
+    let no_window = AxError::Failed(AxFailure::Unsupported);
+    let element = focused.ok_or(no_window)?;
+    let id = element.window_id()?;
+    let attributes = window::read_attributes(&element, id, bundle_id)?;
+    Fixture::capture(attributes)
+        .to_json()
+        .map_err(|_| AxError::Failed(AxFailure::Other(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(title: &str, frame: Rect, kind: WindowKind) -> WindowInfo {
+        WindowInfo {
+            id: WindowId(1),
+            pid: Pid(2),
+            app_id: "a".to_owned(),
+            title: title.to_owned(),
+            frame,
+            kind,
+        }
+    }
+
+    #[test]
+    fn a_moved_window_differs_in_frame_only() {
+        let before = info("t", Rect::new(0, 0, 10, 10), WindowKind::Tiled);
+        let after = info("t", Rect::new(5, 5, 10, 10), WindowKind::Tiled);
+        assert!(!differs_beyond_frame(&before, &after));
+        assert!(!differs_beyond_frame(&before, &before));
+    }
+
+    #[test]
+    fn a_new_title_or_kind_is_a_new_description() {
+        let before = info("t", Rect::new(0, 0, 10, 10), WindowKind::Ignored);
+        let renamed = info("u", Rect::new(0, 0, 10, 10), WindowKind::Ignored);
+        let reclassified = info("t", Rect::new(9, 9, 10, 10), WindowKind::Tiled);
+        assert!(differs_beyond_frame(&before, &renamed));
+        assert!(differs_beyond_frame(&before, &reclassified));
+    }
+}

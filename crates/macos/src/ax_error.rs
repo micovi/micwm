@@ -55,9 +55,6 @@ pub enum AxFailure {
     /// The attribute, action, or notification is not supported by the element.
     #[error("not supported by the element")]
     Unsupported,
-    /// The value had another type than the one asked for.
-    #[error("the value has an unexpected type")]
-    WrongType,
     /// Any other error code.
     #[error("accessibility error {0}")]
     Other(i32),
@@ -128,12 +125,9 @@ impl AxError {
         match self {
             Self::Failed(AxFailure::InvalidElement) => true,
             Self::TimedOut
-            | Self::Failed(
-                AxFailure::ApiDisabled
-                | AxFailure::Unsupported
-                | AxFailure::WrongType
-                | AxFailure::Other(_),
-            ) => false,
+            | Self::Failed(AxFailure::ApiDisabled | AxFailure::Unsupported | AxFailure::Other(_)) => {
+                false
+            }
         }
     }
 }
@@ -144,10 +138,8 @@ impl From<AxError> for PlatformError {
             AxError::TimedOut => Self::TimedOut,
             AxError::Failed(AxFailure::ApiDisabled) => Self::NotTrusted,
             AxError::Failed(
-                failure @ (AxFailure::InvalidElement
-                | AxFailure::Unsupported
-                | AxFailure::WrongType
-                | AxFailure::Other(_)),
+                failure
+                @ (AxFailure::InvalidElement | AxFailure::Unsupported | AxFailure::Other(_)),
             ) => Self::Failed(failure.to_string()),
         }
     }

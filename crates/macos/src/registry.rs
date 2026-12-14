@@ -8,19 +8,34 @@ use std::collections::BTreeMap;
 
 use micwm_core::{Pid, Rect, WindowId, WindowInfo};
 
-/// What one app's scan found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScanOutcome {
-    /// The app answered. `seen` are its current windows; `gone` are known windows that
-    /// are proven destroyed. A known window in neither list keeps its description.
-    Answered {
-        /// The windows that were described.
-        seen: Vec<WindowInfo>,
-        /// The windows that are certainly gone.
-        gone: Vec<WindowId>,
-    },
-    /// The app did not answer or failed. Nothing changes.
-    Unanswered,
+use crate::ax_error::{AxError, AxResult};
+
+/// Decides which known windows of an app a scan proves gone.
+///
+/// `listed` are the windows the app listed. A known window that is not listed may
+/// just sit on another Space, so each one is asked through `probe`; only an answer
+/// that the element no longer exists removes it. After a timeout the app is not asked
+/// again and the remaining windows stay.
+pub fn proven_gone(
+    known: &[WindowId],
+    listed: &[WindowId],
+    mut probe: impl FnMut(WindowId) -> AxResult<()>,
+) -> Vec<WindowId> {
+    let mut gone = Vec::new();
+    for id in known {
+        if listed.contains(id) {
+            continue;
+        }
+        let Err(error) = probe(*id) else {
+            continue;
+        };
+        if error.proves_gone() {
+            gone.push(*id);
+        } else if error == AxError::TimedOut {
+            break;
+        }
+    }
+    gone
 }
 
 /// Last known window descriptions by window ID.
@@ -67,21 +82,6 @@ impl Registry {
         ids
     }
 
-    /// Applies the result of one app's scan.
-    pub fn apply_scan(&mut self, outcome: ScanOutcome) {
-        match outcome {
-            ScanOutcome::Answered { seen, gone } => {
-                for id in gone {
-                    self.windows.remove(&id);
-                }
-                for info in seen {
-                    self.upsert(info);
-                }
-            }
-            ScanOutcome::Unanswered => {}
-        }
-    }
-
     /// The app that owns a window.
     #[must_use]
     pub fn pid_of(&self, window: WindowId) -> Option<Pid> {
@@ -118,6 +118,7 @@ mod tests {
     use micwm_core::WindowKind;
 
     use super::*;
+    use crate::ax_error::AxFailure;
 
     fn info(id: u32, pid: i32) -> WindowInfo {
         WindowInfo {
@@ -156,33 +157,72 @@ mod tests {
         assert_eq!(registry.pid_of(WindowId(9)), None);
     }
 
+    const INVALID: AxError = AxError::Failed(AxFailure::InvalidElement);
+    const KNOWN: [WindowId; 3] = [WindowId(1), WindowId(2), WindowId(3)];
+
     #[test]
-    fn a_timeout_keeps_every_window_of_the_app_with_its_last_description() {
+    fn listed_windows_are_never_probed_or_removed() {
+        let gone = proven_gone(&KNOWN, &KNOWN, |id| panic!("probed {id}"));
+        assert_eq!(gone, vec![]);
+    }
+
+    #[test]
+    fn an_unlisted_window_that_still_answers_stays() {
+        // Window 2 is on another Space: not listed, but its element is alive.
+        let gone = proven_gone(&KNOWN, &[WindowId(1), WindowId(3)], |_| Ok(()));
+        assert_eq!(gone, vec![]);
+    }
+
+    #[test]
+    fn an_unlisted_window_whose_element_is_invalid_is_gone() {
+        let gone = proven_gone(&KNOWN, &[WindowId(1)], |id| {
+            if id == WindowId(2) {
+                Err(INVALID)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(gone, vec![WindowId(2)]);
+    }
+
+    #[test]
+    fn a_timeout_never_makes_a_window_look_gone() {
+        let gone = proven_gone(&KNOWN, &[], |_| Err(AxError::TimedOut));
+        assert_eq!(gone, vec![]);
+    }
+
+    #[test]
+    fn after_a_timeout_the_app_is_not_asked_again() {
+        let mut probed = Vec::new();
+        let gone = proven_gone(&KNOWN, &[], |id| {
+            probed.push(id);
+            if id == WindowId(1) {
+                Err(INVALID)
+            } else {
+                Err(AxError::TimedOut)
+            }
+        });
+        assert_eq!(gone, vec![WindowId(1)]);
+        assert_eq!(probed, vec![WindowId(1), WindowId(2)]);
+    }
+
+    #[test]
+    fn other_failures_prove_nothing() {
+        let gone = proven_gone(&KNOWN, &[], |_| {
+            Err(AxError::Failed(AxFailure::Other(-25200)))
+        });
+        assert_eq!(gone, vec![]);
+    }
+
+    #[test]
+    fn frames_are_recorded_for_known_windows() {
         let mut registry = two_apps();
         registry.set_frame(WindowId(1), Rect::new(5, 6, 7, 8));
-        registry.apply_scan(ScanOutcome::Unanswered);
         assert_eq!(ids(&registry), vec![1, 2, 3]);
         assert_eq!(
             registry.get(WindowId(1)).unwrap().frame,
             Rect::new(5, 6, 7, 8)
         );
-    }
-
-    #[test]
-    fn an_answer_removes_only_what_is_proven_gone() {
-        let mut registry = two_apps();
-        // Window 1 was described again, window 2 was neither seen nor proven gone
-        // (say it sits on another Space or its own read timed out).
-        registry.apply_scan(ScanOutcome::Answered {
-            seen: vec![info(1, 10), info(4, 10)],
-            gone: vec![],
-        });
-        assert_eq!(ids(&registry), vec![1, 2, 3, 4]);
-        registry.apply_scan(ScanOutcome::Answered {
-            seen: vec![info(1, 10)],
-            gone: vec![WindowId(2)],
-        });
-        assert_eq!(ids(&registry), vec![1, 3, 4]);
     }
 
     #[test]

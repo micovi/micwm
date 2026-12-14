@@ -15,8 +15,10 @@ block2 = "=0.6.2"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
+    "libc",
     "NSApplication",
-    "NSGraphics",
+    "NSEvent",
+    "NSGraphicsContext",
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",
@@ -24,6 +26,7 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
 ] }
 objc2-application-services = { version = "=0.3.2", default-features = false, features = [
     "std",
+    "libc",
     "AXError",
     "AXUIElement",
     "AXValue",
@@ -34,6 +37,7 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
     "CFArray",
     "CFBase",
     "CFCGTypes",
+    "CFDate",
     "CFDictionary",
     "CFNumber",
     "CFRunLoop",
