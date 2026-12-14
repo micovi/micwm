@@ -3,7 +3,20 @@
 use std::collections::BTreeMap;
 
 use crate::geometry::Rect;
-use crate::ids::WindowId;
+use crate::ids::{Pid, WindowId};
+use crate::window::{WindowInfo, WindowKind};
+
+/// A window description for tests.
+pub fn info(id: u32, app: &str, kind: WindowKind) -> WindowInfo {
+    WindowInfo {
+        id: WindowId(id),
+        pid: Pid(1000 + i32::try_from(id).unwrap()),
+        app_id: app.to_owned(),
+        title: format!("title {id}"),
+        frame: Rect::new(100, 100, 400, 300),
+        kind,
+    }
+}
 
 /// Checks the layout invariants: frames lie inside the available rectangle (less the
 /// outer gap), do not overlap, and cover it up to the gaps.

@@ -1,0 +1,82 @@
+//! Frames: where every arranged window belongs, and parking of hidden workspaces.
+
+use std::collections::BTreeMap;
+
+use super::workspace::Workspace;
+use super::{Out, World};
+use crate::geometry::Rect;
+use crate::ids::WindowId;
+
+impl World {
+    /// The top-left corner of every parked window: the bottom-right corner of the
+    /// screen, one point inside.
+    pub(super) fn park_corner(&self) -> (i32, i32) {
+        let screen = self.monitor.screen;
+        (
+            screen.right().saturating_sub(1),
+            screen.bottom().saturating_sub(1),
+        )
+    }
+
+    /// Where the arranged windows of a workspace sit when it is visible.
+    pub(super) fn on_screen_frames(&self, workspace: &Workspace) -> BTreeMap<WindowId, Rect> {
+        let mut frames = workspace.frames(self.monitor.screen, self.gaps());
+        for id in &workspace.floating {
+            if let Some(window) = self.windows.get(id) {
+                frames.insert(*id, window.floating_frame);
+            }
+        }
+        frames
+    }
+
+    /// The frame every arranged window should have now: on screen for the visible
+    /// workspace, parked for the others. Visible windows come first, so windows are
+    /// brought on screen before others are parked.
+    fn desired_frames(&self) -> Vec<(WindowId, Rect)> {
+        let (x, y) = self.park_corner();
+        let mut shown = Vec::new();
+        let mut parked = Vec::new();
+        for workspace in self.workspaces.values() {
+            let frames = self.on_screen_frames(workspace);
+            if workspace.id == self.monitor.visible {
+                shown.extend(frames);
+            } else {
+                parked.extend(
+                    frames
+                        .into_iter()
+                        .map(|(id, frame)| (id, Rect { x, y, ..frame })),
+                );
+            }
+        }
+        shown.extend(parked);
+        shown
+    }
+
+    /// Requests a frame for every window whose requested frame differs from the desired
+    /// one. A window that did not take its frame is not asked again.
+    pub(super) fn sync_frames(&mut self, out: &mut Out) {
+        for (id, frame) in self.desired_frames() {
+            let Some(window) = self.windows.get_mut(&id) else {
+                continue;
+            };
+            if window.requested != Some(frame) {
+                window.requested = Some(frame);
+                out.frames.push((id, frame));
+                out.touch();
+            }
+        }
+    }
+
+    /// The on-screen frame of every parked window. The daemon saves this on each change
+    /// and writes these frames at quit, on a signal, and after a crash.
+    #[must_use]
+    pub fn restore_frames(&self) -> BTreeMap<WindowId, Rect> {
+        let mut frames = BTreeMap::new();
+        for workspace in self.workspaces.values() {
+            if workspace.id != self.monitor.visible {
+                frames.extend(self.on_screen_frames(workspace));
+            }
+        }
+        frames
+    }
+}
