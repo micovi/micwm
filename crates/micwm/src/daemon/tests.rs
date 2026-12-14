@@ -535,7 +535,14 @@ fn a_mode_change_sends_the_new_mode_s_bindings_to_the_sink() {
     assert_eq!(rig.hotkeys.sets().len(), 3);
     rig.ok("mode default");
     assert_eq!(rig.hotkeys.sets().len(), 3, "no change, no registration");
+}
 
+#[test]
+fn a_hotkey_id_is_never_issued_twice() {
+    let mut rig = Rig::started(keymap());
+    rig.ok("mode resize");
+    rig.ok("mode default");
+    rig.ok("mode resize");
     let mut ids: Vec<u32> = Vec::new();
     for set in rig.hotkeys.sets() {
         ids.extend(set.iter().map(|(_, id)| *id));
