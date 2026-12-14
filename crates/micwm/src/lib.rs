@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod daemon;
 mod log;
 pub mod queue;
 pub mod seams;
