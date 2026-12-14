@@ -404,12 +404,11 @@ impl Worker {
         }
     }
 
-    fn read_app_hidden(&mut self) {
-        match self.app.boolean(names::HIDDEN) {
-            Ok(Some(hidden)) => self.set_app_hidden(hidden),
-            Ok(None) => {}
-            Err(error) => self.note(error),
+    fn read_app_hidden(&mut self) -> AxResult<()> {
+        if let Some(hidden) = self.app.boolean(names::HIDDEN)? {
+            self.set_app_hidden(hidden);
         }
+        Ok(())
     }
 
     /// Reads the app's window list. New windows are described; with [`Depth::All`]
@@ -417,7 +416,12 @@ impl Worker {
     /// dropped when proven gone and marked hidden when they still exist.
     fn relist(&mut self, depth: Depth) {
         self.ensure_observer();
-        self.read_app_hidden();
+        if let Err(error) = self.read_app_hidden() {
+            self.note(error);
+            if error == AxError::TimedOut {
+                return;
+            }
+        }
         let elements = match self.app.elements(names::WINDOWS) {
             Ok(elements) => elements,
             Err(error) => return self.note(error),

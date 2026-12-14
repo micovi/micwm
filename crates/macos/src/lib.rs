@@ -48,16 +48,21 @@
 //! | A window is destroyed or its app terminated | `WindowGone` |
 //! | The frontmost app or its focused window changed | `WindowFocused` |
 //! | A window was minimized, restored, or entered or left native fullscreen | `NativeStateChanged` |
+//! | A window stopped or started being shown: a background tab, another Space, a hidden app | `NativeStateChanged` with `Minimized` or `Normal` |
 //! | A window moved or changed size, and after every frame write | `FrameObserved` |
 //! | Screens, the Dock, or the menu bar changed | `ScreenChanged` |
 //! | The screen was locked or unlocked | `LockChanged` |
 //!
 //! A timeout never produces `WindowGone`, and a sweep lists the windows of apps that
-//! did not answer with their last known description.
+//! did not answer with their last known description. `WindowGone` is sent only when
+//! the window's element reports itself destroyed or its app terminated.
+//!
+//! Only regular apps are managed. The daemon's own process and the lock screen
+//! (`com.apple.loginwindow`) never get an Accessibility request.
 //!
 //! # What is pure
 //!
-//! [`classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
+//! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
 //! and [`apps`] contain no system calls and are unit tested. All `unsafe` code is in
 //! the private `ffi` module.
 
