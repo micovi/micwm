@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod cli;
 pub mod daemon;
 mod log;
 pub mod queue;
@@ -12,3 +13,4 @@ mod sys;
 #[cfg(test)]
 mod testing;
 pub mod whoami;
+pub mod wiring;

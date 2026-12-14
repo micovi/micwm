@@ -1,3 +1,7 @@
-//! The micwm daemon and CLI (package P2c). Stub.
+//! The `micwm` binary: daemon and command line client in one.
 
-fn main() {}
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    micwm::cli::main(micwm::wiring::seams())
+}
