@@ -89,6 +89,18 @@ fn a_focus_report_from_before_a_workspace_switch_is_dropped_once() {
 }
 
 #[test]
+fn coming_back_from_an_empty_workspace_expects_no_focus_report() {
+    let mut world = two_workspaces();
+    run(&mut world, "workspace 3");
+    // Window 1 kept the native focus while workspace 3 was shown, so focusing it
+    // again makes the system report nothing.
+    assert_eq!(focus_effect(&run(&mut world, "workspace 1")), Some(1));
+    // The next report is the user picking window 2 with Cmd-Tab.
+    focus_report(&mut world, 2);
+    assert_eq!(visible(&world), 2);
+}
+
+#[test]
 fn a_repeated_report_still_corrects_the_focus_within_the_visible_workspace() {
     let mut world = world_with(2);
     focus_report(&mut world, 1);

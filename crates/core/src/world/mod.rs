@@ -93,7 +93,8 @@ pub struct World {
     lock: LockState,
     /// The window the system last reported as focused, known to the model or not.
     native_focus: Option<WindowId>,
-    /// The window of the last `Focus` effect, until the next focus report.
+    /// The window of the last `Focus` effect, until the next focus report. `None` when
+    /// that window had the native focus already.
     awaited_focus: Option<WindowId>,
 }
 
@@ -166,7 +167,8 @@ impl World {
             FocusRequest::None => {}
             FocusRequest::Focused => {
                 if let Some(window) = self.focused_window() {
-                    self.awaited_focus = Some(window);
+                    // A window that has the native focus already sends no new report.
+                    self.awaited_focus = Some(window).filter(|_| self.native_focus != Some(window));
                     effects.push(Effect::Focus(window));
                 }
             }
