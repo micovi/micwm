@@ -4,8 +4,8 @@ use std::fmt::Debug;
 use std::io::{BufReader, Cursor};
 
 use crate::{
-    CodecError, ErrorKind, ErrorReply, Event, Frame, Layout, Listing, MAX_MESSAGE_BYTES, Reply,
-    Request, Response, StatusView, WindowState, WindowView, WorkspaceView, decode, encode,
+    CodecError, ErrorKind, ErrorReply, Event, EventKind, Frame, Layout, Listing, MAX_MESSAGE_BYTES,
+    Reply, Request, Response, StatusView, WindowState, WindowView, WorkspaceView, decode, encode,
     read_message, write_message,
 };
 use serde::Serialize;
@@ -178,53 +178,56 @@ fn every_error_kind_round_trips() {
 
 #[test]
 fn every_event_round_trips() {
-    let events = [
-        Event::WindowAdded {
-            revision: 1,
+    let kinds = [
+        EventKind::WindowAdded {
             window: 42,
             workspace: 1,
         },
-        Event::WindowRemoved {
-            revision: 2,
+        EventKind::WindowRemoved {
             window: 42,
             workspace: 1,
         },
-        Event::WindowFocused {
-            revision: 3,
+        EventKind::WindowFocused {
             window: 43,
             workspace: 2,
         },
-        Event::WorkspaceChanged {
-            revision: 4,
+        EventKind::WorkspaceChanged {
             workspace: 2,
             name: "web".to_owned(),
         },
-        Event::ModeChanged {
-            revision: 5,
+        EventKind::ModeChanged {
             mode: "resize".to_owned(),
         },
-        Event::LayoutChanged {
-            revision: 6,
+        EventKind::LayoutChanged {
             workspace: 2,
             layout: Layout::Niri,
         },
     ];
     let mut lines = Vec::new();
-    for (index, event) in events.iter().enumerate() {
-        assert_eq!(event.revision(), u64::try_from(index).unwrap() + 1);
-        lines.push(round_trip(event));
+    for (revision, kind) in (1..).zip(kinds) {
+        lines.push(round_trip(&Event { revision, kind }));
     }
     assert_eq!(
         lines,
         vec![
-            r#"{"event":"window_added","revision":1,"window":42,"workspace":1}"#,
-            r#"{"event":"window_removed","revision":2,"window":42,"workspace":1}"#,
-            r#"{"event":"window_focused","revision":3,"window":43,"workspace":2}"#,
-            r#"{"event":"workspace_changed","revision":4,"workspace":2,"name":"web"}"#,
-            r#"{"event":"mode_changed","revision":5,"mode":"resize"}"#,
-            r#"{"event":"layout_changed","revision":6,"workspace":2,"layout":"niri"}"#,
+            r#"{"revision":1,"event":"window_added","window":42,"workspace":1}"#,
+            r#"{"revision":2,"event":"window_removed","window":42,"workspace":1}"#,
+            r#"{"revision":3,"event":"window_focused","window":43,"workspace":2}"#,
+            r#"{"revision":4,"event":"workspace_changed","workspace":2,"name":"web"}"#,
+            r#"{"revision":5,"event":"mode_changed","mode":"resize"}"#,
+            r#"{"revision":6,"event":"layout_changed","workspace":2,"layout":"niri"}"#,
         ]
     );
+}
+
+#[test]
+fn events_need_a_revision_and_a_known_kind() {
+    for line in [
+        r#"{"event":"mode_changed","mode":"x"}"#,
+        r#"{"revision":1,"event":"boom"}"#,
+    ] {
+        assert_eq!(kind(&decode::<Event>(line).unwrap_err()), "json", "{line}");
+    }
 }
 
 #[test]

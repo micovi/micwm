@@ -31,7 +31,7 @@ mod view;
 pub use crate::codec::{
     CodecError, MAX_MESSAGE_BYTES, decode, encode, read_message, write_message,
 };
-pub use crate::event::Event;
+pub use crate::event::{Event, EventKind};
 pub use crate::message::{ErrorKind, ErrorReply, Listing, Outcome, Reply, Request, Response};
 pub use crate::socket::{socket_path, socket_path_in};
 pub use crate::view::{Frame, Layout, StatusView, WindowState, WindowView, WorkspaceView};

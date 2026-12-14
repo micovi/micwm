@@ -4,14 +4,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::view::Layout;
 
-/// A change in the daemon. Every event carries the revision after the change.
+/// A change in the daemon. In JSON the fields of the kind sit next to `revision`:
+/// `{"revision":3,"event":"window_focused","window":43,"workspace":2}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// The revision after the change.
+    pub revision: u64,
+    /// What changed.
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+/// The kinds of [`Event`], told apart by the `event` field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
-pub enum Event {
+pub enum EventKind {
     /// A window joined a workspace.
     WindowAdded {
-        /// The revision after the change.
-        revision: u64,
         /// The window ID.
         window: u32,
         /// The workspace ID.
@@ -19,8 +28,6 @@ pub enum Event {
     },
     /// A window is gone.
     WindowRemoved {
-        /// The revision after the change.
-        revision: u64,
         /// The window ID.
         window: u32,
         /// The ID of the workspace it was on.
@@ -28,8 +35,6 @@ pub enum Event {
     },
     /// The focused window changed.
     WindowFocused {
-        /// The revision after the change.
-        revision: u64,
         /// The window ID.
         window: u32,
         /// The workspace ID.
@@ -37,8 +42,6 @@ pub enum Event {
     },
     /// Another workspace became visible.
     WorkspaceChanged {
-        /// The revision after the change.
-        revision: u64,
         /// The ID of the workspace now visible.
         workspace: u32,
         /// Its name.
@@ -46,33 +49,14 @@ pub enum Event {
     },
     /// The binding mode changed.
     ModeChanged {
-        /// The revision after the change.
-        revision: u64,
         /// The new mode.
         mode: String,
     },
     /// A workspace got another layout.
     LayoutChanged {
-        /// The revision after the change.
-        revision: u64,
         /// The workspace ID.
         workspace: u32,
         /// Its new layout.
         layout: Layout,
     },
-}
-
-impl Event {
-    /// The revision after the change.
-    #[must_use]
-    pub const fn revision(&self) -> u64 {
-        match self {
-            Self::WindowAdded { revision, .. }
-            | Self::WindowRemoved { revision, .. }
-            | Self::WindowFocused { revision, .. }
-            | Self::WorkspaceChanged { revision, .. }
-            | Self::ModeChanged { revision, .. }
-            | Self::LayoutChanged { revision, .. } => *revision,
-        }
-    }
 }
