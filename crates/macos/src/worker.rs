@@ -23,7 +23,8 @@ use crate::registry::{Unlisted, unlisted};
 use crate::shared::{Shared, lock};
 use crate::window;
 
-/// How long an Accessibility call waits for an app.
+/// How long an Accessibility call waits for an app. Set for the whole process when
+/// the backend starts and again on each app element.
 pub const AX_TIMEOUT_SECONDS: f32 = 1.0;
 /// How long the run loop sleeps when nothing is pending. Wakes end the sleep early.
 const IDLE_SECONDS: f64 = 3600.0;
@@ -738,8 +739,29 @@ fn add_all(
     notifications: &[Notification],
     refcon: usize,
 ) -> AxResult<()> {
+    register_all(notifications, |notification| {
+        observer.add(element, notification.name(), refcon)
+    })
+}
+
+/// Registers every notification through `add`. A notification the element does not
+/// support is skipped, so the others are still registered and the element counts as
+/// observed; apps with their own toolkit refuse some. Any other error stops: the app
+/// is not ready or hangs, and the whole list is tried again later.
+fn register_all(
+    notifications: &[Notification],
+    mut add: impl FnMut(Notification) -> AxResult<()>,
+) -> AxResult<()> {
     for notification in notifications {
-        observer.add(element, notification.name(), refcon)?;
+        match add(*notification) {
+            Ok(()) | Err(AxError::Failed(AxFailure::Unsupported)) => {}
+            Err(
+                error @ (AxError::TimedOut
+                | AxError::Failed(
+                    AxFailure::InvalidElement | AxFailure::ApiDisabled | AxFailure::Other(_),
+                )),
+            ) => return Err(error),
+        }
     }
     Ok(())
 }
@@ -780,6 +802,38 @@ mod tests {
             title: title.to_owned(),
             frame,
             kind,
+        }
+    }
+
+    #[test]
+    fn an_unsupported_notification_does_not_stop_the_others() {
+        let mut asked = Vec::new();
+        let result = register_all(&Notification::APP, |notification| {
+            asked.push(notification);
+            if notification == Notification::WindowCreated {
+                Err(AxError::Failed(AxFailure::Unsupported))
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(asked, Notification::APP);
+    }
+
+    #[test]
+    fn an_app_that_is_not_ready_stops_the_registration() {
+        for error in [
+            AxError::TimedOut,
+            AxError::Failed(AxFailure::InvalidElement),
+            AxError::Failed(AxFailure::Other(-25200)),
+        ] {
+            let mut asked = 0;
+            let result = register_all(&Notification::WINDOW, |_| {
+                asked += 1;
+                if asked == 2 { Err(error) } else { Ok(()) }
+            });
+            assert_eq!(result, Err(error));
+            assert_eq!(asked, 2);
         }
     }
 
