@@ -1,12 +1,13 @@
 //! Parked frames on disk: saving them, and putting windows back on screen.
 
-use micwm_core::{Platform, PlatformError};
+use micwm_core::PlatformError;
 
 use super::Daemon;
 use crate::log;
+use crate::seams::Desktop;
 use crate::state_file::Frames;
 
-impl<P: Platform> Daemon<P> {
+impl<P: Desktop> Daemon<P> {
     /// Every frame that must survive a crash: the on-screen frame of each parked
     /// window, plus frames of a previous run that are still to be written back.
     fn frames_to_keep(&self) -> Frames {

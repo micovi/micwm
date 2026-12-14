@@ -24,6 +24,8 @@ pub struct HotkeyTable {
     /// Whether the sink holds `entries`. False before the first registration and after
     /// [`HotkeyTable::invalidate`].
     registered: bool,
+    /// Why the sink did not take the current set, if it did not.
+    error: Option<String>,
 }
 
 impl HotkeyTable {
@@ -36,6 +38,7 @@ impl HotkeyTable {
             entries: Vec::new(),
             next_id: 1,
             registered: false,
+            error: None,
         }
     }
 
@@ -83,10 +86,21 @@ impl HotkeyTable {
         for entry in &self.entries {
             pairs.push((entry.chord.clone(), entry.id));
         }
-        if let Err(message) = self.sink.set(&pairs) {
-            log::warn(&format!("registering hotkeys failed: {message}"));
+        let error = self.sink.set(&pairs).err();
+        if let Some(message) = &error
+            && self.error.as_ref() != Some(message)
+        {
+            // The same complaint on every mode change would bury the log.
+            log::warn(&format!("hotkeys: {message}"));
         }
+        self.error = error;
         self.registered = true;
+    }
+
+    /// Why some or all bindings of the current set are not live, for `server status`.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     /// Releases every binding, for shutdown.
@@ -173,7 +187,28 @@ mod tests {
         let world = World::new(micwm_core::Config::default(), SCREEN);
         table.sync(&world);
         assert_eq!(sink.sets(), vec![vec![]]);
+        assert_eq!(table.error(), Some("carbon said no"));
         table.sync(&world);
         assert_eq!(sink.sets().len(), 1);
+    }
+
+    #[test]
+    fn the_error_of_the_latest_registration_is_kept_and_cleared_by_a_good_one() {
+        let sink = FakeHotkeys::default();
+        let mut table = HotkeyTable::new(Box::new(sink.clone()));
+        let world = world();
+        table.sync(&world);
+        assert_eq!(table.error(), None);
+        sink.fail_with("1 of 2 not registered: alt-h (in use by another app)");
+        table.invalidate();
+        table.sync(&world);
+        assert_eq!(
+            table.error(),
+            Some("1 of 2 not registered: alt-h (in use by another app)")
+        );
+        sink.succeed();
+        table.invalidate();
+        table.sync(&world);
+        assert_eq!(table.error(), None);
     }
 }

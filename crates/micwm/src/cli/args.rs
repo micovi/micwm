@@ -26,7 +26,16 @@ Daemon:
   sync                             reconcile with the windows that exist
   reload                           load init.lua again
   server run|status|stop           start, query, or stop the daemon
-  debug dump-window [args]         dump a window's attributes as a fixture
+  debug windows                    list every window and how it classifies;
+                                   needs no daemon and changes nothing
+  debug dump-window [--pid <pid>]  dump the focused window of the frontmost app,
+                                   or of <pid>, as a classification fixture
+
+Options of `server run`:
+  --dry-run      log frame writes, focus changes, and closes instead of
+                 carrying them out; registers no hotkeys
+  --no-hotkeys   register no hotkeys
+  -v, --verbose  log every input and effect
 
 Targets: focused, window:<id>, workspace:<id>, #<position>, or a name.
 
@@ -34,6 +43,11 @@ Options:
   --json         print the daemon's answer as one line of JSON
   -h, --help     show this help
   -V, --version  show the version
+
+Environment:
+  MICWM_SOCKET   the daemon's socket, instead of $TMPDIR/micwm-<uid>.sock
+  MICWM_STATE    the state file, instead of ~/.local/state/micwm/state.json
+  MICWM_CONFIG   the config file, instead of ~/.config/micwm/init.lua
 ";
 
 /// What `ls` shows.
@@ -54,6 +68,55 @@ pub enum Format {
     Human,
     /// The daemon's JSON, one message per line.
     Json,
+}
+
+/// What `server run` does with frame writes, focus changes, and closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writes {
+    /// Carries them out.
+    Real,
+    /// Logs them. Implies [`HotkeyMode::Off`].
+    DryRun,
+}
+
+/// Whether `server run` registers the key bindings with the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyMode {
+    /// Registers them.
+    Register,
+    /// Registers nothing; commands come from the socket only.
+    Off,
+}
+
+/// How much `server run` logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verbosity {
+    /// Errors and lifecycle lines.
+    Quiet,
+    /// Also every input and effect.
+    Verbose,
+}
+
+/// The options of `server run`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunOptions {
+    /// What happens to writes.
+    pub writes: Writes,
+    /// Whether hotkeys are registered. Always off in a dry run.
+    pub hotkeys: HotkeyMode,
+    /// How much is logged.
+    pub verbosity: Verbosity,
+}
+
+impl Default for RunOptions {
+    /// A normal run: real writes, hotkeys, quiet.
+    fn default() -> Self {
+        Self {
+            writes: Writes::Real,
+            hotkeys: HotkeyMode::Register,
+            verbosity: Verbosity::Quiet,
+        }
+    }
 }
 
 /// What the user asked for.
@@ -78,11 +141,13 @@ pub enum Action {
     /// Load the config again.
     Reload,
     /// Run the daemon in this process.
-    ServerRun,
+    ServerRun(RunOptions),
     /// Ask the daemon how it is.
     ServerStatus,
     /// Stop the daemon.
     ServerStop,
+    /// List every window with its classification, without a daemon.
+    DebugWindows,
     /// Dump a window's attributes; the arguments go to the integrator's seam.
     DumpWindow(Vec<String>),
 }
@@ -114,8 +179,9 @@ fn usage(message: impl Into<String>) -> UsageError {
 
 /// Parses the arguments after the program name.
 ///
-/// `--json`, `--help`, and `--version` may stand anywhere. Words that are not a query
-/// or daemon subcommand are joined with spaces and sent to the daemon as command text.
+/// `--json`, `--help`, and `--version` may stand anywhere. Other options belong to
+/// `server run` and `debug dump-window`. Words that are not a query or daemon
+/// subcommand are joined with spaces and sent to the daemon as command text.
 ///
 /// # Errors
 ///
@@ -129,9 +195,6 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
             "--json" => format = Format::Json,
             "--help" | "-h" => early = early.or(Some(Action::Help)),
             "--version" | "-V" => early = early.or(Some(Action::Version)),
-            option if option.starts_with("--") => {
-                return Err(usage(format!("unknown option `{option}`")));
-            }
             word => words.push(word),
         }
     }
@@ -143,10 +206,20 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
 }
 
 fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
-    let Some((first, rest)) = words.split_first() else {
-        return Err(usage("no command given"));
-    };
-    match *first {
+    match words.split_first() {
+        Some((&"server", rest)) => parse_server(rest),
+        Some((&"debug", rest)) => parse_debug(rest),
+        Some((first, rest)) => {
+            reject_options(words)?;
+            parse_plain(first, rest, words)
+        }
+        None => Err(usage("no command given")),
+    }
+}
+
+/// The subcommands that take no options of their own.
+fn parse_plain(first: &str, rest: &[&str], words: &[&str]) -> Result<Action, UsageError> {
+    match first {
         "help" => Ok(Action::Help),
         "ls" => parse_ls(rest),
         "inspect" => match rest {
@@ -157,10 +230,19 @@ fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
         "events" => bare("events", rest, Action::Events),
         "sync" => bare("sync", rest, Action::Sync),
         "reload" => bare("reload", rest, Action::Reload),
-        "server" => parse_server(rest),
-        "debug" => parse_debug(rest),
         _ => Ok(Action::Command(words.join(" "))),
     }
+}
+
+/// Fails on the first word that looks like a long option. A single dash is left alone:
+/// `resize left -5` is command text.
+fn reject_options(words: &[&str]) -> Result<(), UsageError> {
+    for word in words {
+        if word.starts_with("--") {
+            return Err(usage(format!("unknown option `{word}`")));
+        }
+    }
+    Ok(())
 }
 
 fn bare(name: &str, rest: &[&str], action: Action) -> Result<Action, UsageError> {
@@ -181,20 +263,50 @@ fn parse_ls(rest: &[&str]) -> Result<Action, UsageError> {
 }
 
 fn parse_server(rest: &[&str]) -> Result<Action, UsageError> {
+    if let ["run", options @ ..] = rest {
+        return parse_run(options).map(Action::ServerRun);
+    }
+    reject_options(rest)?;
     match rest {
-        ["run"] => Ok(Action::ServerRun),
         ["status"] => Ok(Action::ServerStatus),
         ["stop"] => Ok(Action::ServerStop),
         _ => Err(usage("`server` takes `run`, `status`, or `stop`")),
     }
 }
 
+fn parse_run(options: &[&str]) -> Result<RunOptions, UsageError> {
+    let mut run = RunOptions::default();
+    for option in options {
+        match *option {
+            "--dry-run" => run.writes = Writes::DryRun,
+            "--no-hotkeys" => run.hotkeys = HotkeyMode::Off,
+            "--verbose" | "-v" => run.verbosity = Verbosity::Verbose,
+            other => {
+                return Err(usage(format!(
+                    "`server run` takes `--dry-run`, `--no-hotkeys`, and `--verbose`, \
+                     not `{other}`"
+                )));
+            }
+        }
+    }
+    match run.writes {
+        Writes::DryRun => run.hotkeys = HotkeyMode::Off,
+        Writes::Real => {}
+    }
+    Ok(run)
+}
+
 fn parse_debug(rest: &[&str]) -> Result<Action, UsageError> {
     match rest.split_first() {
+        Some((&"windows", args)) if !args.is_empty() => {
+            reject_options(args)?;
+            Err(usage("`debug windows` takes no arguments"))
+        }
+        Some((&"windows", _)) => Ok(Action::DebugWindows),
         Some((&"dump-window", args)) => Ok(Action::DumpWindow(
             args.iter().map(|arg| (*arg).to_owned()).collect(),
         )),
-        Some(_) | None => Err(usage("`debug` takes `dump-window`")),
+        Some(_) | None => Err(usage("`debug` takes `windows` or `dump-window`")),
     }
 }
 
@@ -241,7 +353,12 @@ mod tests {
             ("events", Action::Events),
             ("sync", Action::Sync),
             ("reload", Action::Reload),
-            ("server run", Action::ServerRun),
+            ("server run", Action::ServerRun(RunOptions::default())),
+            ("debug windows", Action::DebugWindows),
+            (
+                "debug dump-window --pid 412",
+                Action::DumpWindow(vec!["--pid".to_owned(), "412".to_owned()]),
+            ),
             ("server status", Action::ServerStatus),
             ("server stop", Action::ServerStop),
             ("debug dump-window", Action::DumpWindow(vec![])),
@@ -253,6 +370,38 @@ mod tests {
         for (line, expected) in cases {
             assert_eq!(action(line), expected, "{line}");
         }
+    }
+
+    #[test]
+    fn server_run_options_combine_and_a_dry_run_never_registers_hotkeys() {
+        let run = |line: &str| match action(line) {
+            Action::ServerRun(options) => options,
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(
+            run("server run --no-hotkeys"),
+            RunOptions {
+                hotkeys: HotkeyMode::Off,
+                ..RunOptions::default()
+            }
+        );
+        for line in ["server run -v", "server run --verbose"] {
+            assert_eq!(run(line).verbosity, Verbosity::Verbose, "{line}");
+        }
+        let dry = RunOptions {
+            writes: Writes::DryRun,
+            hotkeys: HotkeyMode::Off,
+            verbosity: Verbosity::Quiet,
+        };
+        assert_eq!(run("server run --dry-run"), dry);
+        assert_eq!(run("server run --dry-run --no-hotkeys"), dry);
+        assert_eq!(
+            run("server run -v --dry-run"),
+            RunOptions {
+                verbosity: Verbosity::Verbose,
+                ..dry
+            }
+        );
     }
 
     #[test]
@@ -299,8 +448,24 @@ mod tests {
             ("reload x", "`reload` takes no arguments"),
             ("server", server),
             ("server restart", server),
-            ("debug", "`debug` takes `dump-window`"),
-            ("debug dump-tree", "`debug` takes `dump-window`"),
+            ("debug", "`debug` takes `windows` or `dump-window`"),
+            (
+                "debug dump-tree",
+                "`debug` takes `windows` or `dump-window`",
+            ),
+            ("debug windows all", "`debug windows` takes no arguments"),
+            ("debug windows --pid 1", "unknown option `--pid`"),
+            ("--dry-run", "unknown option `--dry-run`"),
+            ("server status --dry-run", "unknown option `--dry-run`"),
+            ("focus left --verbose", "unknown option `--verbose`"),
+            (
+                "server run --dry",
+                "`server run` takes `--dry-run`, `--no-hotkeys`, and `--verbose`, not `--dry`",
+            ),
+            (
+                "server run now",
+                "`server run` takes `--dry-run`, `--no-hotkeys`, and `--verbose`, not `now`",
+            ),
         ];
         for (line, expected) in cases {
             assert_eq!(error(line), expected, "{line}");

@@ -163,6 +163,26 @@ fn install(signal: libc::c_int) -> io::Result<()> {
     }
 }
 
+/// The second of the day in the local time zone for a Unix time, 0 when the system
+/// cannot say.
+#[must_use]
+pub fn local_seconds_of_day(unix_seconds: u64) -> u32 {
+    let Ok(time) = libc::time_t::try_from(unix_seconds) else {
+        return 0;
+    };
+    let mut parts = MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: `time` and `parts` are live for the call, and `localtime_r` writes only
+    // into `parts`. It is the thread-safe variant of `localtime`.
+    let filled = unsafe { libc::localtime_r(&raw const time, parts.as_mut_ptr()) };
+    if filled.is_null() {
+        return 0;
+    }
+    // SAFETY: `localtime_r` returned non-null, so it initialized `parts`.
+    let parts = unsafe { parts.assume_init() };
+    let seconds = parts.tm_hour * 3600 + parts.tm_min * 60 + parts.tm_sec;
+    u32::try_from(seconds).unwrap_or(0)
+}
+
 /// Sends a signal to this process. For tests of the signal path.
 #[cfg(test)]
 pub fn raise(signal: libc::c_int) {
@@ -177,6 +197,15 @@ mod tests {
     use std::io::Read;
 
     use super::*;
+
+    #[test]
+    fn the_local_second_of_the_day_is_within_a_day_and_follows_the_clock() {
+        let now = 1_797_206_400;
+        let first = local_seconds_of_day(now);
+        assert!(first < 86_400 + 2, "{first}");
+        let next = local_seconds_of_day(now + 1);
+        assert!(next == first + 1 || next == 0, "{first} then {next}");
+    }
 
     #[test]
     fn uid_of_a_socket_pair_is_our_own() {

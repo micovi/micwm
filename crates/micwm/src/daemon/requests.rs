@@ -1,9 +1,11 @@
 //! Answers to client requests.
 
-use micwm_core::{Command, Input, ObjectId, Pid, Platform, Target};
+use micwm_core::{Command, Input, ObjectId, Pid, Target};
 use micwm_ipc::{ErrorKind, ErrorReply, Listing, Reply, Request, Response, StatusView};
 
 use super::{Daemon, Flow, convert};
+use crate::log;
+use crate::seams::{Desktop, SweepReason};
 use crate::whoami;
 
 type Answer = Result<Reply, ErrorReply>;
@@ -15,7 +17,7 @@ fn failure(kind: ErrorKind, message: impl Into<String>) -> ErrorReply {
     }
 }
 
-impl<P: Platform> Daemon<P> {
+impl<P: Desktop> Daemon<P> {
     /// Carries out a request. The response holds the revision after it.
     pub(super) fn answer(&mut self, request: Request) -> (Response, Flow) {
         let mut flow = Flow::Continue;
@@ -40,7 +42,10 @@ impl<P: Platform> Daemon<P> {
         let revision = self.revision();
         let response = match answer {
             Ok(reply) => Response::ok(revision, reply),
-            Err(error) => Response::error(revision, error.kind, error.message),
+            Err(error) => {
+                log::debug(|| format!("request failed: {}", error.message));
+                Response::error(revision, error.kind, error.message)
+            }
         };
         (response, flow)
     }
@@ -106,8 +111,12 @@ impl<P: Platform> Daemon<P> {
         Ok(Reply::Window(convert::window(&view)))
     }
 
+    /// Reads the screen again and reconciles the model with the windows that exist.
+    /// With a platform that lists windows in the background the answer goes out before
+    /// the list is in; the model follows within the platform's sweep deadline.
     fn sync(&mut self) -> Answer {
-        self.sweep()
+        self.reread_screen();
+        self.sweep(SweepReason::Sync)
             .map_err(|error| convert::platform_error(&error))?;
         Ok(Reply::Done)
     }
@@ -130,16 +139,21 @@ impl<P: Platform> Daemon<P> {
     }
 
     fn status(&self) -> StatusView {
+        let desktop = self.platform.status();
         StatusView {
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             mode: self.world.mode().to_owned(),
-            accessibility: self.accessibility,
+            accessibility: desktop.accessibility,
             locked: match self.world.lock() {
                 micwm_core::LockState::Locked => true,
                 micwm_core::LockState::Unlocked => false,
             },
             config_error: self.config_error.clone(),
+            hotkey_error: self.hotkeys.error().map(str::to_owned),
+            dry_run: desktop.dry_run,
+            ax_timeouts: desktop.timeouts,
+            ax_failures: desktop.failures,
         }
     }
 }

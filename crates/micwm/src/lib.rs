@@ -1,13 +1,15 @@
 //! The micwm daemon and its command line client.
 //!
 //! Module map: [`daemon`] owns the model, [`server`] puts it behind the Unix socket,
-//! [`cli`] is the client, and [`seams`] with [`wiring`] is where the window system, the
-//! config loader, and the hotkeys are plugged in.
+//! [`cli`] is the client, [`seams`] names what the daemon needs from outside, and
+//! [`wiring`] provides it: the macOS backend, `init.lua`, and Carbon hotkeys.
+//! [`dry_run`] is the window system of `server run --dry-run`.
 
 #![deny(unsafe_code)]
 
 pub mod cli;
 pub mod daemon;
+pub mod dry_run;
 mod log;
 pub mod queue;
 pub mod seams;

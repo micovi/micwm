@@ -9,6 +9,7 @@ use micwm_core::{
 use micwm_ipc::{ErrorKind, Event, EventKind, Outcome, Reply, Request, Response, WindowState};
 
 use super::*;
+use crate::seams::{DesktopStatus, SweepReason};
 use crate::state_file::{Frames, StateFile};
 use crate::testing::{
     Call, FakeConfig, FakeHotkeys, FakePlatform, SCREEN, TempDir, config, floating, info,
@@ -41,7 +42,6 @@ impl Rig {
             Box::new(hotkeys.clone()),
             DaemonOptions {
                 state_path: dir.path().join("state/state.json"),
-                accessibility: true,
             },
         );
         Self {
@@ -453,12 +453,105 @@ fn sync_reconciles_with_a_sweep_and_reports_a_platform_failure() {
 }
 
 #[test]
+fn sync_reads_the_screen_again_and_survives_a_screen_that_cannot_be_read() {
+    let mut rig = Rig::with_windows(1);
+    rig.platform.state().windows = vec![info(1, "com.example.app")];
+    let smaller = Rect::new(0, 0, 400, 300);
+    rig.platform.state().screen = smaller;
+    assert_eq!(rig.request(Request::Sync).result, Outcome::Ok(Reply::Done));
+    assert_eq!(rig.daemon.world().monitor().screen, smaller);
+    let calls = rig.platform.take_calls();
+    assert_eq!(
+        calls[..2],
+        [Call::SetFrame(1, Rect::new(8, 8, 384, 284)), Call::Sweep],
+        "the new screen is applied before the sweep"
+    );
+
+    rig.platform.state().screen_error = Some(PlatformError::Failed("no display".to_owned()));
+    assert_eq!(rig.request(Request::Sync).result, Outcome::Ok(Reply::Done));
+    assert_eq!(rig.daemon.world().monitor().screen, smaller);
+}
+
+#[test]
+fn a_platform_that_sweeps_in_the_background_is_asked_and_not_waited_for() {
+    let platform = FakePlatform::new();
+    platform.state().background_sweeps = true;
+    platform.state().windows = vec![info(1, "com.example.app")];
+    let mut rig = Rig::build(FakeConfig::new(Config::default()), platform, TempDir::new());
+    rig.daemon.start();
+    assert_eq!(rig.request(Request::Sync).result, Outcome::Ok(Reply::Done));
+    assert_eq!(rig.platform.take_calls(), vec![], "no blocking sweep");
+    assert_eq!(
+        rig.platform.state().sweep_reasons,
+        vec![SweepReason::Start, SweepReason::Sync]
+    );
+    assert!(rig.daemon.world().windows().is_empty());
+
+    // The list arrives later, as an input.
+    rig.input(Input::Sweep(vec![info(1, "com.example.app")]));
+    assert_eq!(rig.platform.take_calls(), vec![Call::SetFrame(1, FULL)]);
+}
+
+#[test]
+fn a_sweep_that_arrives_as_an_input_retries_the_frames_of_a_crashed_run() {
+    let dir = TempDir::new();
+    save_state(&dir, &[(1, LEFT), (2, RIGHT)]);
+    let platform = FakePlatform::new();
+    platform.state().background_sweeps = true;
+    // At start the platform cannot reach either window yet.
+    platform.state().hung.insert(1);
+    platform.state().missing.insert(2);
+    let mut rig = Rig::build(FakeConfig::new(Config::default()), platform, dir);
+    rig.daemon.start();
+    assert_eq!(rig.platform.take_calls(), vec![]);
+    assert_eq!(rig.saved(), Some(vec![(1, LEFT), (2, RIGHT)]));
+
+    rig.platform.state().hung.clear();
+    rig.input(Input::Sweep(vec![floating(1, "a")]));
+    assert_eq!(rig.platform.take_calls(), vec![Call::SetFrame(1, LEFT)]);
+    assert_eq!(rig.saved(), None, "window 2 is gone for good and forgotten");
+}
+
+#[test]
+fn status_reports_what_the_window_system_says_about_itself() {
+    let mut rig = Rig::started(Config::default());
+    rig.platform.state().status = DesktopStatus {
+        accessibility: false,
+        dry_run: true,
+        timeouts: 3,
+        failures: 5,
+    };
+    let status = rig.status();
+    assert!(!status.accessibility);
+    assert!(status.dry_run);
+    assert_eq!((status.ax_timeouts, status.ax_failures), (3, 5));
+    assert_eq!(rig.daemon.desktop_status(), rig.platform.state().status);
+}
+
+#[test]
+fn stopping_waits_for_the_platform_once_and_a_slow_platform_does_not_prevent_it() {
+    let mut rig = Rig::with_windows(2);
+    rig.ok("move-to-workspace 2");
+    rig.platform.take_calls();
+    rig.platform.state().flush_fails = true;
+    assert_eq!(rig.request(Request::Stop).result, Outcome::Ok(Reply::Done));
+    assert!(rig.daemon.is_stopped());
+    assert_eq!(
+        rig.frames_set().len(),
+        1,
+        "the parked window is written back"
+    );
+    rig.daemon.shutdown();
+    assert_eq!(rig.platform.state().flushes, 1);
+}
+
+#[test]
 fn a_start_without_permission_or_screen_still_answers() {
     let platform = FakePlatform::new();
     platform.state().sweep_error = Some(PlatformError::NotTrusted);
     platform.state().screen_error = Some(PlatformError::Failed("no display".to_owned()));
     let mut rig = Rig::build(FakeConfig::new(Config::default()), platform, TempDir::new());
-    rig.daemon.set_accessibility(false);
+    rig.platform.state().status.accessibility = false;
     rig.daemon.start();
     assert_eq!(rig.platform.take_calls(), vec![Call::Sweep]);
     assert_eq!(rig.daemon.world().monitor().screen, FALLBACK_SCREEN);
@@ -620,6 +713,10 @@ fn an_invalid_config_at_start_means_defaults_and_a_status_error() {
             accessibility: true,
             locked: false,
             config_error: Some("init.lua:1: syntax error".to_owned()),
+            hotkey_error: None,
+            dry_run: false,
+            ax_timeouts: 0,
+            ax_failures: 0,
         }
     );
 }
@@ -646,7 +743,6 @@ fn a_source_can_supply_its_own_fallback_config() {
         Box::new(hotkeys.clone()),
         DaemonOptions {
             state_path: dir.path().join("state.json"),
-            accessibility: true,
         },
     );
     assert_eq!(hotkeys.chords(), vec!["alt-q"]);
@@ -656,9 +752,12 @@ fn a_source_can_supply_its_own_fallback_config() {
 #[test]
 fn a_sink_that_fails_does_not_stop_the_daemon() {
     let mut rig = Rig::started(keymap());
+    assert_eq!(rig.status().hotkey_error, None);
     rig.hotkeys.fail_with("carbon said no");
     rig.ok("mode resize");
-    assert_eq!(rig.status().mode, "resize");
+    let status = rig.status();
+    assert_eq!(status.mode, "resize");
+    assert_eq!(status.hotkey_error.as_deref(), Some("carbon said no"));
 }
 
 // --- events -----------------------------------------------------------------------

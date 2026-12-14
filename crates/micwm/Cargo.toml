@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 micwm-core.workspace = true
 micwm-ipc.workspace = true
+micwm-macos.workspace = true
+micwm-config.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow = "=1.0.105"

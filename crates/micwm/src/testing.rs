@@ -5,12 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use micwm_core::{
     Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
 };
 
-use crate::seams::{ConfigSource, HotkeySink};
+use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, SweepReason, Swept};
 
 /// A directory under the system temp dir, deleted on drop. The path is short so a Unix
 /// socket inside it fits the 104-byte limit.
@@ -80,10 +81,21 @@ pub struct FakeState {
     pub sweep_error: Option<PlatformError>,
     /// When set, `screen` fails with it.
     pub screen_error: Option<PlatformError>,
+    /// What `screen` returns.
+    pub screen: Rect,
     /// Windows whose app does not answer: every call on them times out.
     pub hung: BTreeSet<u32>,
     /// Windows the platform does not know.
     pub missing: BTreeSet<u32>,
+    /// What `Desktop::status` reports.
+    pub status: DesktopStatus,
+    /// When set, `Desktop::list_windows` answers `Queued` instead of sweeping.
+    pub background_sweeps: bool,
+    /// The reasons `Desktop::list_windows` was called with.
+    pub sweep_reasons: Vec<SweepReason>,
+    /// How often `Desktop::flush` was called, and what it answers.
+    pub flushes: usize,
+    pub flush_fails: bool,
 }
 
 /// A platform that records calls. Clones share one state, so a test keeps a handle
@@ -98,8 +110,14 @@ impl FakePlatform {
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
+            screen: SCREEN,
             hung: BTreeSet::new(),
             missing: BTreeSet::new(),
+            status: DesktopStatus::default(),
+            background_sweeps: false,
+            sweep_reasons: Vec::new(),
+            flushes: 0,
+            flush_fails: false,
         })))
     }
 
@@ -153,10 +171,31 @@ impl Platform for FakePlatform {
     }
 
     fn screen(&self) -> Result<Rect, PlatformError> {
-        match &self.state().screen_error {
+        let state = self.state();
+        match &state.screen_error {
             Some(error) => Err(error.clone()),
-            None => Ok(SCREEN),
+            None => Ok(state.screen),
         }
+    }
+}
+
+impl Desktop for FakePlatform {
+    fn status(&self) -> DesktopStatus {
+        self.state().status
+    }
+
+    fn list_windows(&mut self, reason: SweepReason) -> Result<Swept, PlatformError> {
+        self.state().sweep_reasons.push(reason);
+        if self.state().background_sweeps {
+            return Ok(Swept::Queued);
+        }
+        self.sweep().map(Swept::Listed)
+    }
+
+    fn flush(&mut self, _timeout: Duration) -> bool {
+        let mut state = self.state();
+        state.flushes += 1;
+        !state.flush_fails
     }
 }
 
@@ -191,6 +230,10 @@ impl FakeHotkeys {
 
     pub fn fail_with(&self, message: &str) {
         *self.error.lock().unwrap() = Some(message.to_owned());
+    }
+
+    pub fn succeed(&self) {
+        *self.error.lock().unwrap() = None;
     }
 }
 

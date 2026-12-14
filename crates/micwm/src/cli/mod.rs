@@ -10,15 +10,16 @@ pub mod output;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use micwm_ipc::{Reply, Request, Response, encode};
 
-use self::args::{Action, Format, Invocation, Scope};
+use self::args::{Action, Format, Invocation, RunOptions, Scope};
 use self::client::Client;
-use crate::sys;
+use crate::server::ServerPaths;
 
 /// The exit code for a failed request or a daemon that is not running.
 pub const EXIT_FAILURE: u8 = 1;
@@ -29,13 +30,34 @@ pub const EXIT_USAGE: u8 = 2;
 /// the text to print, or the reason it failed.
 pub type DumpWindow<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
 
+/// Runs `micwm debug windows`: returns the listing in the given format, or the reason
+/// it failed.
+pub type ListWindows<'a> = &'a dyn Fn(Format) -> Result<String, String>;
+
 /// What the client cannot do by itself; filled in by [`crate::wiring`].
 #[derive(Clone, Copy)]
 pub struct Seams<'a> {
     /// Runs `micwm server run` and returns when the daemon stopped.
-    pub server: &'a dyn Fn() -> anyhow::Result<()>,
-    /// Runs `micwm debug dump-window`. `None` until a platform is wired in.
-    pub dump_window: Option<DumpWindow<'a>>,
+    pub server: &'a dyn Fn(RunOptions) -> anyhow::Result<()>,
+    /// Runs `micwm debug windows`.
+    pub list_windows: ListWindows<'a>,
+    /// Runs `micwm debug dump-window`.
+    pub dump_window: DumpWindow<'a>,
+}
+
+/// The bundle identifier of `micwm.app`, as `scripts/bundle.sh` writes it.
+pub const BUNDLE_ID: &str = "dev.micovi.micwm";
+
+/// The arguments to act on. An app bundle is started without any (a double click,
+/// `open micwm.app`), and then it is the daemon that is wanted. Launch Services marks
+/// such a start by putting the bundle identifier into `__CFBundleIdentifier`; a shell
+/// inside a terminal carries the terminal's identifier there, so `micwm` typed without
+/// arguments still gets the usage hint.
+fn effective_args(args: Vec<String>, launched_bundle: Option<&OsStr>) -> Vec<String> {
+    if args.is_empty() && launched_bundle == Some(OsStr::new(BUNDLE_ID)) {
+        return vec!["server".to_owned(), "run".to_owned()];
+    }
+    args
 }
 
 /// Everything a run of the client depends on, so tests can point it somewhere safe.
@@ -69,16 +91,18 @@ impl Failure {
     }
 }
 
-/// The entry point of the binary: the real arguments, the current user's socket, the
-/// real stdout and stderr.
+/// The entry point of the binary: the real arguments, the current user's socket (or
+/// the one `MICWM_SOCKET` names), the real stdout and stderr.
 #[must_use]
 pub fn main(seams: Seams<'_>) -> ExitCode {
     let mut args = Vec::new();
     for arg in std::env::args_os().skip(1) {
         args.push(arg.to_string_lossy().into_owned());
     }
+    let launched_bundle = std::env::var_os("__CFBundleIdentifier");
+    let args = effective_args(args, launched_bundle.as_deref());
     let context = Context {
-        socket: micwm_ipc::socket_path(sys::current_uid()),
+        socket: ServerPaths::socket_for_current_user(),
         pid: i32::try_from(std::process::id()).unwrap_or(0),
         seams,
     };
@@ -116,10 +140,18 @@ fn execute(
         Action::Version => {
             return print(out, &format!("micwm {}\n", env!("CARGO_PKG_VERSION")));
         }
-        Action::ServerRun => {
-            return (context.seams.server)().map_err(|error| Failure::new(format!("{error:#}")));
+        Action::ServerRun(options) => {
+            return (context.seams.server)(*options)
+                .map_err(|error| Failure::new(format!("{error:#}")));
         }
-        Action::DumpWindow(args) => return dump_window(args, context, out),
+        Action::DebugWindows => {
+            let listing = (context.seams.list_windows)(invocation.format);
+            return print_lines(out, listing.map_err(Failure::new)?);
+        }
+        Action::DumpWindow(args) => {
+            let dump = (context.seams.dump_window)(args);
+            return print_lines(out, dump.map_err(Failure::new)?);
+        }
         Action::Events => return events(invocation.format, context, out),
         Action::Command(text) => Request::Command { text: text.clone() },
         Action::Ls(_) => Request::Ls,
@@ -142,9 +174,10 @@ fn execute(
         | Action::Events
         | Action::Sync
         | Action::Reload
-        | Action::ServerRun
+        | Action::ServerRun(_)
         | Action::ServerStatus
         | Action::ServerStop
+        | Action::DebugWindows
         | Action::DumpWindow(_) => Scope::All,
     };
     let mut client = Client::connect(&context.socket).map_err(Failure::new)?;
@@ -198,13 +231,8 @@ fn events(format: Format, context: &Context<'_>, out: &mut dyn Write) -> Result<
     Ok(())
 }
 
-fn dump_window(args: &[String], context: &Context<'_>, out: &mut dyn Write) -> Result<(), Failure> {
-    let Some(dump) = context.seams.dump_window else {
-        return Err(Failure::new(
-            "debug dump-window is not available: this build has no window system backend",
-        ));
-    };
-    let mut text = dump(args).map_err(Failure::new)?;
+/// Prints text that must end with a line break.
+fn print_lines(out: &mut dyn Write, mut text: String) -> Result<(), Failure> {
     if !text.ends_with('\n') {
         text.push('\n');
     }

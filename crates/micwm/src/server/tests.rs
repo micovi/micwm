@@ -19,9 +19,23 @@ use crate::testing::{Call, FakeConfig, FakeHotkeys, FakePlatform, TempDir, confi
 /// Larger than any process ID macOS hands out, so `whoami` finds no parent for it.
 const NO_SUCH_PID: i32 = i32::MAX;
 
-fn no_server() -> anyhow::Result<()> {
+fn no_server(_: cli::args::RunOptions) -> anyhow::Result<()> {
     bail!("not in tests")
 }
+
+fn no_windows(_: cli::args::Format) -> Result<String, String> {
+    Err("not in tests".to_owned())
+}
+
+fn no_dump(_: &[String]) -> Result<String, String> {
+    Err("not in tests".to_owned())
+}
+
+const SEAMS: Seams<'static> = Seams {
+    server: &no_server,
+    list_windows: &no_windows,
+    dump_window: &no_dump,
+};
 
 struct Running {
     paths: ServerPaths,
@@ -49,7 +63,6 @@ fn setup(platform: &FakePlatform, hotkeys: &FakeHotkeys) -> ServerSetup<FakePlat
         platform: platform.clone(),
         config: Box::new(FakeConfig::new(keymap)),
         hotkeys: Box::new(hotkeys.clone()),
-        accessibility: true,
     }
 }
 
@@ -83,10 +96,7 @@ impl Running {
         let context = Context {
             socket: self.paths.socket.clone(),
             pid: NO_SUCH_PID,
-            seams: Seams {
-                server: &no_server,
-                dump_window: None,
-            },
+            seams: SEAMS,
         };
         let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
         let mut out = Vec::new();
@@ -289,10 +299,7 @@ fn the_events_subcommand_prints_lines_until_the_daemon_stops() {
             let context = Context {
                 socket,
                 pid: 1,
-                seams: Seams {
-                    server: &no_server,
-                    dump_window: None,
-                },
+                seams: SEAMS,
             };
             let mut out = ChannelWriter(lines);
             let mut err = Vec::new();
@@ -408,7 +415,9 @@ fn a_pumped_server_is_driven_by_its_waker() {
     assert_eq!(stop.into_result().unwrap(), Reply::Done);
     assert!(!paths.socket.exists());
     assert_eq!(server.pump(), Flow::Stop, "a stopped server stays stopped");
-    server.daemon_mut().set_accessibility(false);
+    server
+        .daemon_mut()
+        .set_parent_lookup(Box::new(crate::whoami::ProcParents));
     assert_eq!(server.daemon().subscriber_count(), 0);
 }
 
@@ -432,5 +441,33 @@ fn the_real_paths_are_derived_from_the_environment() {
     // Reads the environment and builds paths; creates nothing and connects nowhere.
     let paths = ServerPaths::for_current_user().unwrap();
     assert!(paths.socket.to_string_lossy().ends_with(".sock"));
-    assert!(paths.state.ends_with("micwm/state.json"));
+    let state = paths.state.to_string_lossy().into_owned();
+    assert!(state.ends_with("state.json"), "{state}");
+}
+
+#[test]
+fn the_state_path_can_be_named_and_an_empty_name_counts_as_unset() {
+    let os = |text: &str| Some(OsString::from(text));
+    let (xdg, home) = (Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u")));
+    let named = ServerPaths::state_from(os("/t/s.json"), xdg, home).unwrap();
+    assert_eq!(named, PathBuf::from("/t/s.json"));
+    let unset = ServerPaths::state_from(os(""), xdg, home).unwrap();
+    assert_eq!(unset, PathBuf::from("/xdg/micwm/state.json"));
+    let error = ServerPaths::state_from(None, None, None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "cannot place the state file: set HOME, XDG_STATE_HOME, or MICWM_STATE"
+    );
+    assert_eq!(path_from(None), None);
+}
+
+#[test]
+fn a_dry_run_keeps_its_state_next_to_the_real_file_under_another_name() {
+    let paths = ServerPaths {
+        socket: PathBuf::from("/t/d.sock"),
+        state: PathBuf::from("/t/state/state.json"),
+    };
+    let dry = paths.clone().for_dry_run();
+    assert_eq!(dry.socket, paths.socket);
+    assert_eq!(dry.state, PathBuf::from("/t/state/state.json.dry-run"));
 }

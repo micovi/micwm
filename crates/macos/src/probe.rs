@@ -98,6 +98,13 @@ pub fn managed_apps() -> Vec<(Pid, String)> {
         .collect()
 }
 
+/// The process of the app that has keyboard focus, if there is one. Needs no
+/// permission.
+#[must_use]
+pub fn frontmost_pid() -> Option<Pid> {
+    appkit::frontmost_app().map(|app| Pid(app.pid))
+}
+
 /// Lists the windows of every app the backend would manage, with their classification.
 ///
 /// # Errors

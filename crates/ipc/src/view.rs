@@ -98,4 +98,12 @@ pub struct StatusView {
     pub locked: bool,
     /// The error of the last config load, when the active config is not the file's.
     pub config_error: Option<String>,
+    /// Why some or all key bindings of the active mode are not live, if so.
+    pub hotkey_error: Option<String>,
+    /// Whether the daemon only logs frame writes, focus changes, and closes.
+    pub dry_run: bool,
+    /// Accessibility calls that timed out since the daemon started.
+    pub ax_timeouts: u64,
+    /// Accessibility calls that were answered with an error since the daemon started.
+    pub ax_failures: u64,
 }

@@ -29,16 +29,16 @@ pub mod socket;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use anyhow::Context;
-use micwm_core::Platform;
 
 use self::socket::SocketServer;
 use crate::daemon::{Daemon, DaemonOptions, Flow};
 use crate::queue::{DaemonInput, DaemonSender, queue};
-use crate::seams::{ConfigSource, HotkeySink};
+use crate::seams::{ConfigSource, Desktop, HotkeySink};
 use crate::{signals, state_file, sys};
 
 /// Where a server keeps its socket and its state file.
@@ -50,36 +50,74 @@ pub struct ServerPaths {
     pub state: PathBuf,
 }
 
+/// The environment variable that names the socket, for a second instance or a test.
+pub const SOCKET_ENV: &str = "MICWM_SOCKET";
+/// The environment variable that names the state file.
+pub const STATE_ENV: &str = "MICWM_STATE";
+
+/// The path an environment variable names. An empty value counts as unset.
+fn path_from(value: Option<OsString>) -> Option<PathBuf> {
+    value.filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
 impl ServerPaths {
-    /// The paths of the current user: the socket from [`micwm_ipc::socket_path`] and
-    /// the state file from [`state_file::default_path`].
+    /// The socket of the current user: the path in `MICWM_SOCKET` when set, otherwise
+    /// [`micwm_ipc::socket_path`]. The daemon and the client both use this.
+    #[must_use]
+    pub fn socket_for_current_user() -> PathBuf {
+        path_from(std::env::var_os(SOCKET_ENV))
+            .unwrap_or_else(|| micwm_ipc::socket_path(sys::current_uid()))
+    }
+
+    /// The paths of the current user: the socket from
+    /// [`ServerPaths::socket_for_current_user`] and the state file from `MICWM_STATE`
+    /// when set, otherwise from [`state_file::default_path`].
     ///
     /// # Errors
     ///
-    /// When neither `XDG_STATE_HOME` nor `HOME` says where state goes.
+    /// When neither `MICWM_STATE`, `XDG_STATE_HOME`, nor `HOME` says where state goes.
     pub fn for_current_user() -> anyhow::Result<Self> {
         let xdg = std::env::var_os("XDG_STATE_HOME");
         let home = std::env::var_os("HOME");
-        let state = state_file::default_path(xdg.as_deref(), home.as_deref())
-            .context("cannot place the state file: set HOME or XDG_STATE_HOME")?;
+        let state = Self::state_from(std::env::var_os(STATE_ENV), xdg.as_deref(), home.as_deref())?;
         Ok(Self {
-            socket: micwm_ipc::socket_path(sys::current_uid()),
+            socket: Self::socket_for_current_user(),
             state,
         })
+    }
+
+    fn state_from(
+        named: Option<OsString>,
+        xdg: Option<&OsStr>,
+        home: Option<&OsStr>,
+    ) -> anyhow::Result<PathBuf> {
+        if let Some(path) = path_from(named) {
+            return Ok(path);
+        }
+        state_file::default_path(xdg, home)
+            .context("cannot place the state file: set HOME, XDG_STATE_HOME, or MICWM_STATE")
+    }
+
+    /// The same socket with a state file of its own, so that a dry run, which only
+    /// pretends to move windows, can neither use up nor overwrite the frames a real run
+    /// saved for crash recovery.
+    #[must_use]
+    pub fn for_dry_run(mut self) -> Self {
+        let mut name = self.state.file_name().unwrap_or_default().to_os_string();
+        name.push(".dry-run");
+        self.state.set_file_name(name);
+        self
     }
 }
 
 /// The seams of one server: everything the integrator provides.
-pub struct ServerSetup<P: Platform> {
+pub struct ServerSetup<P: Desktop> {
     /// The window system.
     pub platform: P,
     /// Where the config comes from, at start and on `reload`.
     pub config: Box<dyn ConfigSource>,
     /// Where the active mode's key bindings go.
     pub hotkeys: Box<dyn HotkeySink>,
-    /// Whether the Accessibility permission is granted, for `server status`. Update it
-    /// later with [`Daemon::set_accessibility`].
-    pub accessibility: bool,
 }
 
 /// A bound socket waiting for its daemon. Clients can already connect; their requests
@@ -92,13 +130,13 @@ pub struct Bound {
 }
 
 /// A running daemon with its socket.
-pub struct Server<P: Platform> {
+pub struct Server<P: Desktop> {
     daemon: Daemon<P>,
     inputs: Receiver<DaemonInput>,
     socket: SocketServer,
 }
 
-impl<P: Platform> Server<P> {
+impl<P: Desktop> Server<P> {
     /// Handles everything that is queued and returns without waiting. Call it from the
     /// thread that owns the server whenever the queue's waker fired.
     pub fn pump(&mut self) -> Flow {
@@ -140,7 +178,7 @@ impl<P: Platform> Server<P> {
         &self.daemon
     }
 
-    /// The daemon, for example to update the Accessibility flag.
+    /// The daemon, for example to replace the process table `whoami` uses.
     pub const fn daemon_mut(&mut self) -> &mut Daemon<P> {
         &mut self.daemon
     }
@@ -169,10 +207,9 @@ impl Bound {
 
     /// Builds the daemon and lets it take over: crash recovery from the state file,
     /// then the first sweep. Call it on the thread that will run or pump the server.
-    pub fn start<P: Platform>(self, setup: ServerSetup<P>) -> Server<P> {
+    pub fn start<P: Desktop>(self, setup: ServerSetup<P>) -> Server<P> {
         let options = DaemonOptions {
             state_path: self.state,
-            accessibility: setup.accessibility,
         };
         let mut daemon = Daemon::new(setup.platform, setup.config, setup.hotkeys, options);
         daemon.start();
@@ -195,7 +232,7 @@ impl Bound {
 ///
 /// When the socket cannot be bound, the signal handler cannot be installed, or `build`
 /// fails. Nothing has touched a window in any of these cases.
-pub fn run_server<P: Platform>(
+pub fn run_server<P: Desktop>(
     paths: &ServerPaths,
     build: impl FnOnce(&DaemonSender) -> anyhow::Result<ServerSetup<P>>,
 ) -> anyhow::Result<()> {

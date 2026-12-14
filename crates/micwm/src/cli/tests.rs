@@ -6,8 +6,15 @@ use anyhow::bail;
 use super::*;
 use crate::testing::TempDir;
 
-fn fail_to_serve() -> anyhow::Result<()> {
+fn fail_to_serve(_: RunOptions) -> anyhow::Result<()> {
     bail!("no backend")
+}
+
+fn windows(format: Format) -> Result<String, String> {
+    match format {
+        Format::Human => Ok("ID  APP\n".to_owned()),
+        Format::Json => Err("the Accessibility permission is not granted".to_owned()),
+    }
 }
 
 fn dump(args: &[String]) -> Result<String, String> {
@@ -38,7 +45,8 @@ fn run_offline(line: &str, seams: Seams<'_>) -> (u8, String, String) {
 
 const UNWIRED: Seams<'static> = Seams {
     server: &fail_to_serve,
-    dump_window: None,
+    list_windows: &windows,
+    dump_window: &dump,
 };
 
 #[test]
@@ -91,36 +99,55 @@ fn every_daemon_request_says_clearly_when_the_daemon_is_not_running() {
 }
 
 #[test]
-fn server_run_goes_through_the_seam() {
+fn server_run_goes_through_the_seam_with_its_options() {
     let (code, _, err) = run_offline("server run", UNWIRED);
     assert_eq!((code, err.as_str()), (EXIT_FAILURE, "micwm: no backend\n"));
-    let wired = Seams {
-        server: &|| Ok(()),
-        dump_window: None,
+    let seen = std::cell::Cell::new(None);
+    let record = |options: RunOptions| {
+        seen.set(Some(options));
+        Ok(())
     };
-    assert_eq!(run_offline("server run", wired).0, 0);
+    let wired = Seams {
+        server: &record,
+        ..UNWIRED
+    };
+    assert_eq!(run_offline("server run --dry-run -v", wired).0, 0);
+    assert_eq!(
+        seen.get(),
+        Some(RunOptions {
+            writes: args::Writes::DryRun,
+            hotkeys: args::HotkeyMode::Off,
+            verbosity: args::Verbosity::Verbose,
+        })
+    );
 }
 
 #[test]
-fn dump_window_goes_through_the_seam_or_says_it_is_not_available() {
-    let (code, out, err) = run_offline("debug dump-window", UNWIRED);
-    assert_eq!(code, EXIT_FAILURE);
-    assert_eq!(out, "");
-    assert_eq!(
-        err,
-        "micwm: debug dump-window is not available: this build has no window system backend\n"
-    );
-    let wired = Seams {
-        server: &fail_to_serve,
-        dump_window: Some(&dump),
-    };
-    let (code, out, _) = run_offline("debug dump-window 412", wired);
+fn the_debug_commands_go_through_their_seams_without_a_daemon() {
+    let (code, out, _) = run_offline("debug dump-window 412", UNWIRED);
     assert_eq!((code, out.as_str()), (0, "{\"pid\":412}\n"));
-    let (code, _, err) = run_offline("debug dump-window", wired);
+    let (code, _, err) = run_offline("debug dump-window", UNWIRED);
     assert_eq!(
         (code, err.as_str()),
         (EXIT_FAILURE, "micwm: no window under the pointer\n")
     );
+    let (code, out, _) = run_offline("debug windows", UNWIRED);
+    assert_eq!((code, out.as_str()), (0, "ID  APP\n"));
+    let (code, out, err) = run_offline("debug windows --json", UNWIRED);
+    assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+    assert_eq!(err, "micwm: the Accessibility permission is not granted\n");
+}
+
+#[test]
+fn an_app_bundle_started_without_arguments_runs_the_daemon() {
+    let ours = OsStr::new(BUNDLE_ID);
+    let terminal = OsStr::new("com.mitchellh.ghostty");
+    let run = vec!["server".to_owned(), "run".to_owned()];
+    assert_eq!(effective_args(vec![], Some(ours)), run);
+    assert_eq!(effective_args(vec![], Some(terminal)), Vec::<String>::new());
+    assert_eq!(effective_args(vec![], None), Vec::<String>::new());
+    let ls = vec!["ls".to_owned()];
+    assert_eq!(effective_args(ls.clone(), Some(ours)), ls);
 }
 
 struct ClosedPipe;

@@ -181,20 +181,32 @@ pub fn status(view: &StatusView, revision: u64) -> String {
     let accessibility = if view.accessibility {
         "granted"
     } else {
-        "missing (grant it in System Settings > Privacy & Security > Accessibility)"
+        "missing (grant it in System Settings > Privacy & Security > Accessibility; \
+         no window is touched until then)"
     };
     let config = match &view.config_error {
         Some(error) => format!("error: {error}"),
         None => "ok".to_owned(),
     };
+    let hotkeys = match &view.hotkey_error {
+        Some(error) => error.clone(),
+        None => "ok".to_owned(),
+    };
+    let ax_errors = format!(
+        "{} timeouts, {} failures",
+        view.ax_timeouts, view.ax_failures
+    );
     pairs(&[
         ("pid", view.pid.to_string()),
         ("version", view.version.clone()),
         ("revision", revision.to_string()),
         ("mode", view.mode.clone()),
         ("accessibility", accessibility.to_owned()),
+        ("dry run", yes_no(view.dry_run).to_owned()),
         ("locked", yes_no(view.locked).to_owned()),
         ("config", config),
+        ("hotkeys", hotkeys),
+        ("ax errors", ax_errors),
     ])
 }
 
@@ -366,6 +378,10 @@ zoomed    window:7
             accessibility: true,
             locked: false,
             config_error: None,
+            hotkey_error: None,
+            dry_run: false,
+            ax_timeouts: 0,
+            ax_failures: 3,
         };
         assert_eq!(
             status(&view, 42),
@@ -375,15 +391,22 @@ version        0.1.0
 revision       42
 mode           default
 accessibility  granted
+dry run        no
 locked         no
 config         ok
+hotkeys        ok
+ax errors      0 timeouts, 3 failures
 "
         );
         view.accessibility = false;
+        view.dry_run = true;
+        view.hotkey_error = Some("not registered: alt-h (in use by another app)".to_owned());
         view.config_error = Some("init.lua:3: unknown command `fcus`".to_owned());
         let text = status(&view, 42);
         assert!(text.contains("accessibility  missing (grant it in System Settings"));
         assert!(text.contains("config         error: init.lua:3: unknown command `fcus`\n"));
+        assert!(text.contains("dry run        yes\n"));
+        assert!(text.contains("hotkeys        not registered: alt-h (in use by another app)\n"));
     }
 
     #[test]

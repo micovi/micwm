@@ -1,8 +1,81 @@
-//! The seams the integrator fills in: where the config comes from and where hotkeys go.
-//!
-//! The third seam is the window system itself, [`micwm_core::Platform`].
+//! The seams the integrator fills in: the window system, where the config comes from,
+//! and where hotkeys go.
 
-use micwm_core::{Config, KeyChord};
+use std::time::Duration;
+
+use micwm_core::{Config, KeyChord, Platform, PlatformError, WindowInfo};
+
+/// How the window system is doing, for `server status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopStatus {
+    /// Whether the Accessibility permission is granted.
+    pub accessibility: bool,
+    /// Whether frame writes, focus changes, and closes are only logged.
+    pub dry_run: bool,
+    /// Platform calls that timed out since the start.
+    pub timeouts: u64,
+    /// Platform calls that failed since the start.
+    pub failures: u64,
+}
+
+impl Default for DesktopStatus {
+    /// A window system that works and has nothing to report.
+    fn default() -> Self {
+        Self {
+            accessibility: true,
+            dry_run: false,
+            timeouts: 0,
+            failures: 0,
+        }
+    }
+}
+
+/// Why the daemon wants the list of all windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SweepReason {
+    /// The daemon starts.
+    Start,
+    /// A client asked for `sync`.
+    Sync,
+}
+
+/// How a [`Desktop`] delivers the list of all windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Swept {
+    /// Here it is.
+    Listed(Vec<WindowInfo>),
+    /// It arrives later on the queue as [`micwm_core::Input::Sweep`].
+    Queued,
+}
+
+/// The window system as the daemon uses it: [`Platform`] plus what only a daemon
+/// needs. Every method has a default that suits a platform whose calls are carried out
+/// before they return, so `impl Desktop for MyPlatform {}` is enough for such a one.
+pub trait Desktop: Platform {
+    /// How the window system is doing. Called for every `server status`.
+    fn status(&self) -> DesktopStatus {
+        DesktopStatus::default()
+    }
+
+    /// Produces the list of all windows without holding up the daemon's thread longer
+    /// than it must. The default asks [`Platform::sweep`] and waits for it.
+    ///
+    /// # Errors
+    ///
+    /// Why no list will come, for example a missing permission.
+    fn list_windows(&mut self, reason: SweepReason) -> Result<Swept, PlatformError> {
+        let _ = reason;
+        self.sweep().map(Swept::Listed)
+    }
+
+    /// Waits until the calls made so far have been carried out, at most `timeout`.
+    /// Returns whether all of them were. The daemon calls it once, after putting
+    /// parked windows back at shutdown.
+    fn flush(&mut self, timeout: Duration) -> bool {
+        let _ = timeout;
+        true
+    }
+}
 
 /// Loads the configuration, at start and on every `reload`.
 ///

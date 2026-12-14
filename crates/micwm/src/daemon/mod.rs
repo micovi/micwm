@@ -6,6 +6,7 @@
 //! platform that must stay there.
 
 pub mod convert;
+mod describe;
 mod effects;
 mod hotkeys;
 mod persist;
@@ -16,15 +17,16 @@ mod tests;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
-use micwm_core::{Error, Input, Platform, Rect, World};
+use micwm_core::{Error, Input, Rect, World};
 use micwm_ipc::{ErrorKind, Reply, Response};
 
 pub use self::hotkeys::HotkeyTable;
 pub use self::subscribers::Subscribers;
 use crate::log;
 use crate::queue::DaemonInput;
-use crate::seams::{ConfigSource, HotkeySink};
+use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, SweepReason};
 use crate::state_file::{Frames, StateFile};
 use crate::whoami::{ParentLookup, ProcParents};
 
@@ -32,13 +34,15 @@ use crate::whoami::{ParentLookup, ProcParents};
 /// arrives later as [`Input::ScreenChanged`].
 pub const FALLBACK_SCREEN: Rect = Rect::new(0, 0, 1440, 900);
 
+/// How long a stopping daemon waits for the platform to carry out the frame writes
+/// that put parked windows back.
+pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// What a daemon needs besides its seams.
 #[derive(Debug, Clone)]
 pub struct DaemonOptions {
     /// Where parked frames are saved.
     pub state_path: PathBuf,
-    /// Whether the Accessibility permission is granted, for `server status`.
-    pub accessibility: bool,
 }
 
 /// Whether the daemon keeps going after an input.
@@ -58,7 +62,7 @@ enum Phase {
 }
 
 /// Owns the model and carries out what it decides.
-pub struct Daemon<P: Platform> {
+pub struct Daemon<P: Desktop> {
     world: World,
     platform: P,
     config: Box<dyn ConfigSource>,
@@ -72,11 +76,10 @@ pub struct Daemon<P: Platform> {
     /// Frames from a previous run that could not be written back yet.
     unrecovered: Frames,
     parents: Box<dyn ParentLookup>,
-    accessibility: bool,
     phase: Phase,
 }
 
-impl<P: Platform> Daemon<P> {
+impl<P: Desktop> Daemon<P> {
     /// Builds the daemon: loads the config (the source's fallback when it is invalid;
     /// the error then shows in `server status`), reads the
     /// screen, and registers the hotkeys of the default mode. No window is touched
@@ -112,7 +115,6 @@ impl<P: Platform> Daemon<P> {
             saved: Frames::new(),
             unrecovered: Frames::new(),
             parents: Box::new(ProcParents),
-            accessibility: options.accessibility,
             phase: Phase::Running,
         };
         daemon.hotkeys.sync(&daemon.world);
@@ -120,10 +122,10 @@ impl<P: Platform> Daemon<P> {
     }
 
     /// Takes over the desktop: first moves windows that a crashed run left parked back
-    /// on screen, using the state file, then sweeps the platform for every window.
+    /// on screen, using the state file, then asks the platform for every window.
     pub fn start(&mut self) {
         self.recover();
-        if let Err(error) = self.sweep() {
+        if let Err(error) = self.sweep(SweepReason::Start) {
             log::warn(&format!("the first sweep failed: {error}"));
         }
     }
@@ -133,9 +135,10 @@ impl<P: Platform> Daemon<P> {
         if self.phase == Phase::Stopped {
             return Flow::Stop;
         }
+        log::debug(|| format!("input: {}", describe::input(&input)));
         match input {
             DaemonInput::Platform(input) => {
-                self.apply_logged(input);
+                self.platform_input(input);
                 Flow::Continue
             }
             DaemonInput::Hotkey(id) => {
@@ -179,15 +182,20 @@ impl<P: Platform> Daemon<P> {
         }
     }
 
-    /// Stops the daemon: writes the on-screen frame of every parked window, deletes the
-    /// state file (it keeps the windows that could not be reached), releases the
-    /// hotkeys, and ends every event stream. Does nothing the second time.
+    /// Stops the daemon: writes the on-screen frame of every parked window and waits
+    /// for the platform to carry the writes out, deletes the state file (it keeps the
+    /// windows that could not be reached), releases the hotkeys, and ends every event
+    /// stream. Does nothing the second time.
     pub fn shutdown(&mut self) {
         if self.phase == Phase::Stopped {
             return;
         }
         self.phase = Phase::Stopped;
+        log::info("stopping: putting parked windows back on screen");
         self.restore_parked();
+        if !self.platform.flush(FLUSH_TIMEOUT) {
+            log::warn("some windows did not confirm their frame before the deadline");
+        }
         self.hotkeys.clear();
         self.subscribers.clear();
     }
@@ -204,9 +212,10 @@ impl<P: Platform> Daemon<P> {
         &self.world
     }
 
-    /// Updates the Accessibility flag shown by `server status`.
-    pub const fn set_accessibility(&mut self, trusted: bool) {
-        self.accessibility = trusted;
+    /// How the window system is doing right now.
+    #[must_use]
+    pub fn desktop_status(&self) -> DesktopStatus {
+        self.platform.status()
     }
 
     /// Replaces the process table used by `whoami`.
@@ -234,6 +243,25 @@ impl<P: Platform> Daemon<P> {
         Ok(())
     }
 
+    /// Handles what the window system reported. A list of all windows is also the
+    /// moment to retry frames a crashed run left behind: the platform now knows its
+    /// windows, which it may not have at start (no permission yet, or a slow app).
+    fn platform_input(&mut self, input: Input) {
+        match &input {
+            Input::Sweep(_) => self.retry_recovery(),
+            Input::WindowAppeared(_)
+            | Input::WindowGone(_)
+            | Input::WindowFocused(_)
+            | Input::NativeStateChanged { .. }
+            | Input::FrameObserved { .. }
+            | Input::ScreenChanged(_)
+            | Input::LockChanged(_)
+            | Input::Command(_)
+            | Input::ConfigLoaded(_) => {}
+        }
+        self.apply_logged(input);
+    }
+
     fn apply_logged(&mut self, input: Input) {
         if let Err(error) = self.apply(input) {
             log::warn(&format!("input rejected: {error}"));
@@ -242,16 +270,18 @@ impl<P: Platform> Daemon<P> {
 
     fn hotkey(&mut self, id: u32) {
         let Some(command) = self.hotkeys.command(id).cloned() else {
+            log::debug(|| format!("hotkey {id} is no longer bound"));
             return;
         };
         let text = command.to_string();
+        log::debug(|| format!("hotkey {id}: {text}"));
         if let Err(error) = self.apply(Input::Command(command)) {
             log::warn(&format!("hotkey `{text}` failed: {error}"));
         }
     }
 }
 
-impl<P: Platform> Drop for Daemon<P> {
+impl<P: Desktop> Drop for Daemon<P> {
     /// A daemon that goes away without being stopped still puts parked windows back.
     fn drop(&mut self) {
         self.shutdown();

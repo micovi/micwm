@@ -1,0 +1,225 @@
+//! Where the window system, the config loader, and the hotkeys are plugged in.
+//!
+//! # Who owns what
+//!
+//! Everything that is not `Send` lives on the main thread, inside the closure handed
+//! to [`MainLoop::run`]:
+//!
+//! ```text
+//! MainLoop::run(closure)
+//! └─ Server<P>                 P is MacDesktop, or DryRun<MacDesktop> with --dry-run
+//!    ├─ Daemon<P>
+//!    │  ├─ P ─ MacDesktop ─ Backend      (window system; one owner)
+//!    │  ├─ Box<dyn HotkeySink> ─ CarbonSink ─ Hotkeys   (or Disabled)
+//!    │  └─ Box<dyn ConfigSource> ─ FileConfig
+//!    └─ the socket and the receiving end of the queue
+//! ```
+//!
+//! The [`Backend`] has a single owner, the daemon's platform. What the wiring needs
+//! from it after the hand-over goes through the [`Desktop`] trait instead of a second
+//! handle: the Accessibility state and error counters ([`Desktop::status`], read for
+//! every `server status` and after each wake until the permission is there), the
+//! non-blocking sweep for `sync` ([`Desktop::list_windows`]), and the wait for the
+//! last frame writes at shutdown ([`Desktop::flush`], called by the daemon itself
+//! right after it put parked windows back).
+//!
+//! # Threads
+//!
+//! - **Main:** the `AppKit` run loop. Hotkey presses and workspace notifications arrive
+//!   here. Each wake runs the closure, which pumps the server until the queue is
+//!   empty, so coalesced wakes lose nothing. The model is only ever touched here.
+//! - **`micwm-socket`, `micwm-client`:** turn request lines into queue inputs.
+//! - **`micwm-signals`:** turns SIGINT and SIGTERM into a shutdown input.
+//! - **`micwm-inputs`:** forwards the backend's [`micwm_core::Input`]s into the queue.
+//! - **One per app** (inside the backend): all Accessibility calls for that app.
+//! - **`micwm-grant`:** only while the permission is missing; looks once a second
+//!   whether it was granted and then wakes the main thread.
+//!
+//! Every send on the queue wakes the main loop through its [`Waker`].
+//!
+//! # Start and stop
+//!
+//! The socket is bound first, so a second daemon fails before anything else exists.
+//! `stop`, SIGINT, and SIGTERM all end in the daemon's shutdown: parked windows are
+//! written back, the backend is flushed, hotkeys are released, the socket and the
+//! state file are removed. Then the run loop is stopped and `server run` returns.
+
+mod config;
+mod debug;
+mod desktop;
+mod hotkeys;
+
+use std::thread;
+use std::time::Duration;
+
+use anyhow::Context;
+use micwm_macos::{Backend, MainLoop, Waker};
+
+use self::config::FileConfig;
+use self::desktop::MacDesktop;
+use self::hotkeys::{CarbonSink, Disabled};
+use crate::cli::Seams;
+use crate::cli::args::{HotkeyMode, RunOptions, Verbosity, Writes};
+use crate::daemon::Flow;
+use crate::dry_run::DryRun;
+use crate::queue::{DaemonSender, queue_with_waker};
+use crate::seams::{Desktop, HotkeySink};
+use crate::server::{Bound, Server, ServerPaths, ServerSetup};
+use crate::{log, signals};
+
+/// The seams of this build: the macOS backend, `init.lua`, and Carbon hotkeys.
+#[must_use]
+pub fn seams() -> Seams<'static> {
+    Seams {
+        server: &run_server,
+        list_windows: &debug::list_windows,
+        dump_window: &debug::dump_window,
+    }
+}
+
+const GRANT_STEPS: &str = "\
+micwm needs the Accessibility permission to see and move windows.
+  1. Open System Settings > Privacy & Security > Accessibility
+     (on macOS 27 the pane may be named \"Device Control and Data Access\").
+  2. Turn on the entry for the app micwm runs in: your terminal when you started
+     it from a shell, or micwm when you opened micwm.app.
+  micwm keeps running and starts managing windows as soon as the permission is
+  there. Until then it touches no window. If nothing happens after the grant, stop
+  it (Ctrl-C) and start it again.";
+
+/// Tells the user where the permission stands. Only a real run may show the system
+/// prompt: a dry run reports and never asks.
+fn report_permission(trusted: bool, writes: Writes) {
+    if trusted {
+        log::info("Accessibility permission: granted");
+        return;
+    }
+    match writes {
+        Writes::Real => {
+            // The answer is known to be no; the call is made for its prompt.
+            let _ = micwm_macos::request_accessibility();
+            log::info(GRANT_STEPS);
+        }
+        Writes::DryRun => log::info(
+            "Accessibility permission: missing. A dry run does not ask for it; \
+             without it no window can be read, so there is nothing to show. \
+             `micwm debug windows` explains how to grant it.",
+        ),
+    }
+}
+
+/// The sink for the active mode's bindings. Without hotkeys not even the Carbon event
+/// handler is installed.
+fn hotkey_sink(options: RunOptions, presses: &DaemonSender) -> anyhow::Result<Box<dyn HotkeySink>> {
+    let off = |option| -> Box<dyn HotkeySink> { Box::new(Disabled { option }) };
+    match (options.writes, options.hotkeys) {
+        (Writes::DryRun, HotkeyMode::Register | HotkeyMode::Off) => Ok(off("--dry-run")),
+        (Writes::Real, HotkeyMode::Off) => Ok(off("--no-hotkeys")),
+        (Writes::Real, HotkeyMode::Register) => {
+            let sink = CarbonSink::new(presses.clone()).context("setting up hotkeys")?;
+            Ok(Box::new(sink))
+        }
+    }
+}
+
+/// Wakes the main thread once the Accessibility permission has been granted, so the
+/// backend starts without waiting for the next request or app switch.
+fn watch_for_grant(waker: Waker) {
+    let spawned = thread::Builder::new()
+        .name("micwm-grant".to_owned())
+        .spawn(move || {
+            while !micwm_macos::accessibility_trusted() {
+                thread::sleep(Duration::from_secs(1));
+            }
+            waker.wake();
+        });
+    if let Err(error) = spawned {
+        log::warn(&format!(
+            "cannot watch for the Accessibility permission: {error}; \
+             run `micwm sync` after granting it"
+        ));
+    }
+}
+
+/// Runs the main loop until the server stops. Takes the server, and with it the
+/// backend and the hotkeys, into the loop's closure; they are dropped on the main
+/// thread when the loop ends.
+fn drive<P: Desktop + 'static>(main_loop: MainLoop, mut server: Server<P>) {
+    let waker = main_loop.waker();
+    let mut trusted = server.daemon().desktop_status().accessibility;
+    if !trusted {
+        watch_for_grant(waker.clone());
+    }
+    main_loop.run(move || {
+        if !trusted && server.daemon().desktop_status().accessibility {
+            trusted = true;
+            log::info("Accessibility permission: granted; reading windows now");
+        }
+        if server.pump() == Flow::Stop {
+            waker.stop();
+        }
+    });
+}
+
+/// `micwm server run`.
+fn run_server(options: RunOptions) -> anyhow::Result<()> {
+    log::set_verbose(match options.verbosity {
+        Verbosity::Verbose => true,
+        Verbosity::Quiet => false,
+    });
+    let paths = ServerPaths::for_current_user()?;
+    let paths = match options.writes {
+        Writes::Real => paths,
+        Writes::DryRun => paths.for_dry_run(),
+    };
+    let main_loop = MainLoop::new().context("preparing the main loop")?;
+    let waker = main_loop.waker();
+    let wake = waker.clone();
+    let (sender, inputs) = queue_with_waker(move || wake.wake());
+    // Fails when a daemon is already running, before anything touches the desktop.
+    let bound = Bound::bind(&paths, &sender, inputs)?;
+    signals::forward_shutdown(&sender).context("installing the signal handler")?;
+
+    let config = FileConfig::from_env();
+    log::info(&format!(
+        "micwm {} starting{}: socket {}, state {}, config {}",
+        env!("CARGO_PKG_VERSION"),
+        match options.writes {
+            Writes::Real => "",
+            Writes::DryRun => " as a DRY RUN (no window is moved, focused, or closed)",
+        },
+        paths.socket.display(),
+        paths.state.display(),
+        config.path().display(),
+    ));
+    let platform_inputs = sender
+        .platform_inputs()
+        .context("starting the input thread")?;
+    let backend = Backend::start(platform_inputs, waker).context("starting the backend")?;
+    report_permission(backend.trusted(), options.writes);
+    let hotkeys = hotkey_sink(options, &sender)?;
+    drop(sender);
+
+    let desktop = MacDesktop::new(backend);
+    let config = Box::new(config);
+    match options.writes {
+        Writes::Real => drive(
+            main_loop,
+            bound.start(ServerSetup {
+                platform: desktop,
+                config,
+                hotkeys,
+            }),
+        ),
+        Writes::DryRun => drive(
+            main_loop,
+            bound.start(ServerSetup {
+                platform: DryRun::new(desktop),
+                config,
+                hotkeys,
+            }),
+        ),
+    }
+    log::info("stopped");
+    Ok(())
+}

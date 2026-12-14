@@ -1,0 +1,116 @@
+//! `micwm server run --dry-run`: a window system that is read and never changed.
+
+use std::time::Duration;
+
+use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
+
+use crate::log;
+use crate::seams::{Desktop, DesktopStatus, SweepReason, Swept};
+
+/// Wraps a window system so that everything the daemon would change is logged instead:
+/// frame writes, focus changes, and closes report success without reaching `inner`.
+/// Reading (windows, screen, status) goes through unchanged, so the model follows the
+/// real desktop and the log shows what a real run would do to it.
+#[derive(Debug)]
+pub struct DryRun<P> {
+    inner: P,
+}
+
+impl<P> DryRun<P> {
+    /// Wraps `inner`.
+    pub const fn new(inner: P) -> Self {
+        Self { inner }
+    }
+}
+
+impl<P: Platform> Platform for DryRun<P> {
+    fn set_frame(&mut self, window: WindowId, frame: Rect) -> Result<(), PlatformError> {
+        log::info(&format!("dry run: would set frame of {window} to {frame}"));
+        Ok(())
+    }
+
+    fn focus(&mut self, window: WindowId) -> Result<(), PlatformError> {
+        log::info(&format!("dry run: would focus {window}"));
+        Ok(())
+    }
+
+    fn close(&mut self, window: WindowId) -> Result<(), PlatformError> {
+        log::info(&format!("dry run: would close {window}"));
+        Ok(())
+    }
+
+    fn sweep(&mut self) -> Result<Vec<WindowInfo>, PlatformError> {
+        self.inner.sweep()
+    }
+
+    fn screen(&self) -> Result<Rect, PlatformError> {
+        self.inner.screen()
+    }
+}
+
+impl<P: Desktop> Desktop for DryRun<P> {
+    fn status(&self) -> DesktopStatus {
+        DesktopStatus {
+            dry_run: true,
+            ..self.inner.status()
+        }
+    }
+
+    fn list_windows(&mut self, reason: SweepReason) -> Result<Swept, PlatformError> {
+        self.inner.list_windows(reason)
+    }
+
+    /// Nothing was written, so there is nothing to wait for.
+    fn flush(&mut self, _timeout: Duration) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Call, FakePlatform, SCREEN, info};
+
+    #[test]
+    fn writes_report_success_and_never_reach_the_window_system() {
+        let fake = FakePlatform::new();
+        // A real platform would fail these; a dry run must not even ask.
+        fake.state().hung.insert(1);
+        fake.state().missing.insert(2);
+        let mut dry = DryRun::new(fake.clone());
+        for id in [1, 2, 3] {
+            let window = WindowId(id);
+            assert_eq!(dry.set_frame(window, SCREEN), Ok(()));
+            assert_eq!(dry.focus(window), Ok(()));
+            assert_eq!(dry.close(window), Ok(()));
+        }
+        assert!(dry.flush(Duration::ZERO));
+        assert_eq!(fake.take_calls(), vec![]);
+        assert_eq!(fake.state().flushes, 0);
+    }
+
+    #[test]
+    fn reads_go_through_and_the_status_says_dry_run() {
+        let fake = FakePlatform::new();
+        fake.state().windows = vec![info(7, "com.example.app")];
+        fake.state().status.accessibility = false;
+        fake.state().status.timeouts = 4;
+        let mut dry = DryRun::new(fake.clone());
+        assert_eq!(dry.sweep().unwrap().len(), 1);
+        assert_eq!(dry.screen(), Ok(SCREEN));
+        assert_eq!(
+            dry.status(),
+            DesktopStatus {
+                accessibility: false,
+                dry_run: true,
+                timeouts: 4,
+                failures: 0,
+            }
+        );
+        assert!(!fake.status().dry_run);
+        fake.state().background_sweeps = true;
+        assert_eq!(dry.list_windows(SweepReason::Sync), Ok(Swept::Queued));
+        assert_eq!(fake.take_calls(), vec![Call::Sweep]);
+        assert_eq!(fake.state().sweep_reasons, vec![SweepReason::Sync]);
+    }
+}

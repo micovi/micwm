@@ -1,0 +1,118 @@
+//! One-line descriptions of inputs and effects for the verbose log.
+
+use micwm_core::{Effect, Input, WindowInfo};
+
+use crate::queue::DaemonInput;
+
+/// A window as the platform described it. The title is left out: it can be long and
+/// can hold private text.
+fn window(info: &WindowInfo) -> String {
+    format!(
+        "{} pid {} {} {:?} at {}",
+        info.id, info.pid.0, info.app_id, info.kind, info.frame
+    )
+}
+
+fn platform(input: &Input) -> String {
+    match input {
+        Input::WindowAppeared(info) => format!("window appeared: {}", window(info)),
+        Input::WindowGone(id) => format!("window gone: {id}"),
+        Input::WindowFocused(id) => format!("window focused: {id}"),
+        Input::NativeStateChanged { id, state } => format!("native state of {id}: {state:?}"),
+        Input::FrameObserved { id, frame } => format!("frame of {id} observed: {frame}"),
+        Input::ScreenChanged(screen) => format!("screen: {screen}"),
+        Input::Sweep(windows) => {
+            let mut text = format!("sweep with {} windows", windows.len());
+            for info in windows {
+                text.push_str("\n    ");
+                text.push_str(&window(info));
+            }
+            text
+        }
+        Input::LockChanged(lock) => format!("lock: {lock:?}"),
+        Input::Command(command) => format!("command: {command}"),
+        Input::ConfigLoaded(config) => format!(
+            "config loaded: {} modes, {} rules",
+            config.modes().len(),
+            config.rules.len()
+        ),
+    }
+}
+
+/// What arrived on the daemon's queue.
+pub fn input(input: &DaemonInput) -> String {
+    match input {
+        DaemonInput::Platform(input) => platform(input),
+        DaemonInput::Hotkey(id) => format!("hotkey {id} pressed"),
+        DaemonInput::Request { request, .. } => format!("request: {request:?}"),
+        DaemonInput::Rejected { message, .. } => format!("rejected line: {message}"),
+        DaemonInput::Subscribe { .. } => "a client subscribed to events".to_owned(),
+        DaemonInput::Shutdown => "shutdown (signal)".to_owned(),
+    }
+}
+
+/// What the model decided.
+pub fn effect(effect: &Effect) -> String {
+    match effect {
+        Effect::SetFrame { window, frame } => format!("set frame of {window} to {frame}"),
+        Effect::Focus(window) => format!("focus {window}"),
+        Effect::Close(window) => format!("close {window}"),
+        Effect::Publish(event) => {
+            format!("publish {:?} at revision {}", event.kind, event.revision.0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use micwm_core::{Rect, WindowId};
+    use micwm_ipc::Request;
+
+    use super::*;
+    use crate::testing::info;
+
+    #[test]
+    fn inputs_read_as_one_line_each_and_a_sweep_lists_its_windows_without_titles() {
+        let (reply, _answers) = mpsc::channel();
+        let cases = [
+            (
+                DaemonInput::Platform(Input::WindowGone(WindowId(7))),
+                "window gone: window:7",
+            ),
+            (DaemonInput::Hotkey(3), "hotkey 3 pressed"),
+            (DaemonInput::Shutdown, "shutdown (signal)"),
+            (
+                DaemonInput::Request {
+                    request: Request::Sync,
+                    reply,
+                },
+                "request: Sync",
+            ),
+        ];
+        for (case, expected) in cases {
+            assert_eq!(input(&case), expected);
+        }
+        let sweep = DaemonInput::Platform(Input::Sweep(vec![info(1, "com.example.app")]));
+        let text = input(&sweep);
+        assert!(
+            text.starts_with("sweep with 1 windows\n    window:1 pid "),
+            "{text}"
+        );
+        assert!(text.contains("com.example.app Tiled at "), "{text}");
+        assert!(!text.contains("title"), "{text}");
+    }
+
+    #[test]
+    fn effects_name_the_window_and_the_frame() {
+        let frame = Rect::new(8, 8, 784, 584);
+        let text = effect(&Effect::SetFrame {
+            window: WindowId(2),
+            frame,
+        });
+        assert_eq!(text, format!("set frame of window:2 to {frame}"));
+        assert_eq!(effect(&Effect::Focus(WindowId(2))), "focus window:2");
+        assert_eq!(effect(&Effect::Close(WindowId(2))), "close window:2");
+    }
+}

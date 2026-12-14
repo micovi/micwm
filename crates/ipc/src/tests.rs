@@ -70,6 +70,10 @@ fn status() -> StatusView {
         accessibility: false,
         locked: true,
         config_error: Some("init.lua:3: unknown command `exec`".to_owned()),
+        hotkey_error: Some("not registered: alt-h (taken by another app)".to_owned()),
+        dry_run: true,
+        ax_timeouts: 2,
+        ax_failures: u64::MAX,
     }
 }
 
@@ -128,6 +132,7 @@ fn every_reply_round_trips() {
         Reply::Status(status()),
         Reply::Status(StatusView {
             config_error: None,
+            hotkey_error: None,
             ..status()
         }),
     ];

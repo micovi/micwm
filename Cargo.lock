@@ -278,8 +278,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "micwm-config",
  "micwm-core",
  "micwm-ipc",
+ "micwm-macos",
  "serde",
  "serde_json",
 ]
