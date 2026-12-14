@@ -39,10 +39,10 @@ impl World {
                 continue;
             }
             kind = match (kind, rule.float) {
-                (WindowKind::Ignored, _) => WindowKind::Ignored,
-                (_, Some(true)) => WindowKind::Floating,
-                (_, Some(false)) => WindowKind::Tiled,
-                (kind, None) => kind,
+                (WindowKind::Ignored, Some(true | false) | None) => WindowKind::Ignored,
+                (WindowKind::Tiled | WindowKind::Floating, Some(true)) => WindowKind::Floating,
+                (WindowKind::Tiled | WindowKind::Floating, Some(false)) => WindowKind::Tiled,
+                (WindowKind::Tiled | WindowKind::Floating, None) => kind,
             };
             workspace = rule.workspace.clone().or(workspace);
         }

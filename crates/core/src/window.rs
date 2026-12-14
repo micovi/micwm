@@ -66,7 +66,10 @@ impl WindowState {
     #[must_use]
     pub const fn of(kind: WindowKind, native: NativeState) -> Self {
         match (kind, native) {
-            (WindowKind::Ignored, _) => Self::Ignored,
+            (
+                WindowKind::Ignored,
+                NativeState::Normal | NativeState::Fullscreen | NativeState::Minimized,
+            ) => Self::Ignored,
             (WindowKind::Tiled | WindowKind::Floating, NativeState::Fullscreen) => Self::Fullscreen,
             (WindowKind::Tiled | WindowKind::Floating, NativeState::Minimized) => Self::Minimized,
             (WindowKind::Tiled, NativeState::Normal) => Self::Tiled,

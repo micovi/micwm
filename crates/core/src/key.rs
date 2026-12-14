@@ -97,7 +97,7 @@ pub struct Key(String);
 
 impl Key {
     /// The keys that are named by a word.
-    pub const NAMED: [&'static str; 24] = [
+    pub const NAMED: [&'static str; 25] = [
         "escape",
         "return",
         "tab",
@@ -122,6 +122,7 @@ impl Key {
         "quote",
         "leftbracket",
         "rightbracket",
+        "backtick",
     ];
 
     /// The highest function key number.
