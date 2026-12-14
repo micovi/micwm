@@ -1,0 +1,195 @@
+use proptest::prelude::*;
+
+use super::*;
+use crate::ids::{WindowId, WorkspaceId};
+
+fn parse(text: &str) -> Result<Command, ParseError> {
+    text.parse()
+}
+
+fn name(text: &str) -> String {
+    text.to_owned()
+}
+
+#[test]
+fn parses_every_spec_command() {
+    let percent = Percent::new(5).unwrap();
+    let cases = [
+        (
+            "focus left",
+            Command::Focus(FocusTarget::Direction(Direction::Left)),
+        ),
+        (
+            "focus right",
+            Command::Focus(FocusTarget::Direction(Direction::Right)),
+        ),
+        (
+            "focus up",
+            Command::Focus(FocusTarget::Direction(Direction::Up)),
+        ),
+        (
+            "focus down",
+            Command::Focus(FocusTarget::Direction(Direction::Down)),
+        ),
+        ("focus next", Command::Focus(FocusTarget::Next)),
+        ("focus prev", Command::Focus(FocusTarget::Prev)),
+        (
+            "focus window:12",
+            Command::Focus(FocusTarget::Target(Target::Window(WindowId(12)))),
+        ),
+        (
+            "focus finder",
+            Command::Focus(FocusTarget::Target(Target::Name(name("finder")))),
+        ),
+        ("move left", Command::Move(Direction::Left)),
+        ("swap #2", Command::Swap(Target::Position(2))),
+        (
+            "resize left 5",
+            Command::Resize {
+                direction: Direction::Left,
+                percent,
+            },
+        ),
+        ("zoom", Command::Zoom),
+        ("float", Command::Float),
+        ("split down", Command::Split(Direction::Down)),
+        ("workspace 1", Command::Workspace(name("1"))),
+        ("workspace web", Command::Workspace(name("web"))),
+        ("move-to-workspace 9", Command::MoveToWorkspace(name("9"))),
+        ("layout bsp", Command::Layout(LayoutKind::Bsp)),
+        ("layout niri", Command::Layout(LayoutKind::Niri)),
+        ("close", Command::Close),
+        ("mode resize", Command::Mode(name("resize"))),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(parse(text), Ok(expected.clone()), "{text}");
+        assert_eq!(expected.to_string(), text);
+    }
+}
+
+#[test]
+fn whitespace_around_words_is_ignored() {
+    assert_eq!(parse("  resize   up\t-10 "), parse("resize up -10"));
+}
+
+#[test]
+fn errors_carry_the_offending_text() {
+    let missing = |command, argument| ParseError::MissingArgument { command, argument };
+    let cases = [
+        ("", ParseError::Empty),
+        ("   ", ParseError::Empty),
+        ("exec ls", ParseError::UnknownCommand(name("exec"))),
+        ("Focus left", ParseError::UnknownCommand(name("Focus"))),
+        (
+            "focus",
+            missing("focus", "a direction, `next`, `prev`, or a target"),
+        ),
+        (
+            "focus window:x",
+            ParseError::InvalidTarget(name("window:x")),
+        ),
+        ("move", missing("move", "a direction")),
+        ("move north", ParseError::InvalidDirection(name("north"))),
+        ("swap", missing("swap", "a target")),
+        ("swap #0", ParseError::InvalidTarget(name("#0"))),
+        ("resize left", missing("resize", "a percent")),
+        ("resize left 0", ParseError::InvalidPercent(name("0"))),
+        ("resize left 101", ParseError::InvalidPercent(name("101"))),
+        ("resize left +5", ParseError::InvalidPercent(name("+5"))),
+        ("resize left 5%", ParseError::InvalidPercent(name("5%"))),
+        ("resize 5 left", ParseError::InvalidDirection(name("5"))),
+        ("split", missing("split", "a direction")),
+        ("workspace", missing("workspace", "a name")),
+        (
+            "workspace focused",
+            ParseError::InvalidName(name("focused")),
+        ),
+        ("workspace a:b", ParseError::InvalidName(name("a:b"))),
+        ("move-to-workspace #1", ParseError::InvalidName(name("#1"))),
+        ("layout", missing("layout", "`bsp` or `niri`")),
+        ("layout grid", ParseError::InvalidLayout(name("grid"))),
+        ("mode", missing("mode", "a name")),
+        ("zoom now", ParseError::UnexpectedArgument(name("now"))),
+        (
+            "close window:1",
+            ParseError::UnexpectedArgument(name("window:1")),
+        ),
+        ("workspace a b", ParseError::UnexpectedArgument(name("b"))),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(parse(text), Err(expected), "{text:?}");
+    }
+}
+
+#[test]
+fn percent_bounds() {
+    assert_eq!(Percent::new(0), None);
+    assert_eq!(Percent::new(101), None);
+    assert_eq!(Percent::new(-100).map(Percent::get), Some(-100));
+    assert_eq!("-7".parse::<Percent>().map(Percent::get), Ok(-7));
+}
+
+fn direction() -> impl Strategy<Value = Direction> {
+    prop::sample::select(Direction::ALL.to_vec())
+}
+
+fn word() -> impl Strategy<Value = String> {
+    "[a-z0-9._-]{1,8}".prop_filter("a name", |text| is_name(text))
+}
+
+fn target() -> impl Strategy<Value = Target> {
+    prop_oneof![
+        Just(Target::Focused),
+        any::<u32>().prop_map(|id| Target::Window(WindowId(id))),
+        any::<u32>().prop_map(|id| Target::Workspace(WorkspaceId(id))),
+        (1usize..1000).prop_map(Target::Position),
+        word().prop_map(Target::Name),
+    ]
+}
+
+fn focus_target() -> impl Strategy<Value = FocusTarget> {
+    let reserved = |text: &String| {
+        text.parse::<Direction>().is_err() && text.as_str() != "next" && text.as_str() != "prev"
+    };
+    prop_oneof![
+        direction().prop_map(FocusTarget::Direction),
+        Just(FocusTarget::Next),
+        Just(FocusTarget::Prev),
+        target()
+            .prop_filter("not a focus keyword", move |target| reserved(
+                &target.to_string()
+            ))
+            .prop_map(FocusTarget::Target),
+    ]
+}
+
+fn command() -> impl Strategy<Value = Command> {
+    let percent = prop_oneof![-100i32..0, 1i32..=100].prop_map(|p| Percent::new(p).unwrap());
+    prop_oneof![
+        focus_target().prop_map(Command::Focus),
+        direction().prop_map(Command::Move),
+        target().prop_map(Command::Swap),
+        (direction(), percent)
+            .prop_map(|(direction, percent)| Command::Resize { direction, percent }),
+        Just(Command::Zoom),
+        Just(Command::Float),
+        direction().prop_map(Command::Split),
+        word().prop_map(Command::Workspace),
+        word().prop_map(Command::MoveToWorkspace),
+        prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
+        Just(Command::Close),
+        word().prop_map(Command::Mode),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn display_round_trips(command in command()) {
+        prop_assert_eq!(command.to_string().parse::<Command>(), Ok(command));
+    }
+
+    #[test]
+    fn parsing_never_panics(text in "\\PC{0,40}") {
+        let _ = text.parse::<Command>();
+    }
+}

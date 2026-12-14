@@ -1,0 +1,227 @@
+//! The command set shared by key bindings, the CLI, and the socket.
+
+use std::fmt;
+use std::str::{FromStr, SplitWhitespace};
+
+use crate::error::ParseError;
+use crate::geometry::Direction;
+use crate::layout::LayoutKind;
+use crate::target::{Target, is_name};
+
+/// A non-zero whole percentage from -100 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Percent(i32);
+
+impl Percent {
+    /// Builds a percentage. `None` when `value` is zero or outside -100..=100.
+    #[must_use]
+    pub fn new(value: i32) -> Option<Self> {
+        (value != 0 && (-100..=100).contains(&value)).then_some(Self(value))
+    }
+
+    /// The percentage as a number.
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+impl fmt::Display for Percent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl FromStr for Percent {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let invalid = || ParseError::InvalidPercent(s.to_owned());
+        let digits = s.strip_prefix('-').unwrap_or(s);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        s.parse().ok().and_then(Self::new).ok_or_else(invalid)
+    }
+}
+
+/// What `focus` moves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FocusTarget {
+    /// The nearest window in a direction, by frame geometry.
+    Direction(Direction),
+    /// The next window of the workspace in layout order, wrapping around.
+    Next,
+    /// The previous window of the workspace in layout order, wrapping around.
+    Prev,
+    /// A window named by a [`Target`].
+    Target(Target),
+}
+
+/// A command that changes state. See the crate docs for the text grammar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// `focus <direction>|next|prev|<target>`.
+    Focus(FocusTarget),
+    /// `move <direction>`: move the focused tiled window within its layout.
+    Move(Direction),
+    /// `swap <target>`: exchange the focused tiled window with another tiled window.
+    Swap(Target),
+    /// `resize <direction> <percent>`: move an edge of the focused tiled window.
+    Resize {
+        /// Where the edge moves.
+        direction: Direction,
+        /// How far, in percent of the parent split.
+        percent: Percent,
+    },
+    /// `zoom`: toggle display-only zoom of the focused tiled window.
+    Zoom,
+    /// `float`: toggle the focused window between tiled and floating.
+    Float,
+    /// `split <direction>`: put the next new window on that side of the focused one.
+    Split(Direction),
+    /// `workspace <name>`: show a workspace, creating it when needed.
+    Workspace(String),
+    /// `move-to-workspace <name>`: send the focused window to a workspace.
+    MoveToWorkspace(String),
+    /// `layout bsp|niri`: choose the layout of the visible workspace.
+    Layout(LayoutKind),
+    /// `close`: ask the focused window to close.
+    Close,
+    /// `mode <name>`: switch the binding mode.
+    Mode(String),
+}
+
+impl fmt::Display for FocusTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Direction(direction) => write!(f, "{direction}"),
+            Self::Next => f.write_str("next"),
+            Self::Prev => f.write_str("prev"),
+            Self::Target(target) => write!(f, "{target}"),
+        }
+    }
+}
+
+impl fmt::Display for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Focus(target) => write!(f, "focus {target}"),
+            Self::Move(direction) => write!(f, "move {direction}"),
+            Self::Swap(target) => write!(f, "swap {target}"),
+            Self::Resize { direction, percent } => write!(f, "resize {direction} {percent}"),
+            Self::Zoom => f.write_str("zoom"),
+            Self::Float => f.write_str("float"),
+            Self::Split(direction) => write!(f, "split {direction}"),
+            Self::Workspace(name) => write!(f, "workspace {name}"),
+            Self::MoveToWorkspace(name) => write!(f, "move-to-workspace {name}"),
+            Self::Layout(kind) => write!(f, "layout {kind}"),
+            Self::Close => f.write_str("close"),
+            Self::Mode(name) => write!(f, "mode {name}"),
+        }
+    }
+}
+
+/// The words of a command after its name.
+struct Arguments<'a> {
+    command: &'static str,
+    words: SplitWhitespace<'a>,
+}
+
+impl<'a> Arguments<'a> {
+    fn next(&mut self, argument: &'static str) -> Result<&'a str, ParseError> {
+        let command = self.command;
+        self.words
+            .next()
+            .ok_or(ParseError::MissingArgument { command, argument })
+    }
+
+    fn name(&mut self) -> Result<String, ParseError> {
+        let word = self.next("a name")?;
+        if is_name(word) {
+            Ok(word.to_owned())
+        } else {
+            Err(ParseError::InvalidName(word.to_owned()))
+        }
+    }
+
+    fn direction(&mut self) -> Result<Direction, ParseError> {
+        self.next("a direction")?.parse()
+    }
+
+    fn focus(&mut self) -> Result<FocusTarget, ParseError> {
+        let word = self.next("a direction, `next`, `prev`, or a target")?;
+        if let Ok(direction) = word.parse() {
+            return Ok(FocusTarget::Direction(direction));
+        }
+        match word {
+            "next" => Ok(FocusTarget::Next),
+            "prev" => Ok(FocusTarget::Prev),
+            target => Ok(FocusTarget::Target(target.parse()?)),
+        }
+    }
+
+    fn resize(&mut self) -> Result<Command, ParseError> {
+        let direction = self.direction()?;
+        let percent = self.next("a percent")?.parse()?;
+        Ok(Command::Resize { direction, percent })
+    }
+}
+
+/// The command names, in the order of the grammar.
+const NAMES: [&str; 12] = [
+    "focus",
+    "move",
+    "swap",
+    "resize",
+    "zoom",
+    "float",
+    "split",
+    "workspace",
+    "move-to-workspace",
+    "layout",
+    "close",
+    "mode",
+];
+
+fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, ParseError> {
+    let mut arguments = Arguments { command, words };
+    let parsed = match command {
+        "focus" => Command::Focus(arguments.focus()?),
+        "move" => Command::Move(arguments.direction()?),
+        "swap" => Command::Swap(arguments.next("a target")?.parse()?),
+        "resize" => arguments.resize()?,
+        "zoom" => Command::Zoom,
+        "float" => Command::Float,
+        "split" => Command::Split(arguments.direction()?),
+        "workspace" => Command::Workspace(arguments.name()?),
+        "move-to-workspace" => Command::MoveToWorkspace(arguments.name()?),
+        "layout" => Command::Layout(arguments.next("`bsp` or `niri`")?.parse()?),
+        "close" => Command::Close,
+        "mode" => Command::Mode(arguments.name()?),
+        other => return Err(ParseError::UnknownCommand(other.to_owned())),
+    };
+    match arguments.words.next() {
+        Some(extra) => Err(ParseError::UnexpectedArgument(extra.to_owned())),
+        None => Ok(parsed),
+    }
+}
+
+impl FromStr for Command {
+    type Err = ParseError;
+
+    /// Parses one command. Words are separated by whitespace.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut words = s.split_whitespace();
+        let first = words.next().ok_or(ParseError::Empty)?;
+        for name in NAMES {
+            if name == first {
+                return parse(name, words);
+            }
+        }
+        Err(ParseError::UnknownCommand(first.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests;
