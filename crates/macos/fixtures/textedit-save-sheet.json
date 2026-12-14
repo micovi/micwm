@@ -1,0 +1,15 @@
+{
+  "description": "TextEdit save sheet attached to a document window",
+  "attributes": {
+    "bundle_id": "com.apple.TextEdit",
+    "role": "AXSheet",
+    "subrole": null,
+    "identifier": "save-panel",
+    "close_button": "absent",
+    "fullscreen_button": "absent",
+    "minimize_button": "absent",
+    "zoom_button": "absent",
+    "layer": 0
+  },
+  "expected": "ignored"
+}

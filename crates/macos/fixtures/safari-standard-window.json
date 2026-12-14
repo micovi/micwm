@@ -1,0 +1,15 @@
+{
+  "description": "Safari browser window with all title bar buttons",
+  "attributes": {
+    "bundle_id": "com.apple.Safari",
+    "role": "AXWindow",
+    "subrole": "AXStandardWindow",
+    "identifier": null,
+    "close_button": "enabled",
+    "fullscreen_button": "enabled",
+    "minimize_button": "enabled",
+    "zoom_button": "enabled",
+    "layer": 0
+  },
+  "expected": "tiled"
+}

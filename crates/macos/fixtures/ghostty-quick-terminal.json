@@ -1,0 +1,15 @@
+{
+  "description": "Ghostty quick terminal panel, positioned by Ghostty itself",
+  "attributes": {
+    "bundle_id": "com.mitchellh.ghostty",
+    "role": "AXWindow",
+    "subrole": "AXStandardWindow",
+    "identifier": "com.mitchellh.ghostty.quickTerminal",
+    "close_button": "absent",
+    "fullscreen_button": "absent",
+    "minimize_button": "absent",
+    "zoom_button": "absent",
+    "layer": 0
+  },
+  "expected": "ignored"
+}

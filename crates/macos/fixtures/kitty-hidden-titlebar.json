@@ -1,0 +1,15 @@
+{
+  "description": "kitty with hide_window_decorations: standard window without buttons",
+  "attributes": {
+    "bundle_id": "net.kovidgoyal.kitty",
+    "role": "AXWindow",
+    "subrole": "AXStandardWindow",
+    "identifier": null,
+    "close_button": "absent",
+    "fullscreen_button": "absent",
+    "minimize_button": "absent",
+    "zoom_button": "absent",
+    "layer": 0
+  },
+  "expected": "tiled"
+}
