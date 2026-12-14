@@ -1,0 +1,15 @@
+{
+  "description": "System Settings main window: standard subrole, fullscreen button disabled",
+  "attributes": {
+    "bundle_id": "com.apple.systempreferences",
+    "role": "AXWindow",
+    "subrole": "AXStandardWindow",
+    "identifier": "main",
+    "close_button": "enabled",
+    "fullscreen_button": "disabled",
+    "minimize_button": "enabled",
+    "zoom_button": "disabled",
+    "layer": 0
+  },
+  "expected": "floating"
+}

@@ -1,0 +1,15 @@
+{
+  "description": "Chrome window just dragged out of another: fullscreen button briefly disabled",
+  "attributes": {
+    "bundle_id": "com.google.Chrome",
+    "role": "AXWindow",
+    "subrole": "AXStandardWindow",
+    "identifier": null,
+    "close_button": "enabled",
+    "fullscreen_button": "disabled",
+    "minimize_button": "enabled",
+    "zoom_button": "enabled",
+    "layer": 0
+  },
+  "expected": "tiled"
+}

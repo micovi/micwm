@@ -1,0 +1,15 @@
+{
+  "description": "IntelliJ context menu: an AXWindow with no buttons at all",
+  "attributes": {
+    "bundle_id": "com.jetbrains.intellij",
+    "role": "AXWindow",
+    "subrole": "AXUnknown",
+    "identifier": null,
+    "close_button": "absent",
+    "fullscreen_button": "absent",
+    "minimize_button": "absent",
+    "zoom_button": "absent",
+    "layer": 0
+  },
+  "expected": "ignored"
+}

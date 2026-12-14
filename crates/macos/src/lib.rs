@@ -1,1 +1,107 @@
-//! macOS platform backend for micwm (package P2a). Stub.
+//! macOS platform backend for micwm.
+//!
+//! [`Backend`] implements [`micwm_core::Platform`] with the Accessibility API and
+//! reports what happens on the desktop as [`micwm_core::Input`] values on a channel.
+//! [`Hotkeys`] registers global hotkeys with Carbon. [`MainLoop`] runs the main thread.
+//!
+//! # Wiring
+//!
+//! ```no_run
+//! use std::sync::mpsc;
+//! use micwm_core::Platform;
+//! use micwm_macos::{Backend, Hotkeys, MainLoop};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! // All of this on the main thread.
+//! let main_loop = MainLoop::new()?;
+//! let waker = main_loop.waker(); // clone it into other threads
+//! let (tx, rx) = mpsc::channel();
+//! let mut backend = Backend::start(tx, waker.clone())?;
+//! let screen = backend.screen()?;
+//! let hotkeys = Hotkeys::new(|id| { /* look up the binding, apply the command */ })?;
+//! main_loop.run(move || {
+//!     let _keep = &hotkeys;
+//!     for input in rx.try_iter() {
+//!         // world.apply(input), then map the effects onto `backend`.
+//!     }
+//! });
+//! # Ok(()) }
+//! ```
+//!
+//! # Threads
+//!
+//! - **Main thread:** [`MainLoop`], [`Backend`], and [`Hotkeys`] are created and used
+//!   here and are not `Send`. Notifications and hotkey presses arrive here.
+//! - **One thread per app:** every Accessibility call for an app happens on its own
+//!   thread with a one second messaging timeout, so [`micwm_core::Platform`] calls
+//!   return at once and a hung app delays only its own windows.
+//! - **Any thread:** [`Waker`] is `Send + Sync`. Other threads (the socket server) push
+//!   onto their own queue and call [`Waker::wake`]; the `on_wake` callback of
+//!   [`MainLoop::run`] then runs on the main thread.
+//!
+//! # Inputs the backend sends
+//!
+//! | When | Input |
+//! |---|---|
+//! | Start, wake, unlock, [`Backend::request_sweep`] | `Sweep`, then `WindowFocused` for the frontmost window |
+//! | A window is created, or its title or classification changed | `WindowAppeared` |
+//! | A window is destroyed or its app terminated | `WindowGone` |
+//! | The frontmost app or its focused window changed | `WindowFocused` |
+//! | A window was minimized, restored, or entered or left native fullscreen | `NativeStateChanged` |
+//! | A window stopped or started being shown: a background tab, another Space, a hidden app | `NativeStateChanged` with `Minimized` or `Normal` |
+//! | A window moved or changed size, and after every frame write | `FrameObserved` |
+//! | Screens, the Dock, or the menu bar changed | `ScreenChanged` |
+//! | The screen was locked or unlocked | `LockChanged` |
+//!
+//! A timeout never produces `WindowGone`, and a sweep lists the windows of apps that
+//! did not answer with their last known description. `WindowGone` is sent only when
+//! the window's element reports itself destroyed or its app terminated.
+//!
+//! Only regular apps are managed. The daemon's own process and the lock screen
+//! (`com.apple.loginwindow`) never get an Accessibility request.
+//!
+//! # What is pure
+//!
+//! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
+//! and [`apps`] contain no system calls and are unit tested. All `unsafe` code is in
+//! the private `ffi` module.
+
+pub mod apps;
+pub mod ax_error;
+mod backend;
+pub mod classify;
+pub mod coalesce;
+mod error;
+mod ffi;
+pub mod geometry;
+mod hotkeys;
+pub mod keycode;
+mod main_loop;
+pub mod names;
+pub mod probe;
+pub mod registry;
+mod shared;
+mod window;
+mod worker;
+
+pub use crate::backend::Backend;
+pub use crate::classify::{
+    AppException, AxAttributes, BUILTIN_EXCEPTIONS, Button, ExceptionRule, Fixture, classify,
+};
+pub use crate::error::{Error, HotkeyError, RejectedChord};
+pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
+pub use crate::main_loop::{MainLoop, Waker};
+pub use crate::shared::Stats;
+
+/// Whether this process has the Accessibility permission. Never prompts.
+#[must_use]
+pub fn accessibility_trusted() -> bool {
+    ffi::ax::is_trusted()
+}
+
+/// Like [`accessibility_trusted`], and when the answer is no, shows the system prompt
+/// that sends the user to System Settings. Call it only from `micwm server run`.
+#[must_use]
+pub fn request_accessibility() -> bool {
+    ffi::ax::request_trust()
+}

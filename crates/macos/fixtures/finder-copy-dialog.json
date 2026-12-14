@@ -1,0 +1,15 @@
+{
+  "description": "Finder copy progress dialog: a dialog without a fullscreen button",
+  "attributes": {
+    "bundle_id": "com.apple.finder",
+    "role": "AXWindow",
+    "subrole": "AXDialog",
+    "identifier": null,
+    "close_button": "enabled",
+    "fullscreen_button": "absent",
+    "minimize_button": "enabled",
+    "zoom_button": "disabled",
+    "layer": 0
+  },
+  "expected": "floating"
+}

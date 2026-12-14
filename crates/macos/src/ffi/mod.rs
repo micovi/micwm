@@ -1,0 +1,10 @@
+//! Everything that crosses into C or Objective-C.
+//!
+//! Each submodule wraps one system API behind safe functions. The rest of the crate
+//! contains no `unsafe`.
+
+pub mod appkit;
+pub mod ax;
+pub mod carbon;
+pub mod cg;
+pub mod runloop;

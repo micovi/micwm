@@ -1,0 +1,157 @@
+//! Read-only inspection for debug commands.
+//!
+//! Unlike the [`Backend`](crate::Backend), these functions make their Accessibility
+//! calls on the calling thread and change nothing: no observers, no writes, no focus.
+//! Where noted they need the Accessibility permission for the calling process; they
+//! never prompt.
+
+use micwm_core::{NativeState, Pid, PlatformError, Rect, WindowId, WindowKind};
+
+use crate::apps::should_manage;
+use crate::ax_error::AxResult;
+use crate::backend::screen_rect;
+use crate::classify::{AxAttributes, BUILTIN_EXCEPTIONS, classify};
+use crate::ffi::appkit;
+use crate::ffi::ax::{self, Element};
+use crate::names;
+use crate::window;
+use crate::worker::{AX_TIMEOUT_SECONDS, dump_focused};
+
+/// One window as the backend would see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedWindow {
+    /// The owning process.
+    pub pid: Pid,
+    /// The `CGWindowID`.
+    pub id: WindowId,
+    /// What classification looked at.
+    pub attributes: AxAttributes,
+    /// The verdict with the built-in exceptions.
+    pub kind: WindowKind,
+    /// The frame in Accessibility coordinates.
+    pub frame: Rect,
+    /// Minimized, fullscreen, or neither.
+    pub native: NativeState,
+}
+
+/// What a probe of all apps found.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProbeReport {
+    /// The windows that could be described.
+    pub windows: Vec<ProbedWindow>,
+    /// How many apps were asked.
+    pub apps: usize,
+    /// How many apps or windows did not answer in time.
+    pub timeouts: usize,
+    /// How many apps or windows answered with an error.
+    pub failures: usize,
+}
+
+fn own_pid() -> i32 {
+    i32::try_from(std::process::id()).unwrap_or(0)
+}
+
+fn probe_window(pid: i32, bundle_id: &str, element: &Element) -> AxResult<ProbedWindow> {
+    let id = element.window_id()?;
+    let attributes = window::read_attributes(element, id, bundle_id)?;
+    Ok(ProbedWindow {
+        pid: Pid(pid),
+        id: WindowId(id),
+        kind: classify(&attributes, BUILTIN_EXCEPTIONS),
+        attributes,
+        frame: window::read_frame(element)?,
+        native: window::read_native(element)?,
+    })
+}
+
+fn record<T>(report: &mut ProbeReport, result: AxResult<T>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(crate::ax_error::AxError::TimedOut) => {
+            report.timeouts += 1;
+            None
+        }
+        Err(crate::ax_error::AxError::Failed(_)) => {
+            report.failures += 1;
+            None
+        }
+    }
+}
+
+/// The usable area of the primary screen: its visible frame, without menu bar and
+/// Dock, in Accessibility coordinates. Needs no permission.
+///
+/// # Errors
+///
+/// [`PlatformError::Failed`] off the main thread or without a screen.
+pub fn screen() -> Result<Rect, PlatformError> {
+    screen_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+}
+
+/// The apps the backend would manage, as pid and bundle ID. Needs no permission.
+#[must_use]
+pub fn managed_apps() -> Vec<(Pid, String)> {
+    appkit::running_apps()
+        .into_iter()
+        .filter(|app| should_manage(app, own_pid()))
+        .map(|app| (Pid(app.pid), app.bundle_id))
+        .collect()
+}
+
+/// Lists the windows of every app the backend would manage, with their classification.
+///
+/// # Errors
+///
+/// [`PlatformError::NotTrusted`] without the Accessibility permission.
+pub fn list_windows() -> Result<ProbeReport, PlatformError> {
+    if !ax::is_trusted() {
+        return Err(PlatformError::NotTrusted);
+    }
+    let mut report = ProbeReport::default();
+    for app in appkit::running_apps() {
+        if !should_manage(&app, own_pid()) {
+            continue;
+        }
+        report.apps += 1;
+        let element = Element::application(app.pid);
+        let _ = element.set_timeout(AX_TIMEOUT_SECONDS);
+        let listed = element.elements(names::WINDOWS);
+        let Some(windows) = record(&mut report, listed) else {
+            continue;
+        };
+        for window in windows {
+            let probed = probe_window(app.pid, &app.bundle_id, &window);
+            if let Some(probed) = record(&mut report, probed) {
+                report.windows.push(probed);
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// The Accessibility attributes of the focused window of an app, as the JSON of a
+/// classification fixture.
+///
+/// # Errors
+///
+/// [`PlatformError::NotTrusted`] without the permission, [`PlatformError::TimedOut`]
+/// when the app does not answer, [`PlatformError::Failed`] when it has no focused
+/// window or `pid` is this process.
+pub fn dump_window(pid: Pid) -> Result<String, PlatformError> {
+    if !ax::is_trusted() {
+        return Err(PlatformError::NotTrusted);
+    }
+    if pid.0 == own_pid() {
+        return Err(PlatformError::Failed(
+            "refusing to inspect this process".to_owned(),
+        ));
+    }
+    let bundle_id = appkit::running_apps()
+        .into_iter()
+        .find(|app| app.pid == pid.0)
+        .map(|app| app.bundle_id)
+        .unwrap_or_default();
+    let element = Element::application(pid.0);
+    let _ = element.set_timeout(AX_TIMEOUT_SECONDS);
+    Ok(dump_focused(&element, &bundle_id)?)
+}

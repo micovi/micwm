@@ -1,0 +1,15 @@
+{
+  "description": "Slack huddle mini window kept above others: window layer 3",
+  "attributes": {
+    "bundle_id": "com.tinyspeck.slackmacgap",
+    "role": "AXWindow",
+    "subrole": "AXStandardWindow",
+    "identifier": null,
+    "close_button": "enabled",
+    "fullscreen_button": "enabled",
+    "minimize_button": "enabled",
+    "zoom_button": "enabled",
+    "layer": 3
+  },
+  "expected": "ignored"
+}
