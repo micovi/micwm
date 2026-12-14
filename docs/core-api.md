@@ -1,8 +1,7 @@
 # micwm-core API
 
-Reference for the crates built on `micwm-core`; the crate docs hold the same contract
-in more detail. The crate is a pure state machine: no macOS dependency, no I/O, no
-threads. Everything below is re-exported from the crate root.
+Reference for the crates built on `micwm-core`, a pure state machine without macOS
+dependency, I/O, or threads. Everything below is re-exported from the crate root.
 
 ## Flow
 
