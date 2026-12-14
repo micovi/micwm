@@ -1,0 +1,244 @@
+//! Fakes shared by the tests of this crate. Nothing here touches the real desktop.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use micwm_core::{
+    Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
+};
+
+use crate::seams::{ConfigSource, HotkeySink};
+
+/// A directory under the system temp dir, deleted on drop. The path is short so a Unix
+/// socket inside it fits the 104-byte limit.
+#[derive(Debug)]
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    pub fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!("mt-{}-{n}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        // Best effort: a leftover temp directory does not fail a test.
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The screen every fake platform reports.
+pub const SCREEN: Rect = Rect::new(0, 0, 800, 600);
+
+/// A window description: pid `1000 + id`, tiled.
+pub fn info(id: u32, app: &str) -> WindowInfo {
+    WindowInfo {
+        id: WindowId(id),
+        pid: Pid(1000 + i32::try_from(id).unwrap()),
+        app_id: app.to_owned(),
+        title: format!("title {id}"),
+        frame: Rect::new(100, 100, 400, 300),
+        kind: WindowKind::Tiled,
+    }
+}
+
+/// A floating variant of [`info`].
+pub fn floating(id: u32, app: &str) -> WindowInfo {
+    WindowInfo {
+        kind: WindowKind::Floating,
+        ..info(id, app)
+    }
+}
+
+/// One call the daemon made on the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Call {
+    SetFrame(u32, Rect),
+    Focus(u32),
+    Close(u32),
+    Sweep,
+}
+
+/// What the fake platform does and what it saw.
+#[derive(Debug)]
+pub struct FakeState {
+    pub calls: Vec<Call>,
+    /// What `sweep` returns.
+    pub windows: Vec<WindowInfo>,
+    /// When set, `sweep` fails with it.
+    pub sweep_error: Option<PlatformError>,
+    /// When set, `screen` fails with it.
+    pub screen_error: Option<PlatformError>,
+    /// Windows whose app does not answer: every call on them times out.
+    pub hung: BTreeSet<u32>,
+    /// Windows the platform does not know.
+    pub missing: BTreeSet<u32>,
+}
+
+/// A platform that records calls. Clones share one state, so a test keeps a handle
+/// after giving the platform to a daemon.
+#[derive(Debug, Clone)]
+pub struct FakePlatform(Arc<Mutex<FakeState>>);
+
+impl FakePlatform {
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(FakeState {
+            calls: Vec::new(),
+            windows: Vec::new(),
+            sweep_error: None,
+            screen_error: None,
+            hung: BTreeSet::new(),
+            missing: BTreeSet::new(),
+        })))
+    }
+
+    pub fn state(&self) -> MutexGuard<'_, FakeState> {
+        self.0.lock().unwrap()
+    }
+
+    /// The calls so far, emptying the record.
+    pub fn take_calls(&self) -> Vec<Call> {
+        std::mem::take(&mut self.state().calls)
+    }
+
+    fn check(&self, window: WindowId) -> Result<(), PlatformError> {
+        let state = self.state();
+        if state.hung.contains(&window.0) {
+            return Err(PlatformError::TimedOut);
+        }
+        if state.missing.contains(&window.0) {
+            return Err(PlatformError::NoSuchWindow(window));
+        }
+        Ok(())
+    }
+}
+
+impl Platform for FakePlatform {
+    fn set_frame(&mut self, window: WindowId, frame: Rect) -> Result<(), PlatformError> {
+        self.check(window)?;
+        self.state().calls.push(Call::SetFrame(window.0, frame));
+        Ok(())
+    }
+
+    fn focus(&mut self, window: WindowId) -> Result<(), PlatformError> {
+        self.check(window)?;
+        self.state().calls.push(Call::Focus(window.0));
+        Ok(())
+    }
+
+    fn close(&mut self, window: WindowId) -> Result<(), PlatformError> {
+        self.check(window)?;
+        self.state().calls.push(Call::Close(window.0));
+        Ok(())
+    }
+
+    fn sweep(&mut self) -> Result<Vec<WindowInfo>, PlatformError> {
+        let mut state = self.state();
+        state.calls.push(Call::Sweep);
+        match &state.sweep_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(state.windows.clone()),
+        }
+    }
+
+    fn screen(&self) -> Result<Rect, PlatformError> {
+        match &self.state().screen_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(SCREEN),
+        }
+    }
+}
+
+/// One binding set as a sink received it: chords as text, each with its ID.
+pub type BindingSet = Vec<(String, u32)>;
+
+/// A hotkey sink that records every binding set it was given.
+#[derive(Debug, Clone, Default)]
+pub struct FakeHotkeys {
+    sets: Arc<Mutex<Vec<BindingSet>>>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+impl FakeHotkeys {
+    pub fn sets(&self) -> Vec<BindingSet> {
+        self.sets.lock().unwrap().clone()
+    }
+
+    /// The chords of the latest set.
+    pub fn chords(&self) -> Vec<String> {
+        let sets = self.sets();
+        let last = sets.last().cloned().unwrap_or_default();
+        last.into_iter().map(|(chord, _)| chord).collect()
+    }
+
+    /// The ID the latest set gave to a chord.
+    pub fn id_of(&self, chord: &str) -> u32 {
+        let sets = self.sets();
+        let last = sets.last().unwrap();
+        last.iter().find(|(name, _)| name == chord).unwrap().1
+    }
+
+    pub fn fail_with(&self, message: &str) {
+        *self.error.lock().unwrap() = Some(message.to_owned());
+    }
+}
+
+impl HotkeySink for FakeHotkeys {
+    fn set(&mut self, bindings: &[(KeyChord, u32)]) -> Result<(), String> {
+        let set = bindings
+            .iter()
+            .map(|(chord, id)| (chord.to_string(), *id))
+            .collect();
+        self.sets.lock().unwrap().push(set);
+        match self.error.lock().unwrap().clone() {
+            Some(message) => Err(message),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A config source whose result a test can change between loads.
+#[derive(Debug, Clone)]
+pub struct FakeConfig(Arc<Mutex<Result<Config, String>>>);
+
+impl FakeConfig {
+    pub fn new(config: Config) -> Self {
+        Self(Arc::new(Mutex::new(Ok(config))))
+    }
+
+    pub fn failing(message: &str) -> Self {
+        Self(Arc::new(Mutex::new(Err(message.to_owned()))))
+    }
+
+    pub fn set(&self, result: Result<Config, String>) {
+        *self.0.lock().unwrap() = result;
+    }
+}
+
+impl ConfigSource for FakeConfig {
+    fn load(&self) -> Result<Config, String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// A config from `(mode, chord, command)` triples.
+pub fn config(bindings: &[(&str, &str, &str)]) -> Config {
+    let mut config = Config::default();
+    for (mode, chord, command) in bindings {
+        let chord: KeyChord = chord.parse().unwrap();
+        let command: Command = command.parse().unwrap();
+        config.bind(mode, chord, command);
+    }
+    config
+}
