@@ -205,3 +205,38 @@ unsafe extern "C" fn hot_key_pressed(
     }
     NO_ERR
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The layouts of `CarbonEvents.h` and `CarbonEventsCore.h`: two 32-bit fields
+    /// each. `EventHotKeyID` is passed by value, so its size decides the registers.
+    #[test]
+    fn structs_have_the_layout_of_the_headers() {
+        assert_eq!(size_of::<EventHotKeyId>(), 8);
+        assert_eq!(align_of::<EventHotKeyId>(), 4);
+        assert_eq!(std::mem::offset_of!(EventHotKeyId, id), 4);
+        assert_eq!(size_of::<EventTypeSpec>(), 8);
+        assert_eq!(std::mem::offset_of!(EventTypeSpec, event_kind), 4);
+        // `ItemCount` and `ByteCount` are `unsigned long`; handles are pointers.
+        assert_eq!(size_of::<c_ulong>(), 8);
+        assert_eq!(size_of::<HotKey>(), size_of::<*mut c_void>());
+    }
+
+    /// Four-character codes are big-endian: `'keyb'` is 0x6B657962.
+    #[test]
+    fn constants_have_the_values_of_the_headers() {
+        let codes = [
+            (EVENT_CLASS_KEYBOARD, 0x6B65_7962_u32),
+            (PARAM_DIRECT_OBJECT, 0x2D2D_2D2D),
+            (TYPE_EVENT_HOT_KEY_ID, 0x686B_6964),
+            (SIGNATURE, 0x6D69_6377),
+            (EVENT_HOT_KEY_PRESSED, 5),
+        ];
+        for (constant, expected) in codes {
+            assert_eq!(constant, expected);
+        }
+        assert_eq!((NO_ERR, EVENT_NOT_HANDLED), (0, -9874));
+    }
+}

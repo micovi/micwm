@@ -43,7 +43,7 @@
 //!
 //! | When | Input |
 //! |---|---|
-//! | Start, wake, unlock, [`Backend::request_sweep`] | `Sweep`, then `WindowFocused` for the frontmost window |
+//! | Start, wake, unlock, a change of the native Space, [`Backend::request_sweep`] | `Sweep`, then `WindowFocused` for the frontmost window |
 //! | A window is created, or its title or classification changed | `WindowAppeared` |
 //! | A window is destroyed or its app terminated | `WindowGone` |
 //! | The frontmost app or its focused window changed | `WindowFocused` |
@@ -55,7 +55,9 @@
 //!
 //! A timeout never produces `WindowGone`, and a sweep lists the windows of apps that
 //! did not answer with their last known description. `WindowGone` is sent only when
-//! the window's element reports itself destroyed or its app terminated.
+//! the window's element reports itself destroyed or its app terminated. Apps do not
+//! always send the destroyed notification, so after every mouse click in another app
+//! each app's window list is compared with what is known.
 //!
 //! Only regular apps are managed. The daemon's own process and the lock screen
 //! (`com.apple.loginwindow`) never get an Accessibility request.
