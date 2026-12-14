@@ -113,7 +113,7 @@ struct Tracked {
     /// What the window itself says: minimized, fullscreen, or neither.
     native: NativeState,
     /// Whether the app left the window out of its list although it exists.
-    hidden: bool,
+    unlisted: bool,
     /// The native state last sent to the daemon.
     reported: NativeState,
     /// Whether the per-window notifications are registered.
@@ -132,6 +132,8 @@ struct Worker {
     app: Element,
     observer: Option<Observer>,
     app_observed: bool,
+    /// Whether the app is hidden (Cmd-H).
+    app_hidden: bool,
     retries: u32,
     windows: HashMap<WindowId, Tracked>,
     shared: Arc<Shared>,
@@ -153,6 +155,7 @@ impl Worker {
             app: Element::application(pid),
             observer: None,
             app_observed: false,
+            app_hidden: false,
             retries: 0,
             windows: HashMap::new(),
             shared,
@@ -296,10 +299,13 @@ impl Worker {
 
     fn describe(&self, id: WindowId, element: &Element) -> AxResult<Described> {
         let attributes = window::read_attributes(element, id.0, &self.bundle_id)?;
-        let kind = classify(&attributes, &self.shared.exceptions);
         let title = element.string(names::TITLE)?.unwrap_or_default();
         let frame = window::read_frame(element)?;
         let native = window::read_native(element)?;
+        let concealed = self.app_hidden || native == NativeState::Minimized;
+        let known = self.windows.get(&id).map(|tracked| tracked.info.kind);
+        let classified = classify(&attributes, &self.shared.exceptions);
+        let kind = settled_kind(classified, concealed, known);
         let info = WindowInfo {
             id,
             pid: Pid(self.pid),
@@ -323,24 +329,32 @@ impl Worker {
         let Described { info, native } = described;
         let id = info.id;
         let previous = self.windows.remove(&id);
+        let before = previous.as_ref().map(|tracked| tracked.info.clone());
         let was_observed = previous.as_ref().is_some_and(|tracked| tracked.observed);
         let observed = was_observed || self.observe_window(id, &element);
-        self.report_changes(previous.as_ref(), &info);
         let reported = previous.map_or(NativeState::Normal, |tracked| tracked.reported);
         let tracked = Tracked {
             element,
-            info,
+            info: info.clone(),
             native,
-            hidden: false,
+            unlisted: false,
             reported,
             observed,
         };
         self.windows.insert(id, tracked);
-        self.sync_native(id);
+        if before.is_some() {
+            // A window coming back is no longer minimized before its description
+            // changes, so the daemon sees an ordinary window being promoted.
+            self.sync_native(id);
+            self.report_description(before.as_ref(), &info);
+        } else {
+            // The daemon drops inputs about windows it does not know yet.
+            self.report_description(None, &info);
+            self.sync_native(id);
+        }
     }
 
-    fn report_changes(&self, previous: Option<&Tracked>, info: &WindowInfo) {
-        let before = previous.map(|tracked| &tracked.info);
+    fn report_description(&self, before: Option<&WindowInfo>, info: &WindowInfo) {
         if before.is_none_or(|before| differs_beyond_frame(before, info)) {
             lock(&self.shared.registry).upsert(info.clone());
             self.send(Input::WindowAppeared(info.clone()));
@@ -358,7 +372,8 @@ impl Worker {
         let Some(tracked) = self.windows.get_mut(&id) else {
             return;
         };
-        let state = effective_state(tracked.native, tracked.hidden);
+        let concealed = tracked.unlisted || self.app_hidden;
+        let state = effective_state(tracked.native, concealed);
         if tracked.reported == state {
             return;
         }
@@ -373,11 +388,28 @@ impl Worker {
         self.sync_native(id);
     }
 
-    fn set_hidden(&mut self, id: WindowId, hidden: bool) {
+    fn set_unlisted(&mut self, id: WindowId, unlisted: bool) {
         if let Some(tracked) = self.windows.get_mut(&id) {
-            tracked.hidden = hidden;
+            tracked.unlisted = unlisted;
         }
         self.sync_native(id);
+    }
+
+    /// The app was hidden or shown: all its windows leave or rejoin the layout.
+    fn set_app_hidden(&mut self, hidden: bool) {
+        self.app_hidden = hidden;
+        let known: Vec<WindowId> = self.windows.keys().copied().collect();
+        for id in known {
+            self.sync_native(id);
+        }
+    }
+
+    fn read_app_hidden(&mut self) {
+        match self.app.boolean(names::HIDDEN) {
+            Ok(Some(hidden)) => self.set_app_hidden(hidden),
+            Ok(None) => {}
+            Err(error) => self.note(error),
+        }
     }
 
     /// Reads the app's window list. New windows are described; with [`Depth::All`]
@@ -385,6 +417,7 @@ impl Worker {
     /// dropped when proven gone and marked hidden when they still exist.
     fn relist(&mut self, depth: Depth) {
         self.ensure_observer();
+        self.read_app_hidden();
         let elements = match self.app.elements(names::WINDOWS) {
             Ok(elements) => elements,
             Err(error) => return self.note(error),
@@ -406,7 +439,7 @@ impl Worker {
 
     fn visit(&mut self, id: WindowId, element: Element, depth: Depth) -> AxResult<()> {
         if depth == Depth::NewOnly && self.windows.contains_key(&id) {
-            self.set_hidden(id, false);
+            self.set_unlisted(id, false);
             return Ok(());
         }
         let result = self.refresh(id, element);
@@ -425,7 +458,7 @@ impl Worker {
         for (id, verdict) in unlisted(&known, listed, |id| self.probe(id)) {
             match verdict {
                 Unlisted::Gone => self.forget(id),
-                Unlisted::Hidden => self.set_hidden(id, true),
+                Unlisted::Hidden => self.set_unlisted(id, true),
             }
         }
     }
@@ -462,7 +495,7 @@ impl Worker {
 
     fn handle_events(&mut self, events: Vec<ObserverEvent>) {
         let mut frames_read = HashSet::new();
-        let mut windows_changed = false;
+        let mut relist = None;
         for event in events {
             let Some(notification) = Notification::from_name(&event.notification) else {
                 continue;
@@ -471,11 +504,17 @@ impl Worker {
             match notification {
                 Notification::WindowCreated => {
                     self.on_created(event.element);
-                    windows_changed = true;
+                    relist = relist.or(Some(Depth::NewOnly));
                 }
                 Notification::FocusedWindowChanged => {
                     self.on_focused(&event.element);
-                    windows_changed = true;
+                    relist = relist.or(Some(Depth::NewOnly));
+                }
+                Notification::ApplicationHidden => self.set_app_hidden(true),
+                Notification::ApplicationShown => {
+                    self.set_app_hidden(false);
+                    // Windows described while their app was hidden are classified again.
+                    relist = Some(Depth::All);
                 }
                 Notification::Destroyed => self.forget(id),
                 Notification::Miniaturized => self.set_native(id, NativeState::Minimized),
@@ -487,10 +526,10 @@ impl Worker {
                 }
             }
         }
-        if windows_changed {
+        if let Some(depth) = relist {
             // A new tab hides the window of the previous one without any notification
-            // about it; the window list shows it.
-            self.relist(Depth::NewOnly);
+            // about it; only the window list shows it.
+            self.relist(depth);
         }
     }
 
@@ -661,12 +700,24 @@ enum Depth {
 }
 
 /// The native state reported to the daemon. A window that exists but is not shown (a
-/// background tab, a window on another Space) is reported as minimized: it leaves the
-/// layout, keeps its identity, and comes back when it is listed again.
-fn effective_state(native: NativeState, hidden: bool) -> NativeState {
-    match (native, hidden) {
+/// background tab, a window on another Space, a window of a hidden app) is reported as
+/// minimized: it leaves the layout, keeps its identity, and comes back when it shows
+/// again.
+fn effective_state(native: NativeState, concealed: bool) -> NativeState {
+    match (native, concealed) {
         (NativeState::Normal, true) => NativeState::Minimized,
         (NativeState::Normal | NativeState::Fullscreen | NativeState::Minimized, _) => native,
+    }
+}
+
+/// The kind to report for a window. A minimized window, or one of a hidden app, does
+/// not describe itself reliably (its subrole reads as a dialog), so a known window
+/// keeps its kind and a new one stays ignored until it shows and is classified again.
+fn settled_kind(classified: WindowKind, concealed: bool, known: Option<WindowKind>) -> WindowKind {
+    match (concealed, known) {
+        (false, _) => classified,
+        (true, Some(known)) => known,
+        (true, None) => WindowKind::Ignored,
     }
 }
 
@@ -754,6 +805,32 @@ mod tests {
             assert_eq!(effective_state(native, true), native);
             assert_eq!(effective_state(native, false), native);
         }
+    }
+
+    #[test]
+    fn a_visible_window_gets_its_classification() {
+        for known in [None, Some(WindowKind::Ignored), Some(WindowKind::Floating)] {
+            assert_eq!(
+                settled_kind(WindowKind::Tiled, false, known),
+                WindowKind::Tiled
+            );
+        }
+    }
+
+    #[test]
+    fn a_concealed_window_keeps_its_kind_or_waits_as_ignored() {
+        assert_eq!(
+            settled_kind(WindowKind::Floating, true, Some(WindowKind::Tiled)),
+            WindowKind::Tiled
+        );
+        assert_eq!(
+            settled_kind(WindowKind::Floating, true, None),
+            WindowKind::Ignored
+        );
+        assert_eq!(
+            settled_kind(WindowKind::Tiled, true, None),
+            WindowKind::Ignored
+        );
     }
 
     #[test]
