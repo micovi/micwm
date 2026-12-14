@@ -66,17 +66,35 @@ fn describe(rejected: &[RejectedChord], total: usize) -> String {
     text
 }
 
-/// The sink of `--no-hotkeys` and `--dry-run`: registers nothing and says why, so
-/// `server status` shows that the bindings are not live.
+/// A sink that registers nothing and says why, so `server status` shows that the
+/// bindings are not live: for `--no-hotkeys`, `--dry-run`, and a system that refused
+/// the hotkey handler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Disabled {
-    /// The option that turned hotkeys off.
-    pub option: &'static str,
+    reason: String,
+}
+
+impl Disabled {
+    /// Hotkeys were turned off with a command line option.
+    #[must_use]
+    pub fn by_option(option: &str) -> Self {
+        Self {
+            reason: format!("off ({option})"),
+        }
+    }
+
+    /// Hotkeys could not be set up; commands still work through the socket.
+    #[must_use]
+    pub fn by_error(error: &HotkeyError) -> Self {
+        Self {
+            reason: format!("unavailable: {error}"),
+        }
+    }
 }
 
 impl HotkeySink for Disabled {
     fn set(&mut self, _bindings: &[(KeyChord, u32)]) -> Result<(), String> {
-        Err(format!("off ({})", self.option))
+        Err(self.reason.clone())
     }
 }
 
@@ -107,12 +125,18 @@ mod tests {
     }
 
     #[test]
-    fn the_disabled_sink_registers_nothing_and_names_its_option() {
-        let mut sink = Disabled {
-            option: "--no-hotkeys",
-        };
+    fn the_disabled_sink_registers_nothing_and_says_why() {
+        let mut sink = Disabled::by_option("--no-hotkeys");
         let bindings = [("alt-h".parse().unwrap(), 1)];
         assert_eq!(sink.set(&bindings), Err("off (--no-hotkeys)".to_owned()));
         assert_eq!(sink.set(&[]), Err("off (--no-hotkeys)".to_owned()));
+        let mut sink = Disabled::by_error(&HotkeyError::Handler(-50));
+        assert_eq!(
+            sink.set(&bindings),
+            Err(
+                "unavailable: the hotkey event handler could not be installed (status -50)"
+                    .to_owned()
+            )
+        );
     }
 }

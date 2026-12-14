@@ -109,16 +109,18 @@ fn report_permission(trusted: bool, writes: Writes) {
 }
 
 /// The sink for the active mode's bindings. Without hotkeys not even the Carbon event
-/// handler is installed.
-fn hotkey_sink(options: RunOptions, presses: &DaemonSender) -> anyhow::Result<Box<dyn HotkeySink>> {
-    let off = |option| -> Box<dyn HotkeySink> { Box::new(Disabled { option }) };
+/// handler is installed. A system that refuses the handler does not stop the daemon:
+/// it runs without hotkeys and says so in the log and in `server status`.
+fn hotkey_sink(options: RunOptions, presses: &DaemonSender) -> Box<dyn HotkeySink> {
     match (options.writes, options.hotkeys) {
-        (Writes::DryRun, HotkeyMode::Register | HotkeyMode::Off) => Ok(off("--dry-run")),
-        (Writes::Real, HotkeyMode::Off) => Ok(off("--no-hotkeys")),
-        (Writes::Real, HotkeyMode::Register) => {
-            let sink = CarbonSink::new(presses.clone()).context("setting up hotkeys")?;
-            Ok(Box::new(sink))
+        (Writes::DryRun, HotkeyMode::Register | HotkeyMode::Off) => {
+            Box::new(Disabled::by_option("--dry-run"))
         }
+        (Writes::Real, HotkeyMode::Off) => Box::new(Disabled::by_option("--no-hotkeys")),
+        (Writes::Real, HotkeyMode::Register) => match CarbonSink::new(presses.clone()) {
+            Ok(sink) => Box::new(sink),
+            Err(error) => Box::new(Disabled::by_error(&error)),
+        },
     }
 }
 
@@ -197,7 +199,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         .context("starting the input thread")?;
     let backend = Backend::start(platform_inputs, waker).context("starting the backend")?;
     report_permission(backend.trusted(), options.writes);
-    let hotkeys = hotkey_sink(options, &sender)?;
+    let hotkeys = hotkey_sink(options, &sender);
     drop(sender);
 
     let desktop = MacDesktop::new(backend);
