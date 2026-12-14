@@ -16,8 +16,8 @@ use objc2_core_foundation::{
     CGPoint, CGSize, kCFRunLoopDefaultMode,
 };
 
-use crate::ax_error::{AX_ALREADY_REGISTERED, AX_FAILURE, AxError, AxFailure, AxResult};
-use crate::ax_error::{ax_check, ax_present};
+use crate::ax_error::{AX_FAILURE, AxError, AxFailure, AxResult};
+use crate::ax_error::{ax_check, ax_present, ax_registered};
 
 unsafe extern "C" {
     /// The one private symbol micwm uses: the `CGWindowID` behind a window element.
@@ -352,7 +352,8 @@ impl Observer {
     }
 
     /// Asks for a notification about an element. `refcon` comes back in the event.
-    /// Asking twice is not an error.
+    /// Asking twice is not an error. Returns `false` when the element answered that it
+    /// does not send this notification.
     ///
     /// # Errors
     ///
@@ -362,7 +363,7 @@ impl Observer {
         element: &Element,
         notification: &'static str,
         refcon: usize,
-    ) -> AxResult<()> {
+    ) -> AxResult<bool> {
         let name = CFString::from_static_str(notification);
         // SAFETY: the objects are valid; the refcon is an integer that the callback
         // never dereferences.
@@ -370,10 +371,7 @@ impl Observer {
             self.raw
                 .add_notification(&element.0, &name, ptr::without_provenance_mut(refcon))
         };
-        if code.0 == AX_ALREADY_REGISTERED {
-            return Ok(());
-        }
-        ax_check(code.0)
+        ax_registered(code.0)
     }
 }
 

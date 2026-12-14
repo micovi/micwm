@@ -118,6 +118,26 @@ pub const fn ax_present(code: i32) -> AxResult<bool> {
     }
 }
 
+/// Maps the raw code of `AXObserverAddNotification` to whether the notification is
+/// registered. A second registration counts as registered. `Ok(false)` means the
+/// element answered that it does not send this notification
+/// (`kAXErrorNotificationUnsupported`), which is no reason to give up on the others.
+///
+/// # Errors
+///
+/// Any other code. `kAXErrorNotImplemented` and `kAXErrorCannotComplete` stay errors:
+/// an app that is still launching answers with them and must be asked again.
+pub const fn ax_registered(code: i32) -> AxResult<bool> {
+    match code {
+        AX_ALREADY_REGISTERED => Ok(true),
+        AX_NOTIFICATION_UNSUPPORTED => Ok(false),
+        other => match ax_check(other) {
+            Ok(()) => Ok(true),
+            Err(error) => Err(error),
+        },
+    }
+}
+
 impl AxError {
     /// Whether the error proves that the element is gone. A timeout never does.
     #[must_use]
@@ -194,6 +214,30 @@ mod tests {
             assert!(!error.proves_gone(), "{code}");
             assert_ne!(error, AxError::TimedOut, "{code}");
         }
+    }
+
+    #[test]
+    fn a_notification_is_registered_once_or_twice_and_may_be_unsupported() {
+        assert_eq!(ax_registered(AX_SUCCESS), Ok(true));
+        assert_eq!(ax_registered(AX_ALREADY_REGISTERED), Ok(true));
+        assert_eq!(ax_registered(AX_NOTIFICATION_UNSUPPORTED), Ok(false));
+    }
+
+    #[test]
+    fn an_app_that_is_not_ready_fails_the_registration() {
+        assert_eq!(ax_registered(AX_CANNOT_COMPLETE), Err(AxError::TimedOut));
+        assert_eq!(
+            ax_registered(AX_NOT_IMPLEMENTED),
+            Err(AxError::Failed(AxFailure::Unsupported))
+        );
+        assert_eq!(
+            ax_registered(AX_INVALID_ELEMENT),
+            Err(AxError::Failed(AxFailure::InvalidElement))
+        );
+        assert_eq!(
+            ax_registered(AX_API_DISABLED),
+            Err(AxError::Failed(AxFailure::ApiDisabled))
+        );
     }
 
     #[test]
