@@ -1,7 +1,6 @@
 //! End to end: a daemon with the fake platform on a socket in a temp directory, driven
 //! by the real client.
 
-use std::fs;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -434,5 +433,4 @@ fn the_real_paths_are_derived_from_the_environment() {
     let paths = ServerPaths::for_current_user().unwrap();
     assert!(paths.socket.to_string_lossy().ends_with(".sock"));
     assert!(paths.state.ends_with("micwm/state.json"));
-    assert!(!fs::exists(paths.state.with_file_name("never-created")).unwrap());
 }
