@@ -363,6 +363,11 @@ fn ask_all_to_scan(shared: &Arc<Shared>) {
 }
 
 fn request_sweep(shared: &Arc<Shared>) {
+    if !shared.active.load(Ordering::SeqCst) {
+        // Without the permission nothing is known; an empty sweep would say that
+        // every window is gone.
+        return;
+    }
     let shared = Arc::clone(shared);
     let spawned = thread::Builder::new()
         .name("micwm-sweep".to_owned())
