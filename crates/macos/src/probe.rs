@@ -115,6 +115,7 @@ pub fn list_windows() -> Result<ProbeReport, PlatformError> {
         return Err(PlatformError::NotTrusted);
     }
     let mut report = ProbeReport::default();
+    let _ = ax::set_global_timeout(AX_TIMEOUT_SECONDS);
     for app in appkit::running_apps() {
         if !should_manage(&app, own_pid()) {
             continue;
@@ -158,6 +159,7 @@ pub fn dump_window(pid: Pid) -> Result<String, PlatformError> {
         .find(|app| app.pid == pid.0)
         .map(|app| app.bundle_id)
         .unwrap_or_default();
+    let _ = ax::set_global_timeout(AX_TIMEOUT_SECONDS);
     let element = Element::application(pid.0);
     let _ = element.set_timeout(AX_TIMEOUT_SECONDS);
     Ok(dump_focused(&element, &bundle_id)?)

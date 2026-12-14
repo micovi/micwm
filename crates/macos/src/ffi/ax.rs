@@ -41,6 +41,24 @@ pub fn request_trust() -> bool {
     unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
 }
 
+/// Sets how long every Accessibility call of this process waits for an answer, on
+/// whichever element it is made.
+///
+/// `AXUIElementSetMessagingTimeout` on an app element covers that one element object
+/// only: window elements, buttons, and observer registrations would keep the system
+/// default of several seconds per call. Only the system-wide element sets the timeout
+/// for the whole process. The call stores a value locally; it messages no app.
+///
+/// # Errors
+///
+/// The Accessibility error of the call.
+pub fn set_global_timeout(seconds: f32) -> AxResult<()> {
+    // SAFETY: the function takes no arguments and returns an element the caller owns.
+    let system_wide = unsafe { AXUIElement::new_system_wide() };
+    // SAFETY: the element is valid; the call only stores the value in this process.
+    ax_check(unsafe { system_wide.set_messaging_timeout(seconds) }.0)
+}
+
 /// A retained `AXUIElementRef`.
 #[derive(Clone)]
 pub struct Element(CFRetained<AXUIElement>);
@@ -53,7 +71,9 @@ impl Element {
         Self(unsafe { AXUIElement::new_application(pid) })
     }
 
-    /// Sets how long calls on this app's elements wait for an answer.
+    /// Sets how long calls on this very element object wait for an answer. Other
+    /// elements of the same app, its windows included, keep the process-wide timeout
+    /// of [`set_global_timeout`].
     ///
     /// # Errors
     ///

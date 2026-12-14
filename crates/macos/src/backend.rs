@@ -18,7 +18,7 @@ use crate::geometry::cocoa_to_ax;
 use crate::main_loop::Waker;
 use crate::registry::Registry;
 use crate::shared::{Counters, Shared, Sink, Stats, lock};
-use crate::worker::{AppHandle, Request};
+use crate::worker::{AX_TIMEOUT_SECONDS, AppHandle, Request};
 
 /// How long a sweep waits for apps before it falls back to what was last known.
 const SWEEP_DEADLINE: Duration = Duration::from_secs(2);
@@ -220,6 +220,10 @@ fn activate(shared: &Arc<Shared>) -> Result<(), PlatformError> {
     }
     if !ax::is_trusted() {
         return Err(PlatformError::NotTrusted);
+    }
+    // Before any app thread makes a call: the timeout of calls on window elements.
+    if let Err(error) = ax::set_global_timeout(AX_TIMEOUT_SECONDS) {
+        shared.counters.note(error);
     }
     shared.active.store(true, Ordering::SeqCst);
     for app in appkit::running_apps() {
