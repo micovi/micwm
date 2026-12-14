@@ -2,12 +2,14 @@
 //!
 //! Unlike the [`Backend`](crate::Backend), these functions make their Accessibility
 //! calls on the calling thread and change nothing: no observers, no writes, no focus.
-//! They need the Accessibility permission for the calling process and never prompt.
+//! Where noted they need the Accessibility permission for the calling process; they
+//! never prompt.
 
 use micwm_core::{NativeState, Pid, PlatformError, Rect, WindowId, WindowKind};
 
 use crate::apps::should_manage;
 use crate::ax_error::AxResult;
+use crate::backend::screen_rect;
 use crate::classify::{AxAttributes, BUILTIN_EXCEPTIONS, classify};
 use crate::ffi::appkit;
 use crate::ffi::ax::{self, Element};
@@ -74,6 +76,26 @@ fn record<T>(report: &mut ProbeReport, result: AxResult<T>) -> Option<T> {
             None
         }
     }
+}
+
+/// The usable area of the primary screen: its visible frame, without menu bar and
+/// Dock, in Accessibility coordinates. Needs no permission.
+///
+/// # Errors
+///
+/// [`PlatformError::Failed`] off the main thread or without a screen.
+pub fn screen() -> Result<Rect, PlatformError> {
+    screen_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+}
+
+/// The apps the backend would manage, as pid and bundle ID. Needs no permission.
+#[must_use]
+pub fn managed_apps() -> Vec<(Pid, String)> {
+    appkit::running_apps()
+        .into_iter()
+        .filter(|app| should_manage(app, own_pid()))
+        .map(|app| (Pid(app.pid), app.bundle_id))
+        .collect()
 }
 
 /// Lists the windows of every app the backend would manage, with their classification.

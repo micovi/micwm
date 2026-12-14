@@ -10,32 +10,45 @@ use micwm_core::{Pid, Rect, WindowId, WindowInfo};
 
 use crate::ax_error::{AxError, AxResult};
 
-/// Decides which known windows of an app a scan proves gone.
+/// What became of a known window that its app no longer lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlisted {
+    /// Its element no longer exists: the window is gone for certain.
+    Gone,
+    /// Its element still answers: the window exists but is not shown, because it is a
+    /// background tab of a tabbed window or sits on another Space.
+    Hidden,
+}
+
+/// Decides what happened to the known windows of an app that it did not list.
 ///
-/// `listed` are the windows the app listed. A known window that is not listed may
-/// just sit on another Space, so each one is asked through `probe`; only an answer
-/// that the element no longer exists removes it. After a timeout the app is not asked
-/// again and the remaining windows stay.
-pub fn proven_gone(
+/// `listed` are the windows the app listed. Each other known window is asked through
+/// `probe`. Only an answer that the element no longer exists makes it
+/// [`Unlisted::Gone`]; an element that answers is [`Unlisted::Hidden`]. A window whose
+/// probe fails in another way is left out of the result, and after a timeout the app
+/// is not asked again, so the remaining windows are left out too: a timeout never
+/// makes a window look gone or hidden.
+pub fn unlisted(
     known: &[WindowId],
     listed: &[WindowId],
     mut probe: impl FnMut(WindowId) -> AxResult<()>,
-) -> Vec<WindowId> {
-    let mut gone = Vec::new();
+) -> Vec<(WindowId, Unlisted)> {
+    let mut verdicts = Vec::new();
     for id in known {
         if listed.contains(id) {
             continue;
         }
-        let Err(error) = probe(*id) else {
-            continue;
-        };
-        if error.proves_gone() {
-            gone.push(*id);
-        } else if error == AxError::TimedOut {
-            break;
+        match probe(*id) {
+            Ok(()) => verdicts.push((*id, Unlisted::Hidden)),
+            Err(AxError::TimedOut) => break,
+            Err(error @ AxError::Failed(_)) => {
+                if error.proves_gone() {
+                    verdicts.push((*id, Unlisted::Gone));
+                }
+            }
         }
     }
-    gone
+    verdicts
 }
 
 /// Last known window descriptions by window ID.
@@ -161,40 +174,46 @@ mod tests {
     const KNOWN: [WindowId; 3] = [WindowId(1), WindowId(2), WindowId(3)];
 
     #[test]
-    fn listed_windows_are_never_probed_or_removed() {
-        let gone = proven_gone(&KNOWN, &KNOWN, |id| panic!("probed {id}"));
-        assert_eq!(gone, vec![]);
+    fn listed_windows_are_never_probed() {
+        let verdicts = unlisted(&KNOWN, &KNOWN, |id| panic!("probed {id}"));
+        assert_eq!(verdicts, vec![]);
     }
 
     #[test]
-    fn an_unlisted_window_that_still_answers_stays() {
-        // Window 2 is on another Space: not listed, but its element is alive.
-        let gone = proven_gone(&KNOWN, &[WindowId(1), WindowId(3)], |_| Ok(()));
-        assert_eq!(gone, vec![]);
+    fn an_unlisted_window_that_still_answers_is_hidden_not_gone() {
+        // Window 2 is a background tab or on another Space.
+        let verdicts = unlisted(&KNOWN, &[WindowId(1), WindowId(3)], |_| Ok(()));
+        assert_eq!(verdicts, vec![(WindowId(2), Unlisted::Hidden)]);
     }
 
     #[test]
     fn an_unlisted_window_whose_element_is_invalid_is_gone() {
-        let gone = proven_gone(&KNOWN, &[WindowId(1)], |id| {
+        let verdicts = unlisted(&KNOWN, &[WindowId(1)], |id| {
             if id == WindowId(2) {
                 Err(INVALID)
             } else {
                 Ok(())
             }
         });
-        assert_eq!(gone, vec![WindowId(2)]);
+        assert_eq!(
+            verdicts,
+            vec![
+                (WindowId(2), Unlisted::Gone),
+                (WindowId(3), Unlisted::Hidden)
+            ]
+        );
     }
 
     #[test]
-    fn a_timeout_never_makes_a_window_look_gone() {
-        let gone = proven_gone(&KNOWN, &[], |_| Err(AxError::TimedOut));
-        assert_eq!(gone, vec![]);
+    fn a_timeout_never_makes_a_window_look_gone_or_hidden() {
+        let verdicts = unlisted(&KNOWN, &[], |_| Err(AxError::TimedOut));
+        assert_eq!(verdicts, vec![]);
     }
 
     #[test]
     fn after_a_timeout_the_app_is_not_asked_again() {
         let mut probed = Vec::new();
-        let gone = proven_gone(&KNOWN, &[], |id| {
+        let verdicts = unlisted(&KNOWN, &[], |id| {
             probed.push(id);
             if id == WindowId(1) {
                 Err(INVALID)
@@ -202,16 +221,16 @@ mod tests {
                 Err(AxError::TimedOut)
             }
         });
-        assert_eq!(gone, vec![WindowId(1)]);
+        assert_eq!(verdicts, vec![(WindowId(1), Unlisted::Gone)]);
         assert_eq!(probed, vec![WindowId(1), WindowId(2)]);
     }
 
     #[test]
     fn other_failures_prove_nothing() {
-        let gone = proven_gone(&KNOWN, &[], |_| {
+        let verdicts = unlisted(&KNOWN, &[], |_| {
             Err(AxError::Failed(AxFailure::Other(-25200)))
         });
-        assert_eq!(gone, vec![]);
+        assert_eq!(verdicts, vec![]);
     }
 
     #[test]

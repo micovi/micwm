@@ -19,7 +19,7 @@ use crate::ffi::appkit;
 use crate::ffi::ax::{self, Element, Observer, ObserverEvent};
 use crate::ffi::runloop::{RunEnd, WakeSource, run_once};
 use crate::names::{self, Notification};
-use crate::registry::proven_gone;
+use crate::registry::{Unlisted, unlisted};
 use crate::shared::{Shared, lock};
 use crate::window;
 
@@ -110,7 +110,12 @@ enum Flow {
 struct Tracked {
     element: Element,
     info: WindowInfo,
+    /// What the window itself says: minimized, fullscreen, or neither.
     native: NativeState,
+    /// Whether the app left the window out of its list although it exists.
+    hidden: bool,
+    /// The native state last sent to the daemon.
+    reported: NativeState,
     /// Whether the per-window notifications are registered.
     observed: bool,
 }
@@ -164,7 +169,7 @@ impl Worker {
             self.note(error);
         }
         if initial_scan {
-            self.scan();
+            self.relist(Depth::All);
         }
         while self.turn(rx) == Flow::Continue {}
         self.observer = None;
@@ -189,7 +194,7 @@ impl Worker {
             RunEnd::TimedOut => {
                 if waiting_to_observe {
                     self.retries += 1;
-                    self.scan();
+                    self.relist(Depth::All);
                 }
             }
             // Not expected while the wake source is installed; do not spin if it happens.
@@ -221,7 +226,7 @@ impl Worker {
             Request::Focus(id) => self.focus(id),
             Request::Close(id) => self.close(id),
             Request::Scan(done) => {
-                self.scan();
+                self.relist(Depth::All);
                 if let Some(done) = done {
                     let _ = done.send(());
                 }
@@ -320,37 +325,65 @@ impl Worker {
         let previous = self.windows.remove(&id);
         let was_observed = previous.as_ref().is_some_and(|tracked| tracked.observed);
         let observed = was_observed || self.observe_window(id, &element);
-        self.report_changes(previous.as_ref(), &info, native);
+        self.report_changes(previous.as_ref(), &info);
+        let reported = previous.map_or(NativeState::Normal, |tracked| tracked.reported);
         let tracked = Tracked {
             element,
             info,
             native,
+            hidden: false,
+            reported,
             observed,
         };
         self.windows.insert(id, tracked);
+        self.sync_native(id);
     }
 
-    fn report_changes(&self, previous: Option<&Tracked>, info: &WindowInfo, native: NativeState) {
-        let id = info.id;
+    fn report_changes(&self, previous: Option<&Tracked>, info: &WindowInfo) {
         let before = previous.map(|tracked| &tracked.info);
         if before.is_none_or(|before| differs_beyond_frame(before, info)) {
             lock(&self.shared.registry).upsert(info.clone());
             self.send(Input::WindowAppeared(info.clone()));
         } else if before.is_some_and(|before| before.frame != info.frame) {
-            lock(&self.shared.registry).set_frame(id, info.frame);
+            lock(&self.shared.registry).set_frame(info.id, info.frame);
             self.send(Input::FrameObserved {
-                id,
+                id: info.id,
                 frame: info.frame,
             });
         }
-        let native_before = previous.map_or(NativeState::Normal, |tracked| tracked.native);
-        if native_before != native {
-            self.send(Input::NativeStateChanged { id, state: native });
-        }
     }
 
-    /// Describes every window of the app again and drops the ones that are proven gone.
-    fn scan(&mut self) {
+    /// Reports the native state when it differs from the one last reported.
+    fn sync_native(&mut self, id: WindowId) {
+        let Some(tracked) = self.windows.get_mut(&id) else {
+            return;
+        };
+        let state = effective_state(tracked.native, tracked.hidden);
+        if tracked.reported == state {
+            return;
+        }
+        tracked.reported = state;
+        self.send(Input::NativeStateChanged { id, state });
+    }
+
+    fn set_native(&mut self, id: WindowId, state: NativeState) {
+        if let Some(tracked) = self.windows.get_mut(&id) {
+            tracked.native = state;
+        }
+        self.sync_native(id);
+    }
+
+    fn set_hidden(&mut self, id: WindowId, hidden: bool) {
+        if let Some(tracked) = self.windows.get_mut(&id) {
+            tracked.hidden = hidden;
+        }
+        self.sync_native(id);
+    }
+
+    /// Reads the app's window list. New windows are described; with [`Depth::All`]
+    /// known ones are described again too. Known windows that are not listed are
+    /// dropped when proven gone and marked hidden when they still exist.
+    fn relist(&mut self, depth: Depth) {
         self.ensure_observer();
         let elements = match self.app.elements(names::WINDOWS) {
             Ok(elements) => elements,
@@ -363,22 +396,37 @@ impl Worker {
             };
             let id = WindowId(id);
             listed.push(id);
-            if let Err(error) = self.refresh(id, element) {
-                self.note(error);
-                if error == AxError::TimedOut {
-                    // The app stopped answering: everything known stays as it is.
-                    return;
-                }
+            if self.visit(id, element, depth) == Err(AxError::TimedOut) {
+                // The app stopped answering: everything known stays as it is.
+                return;
             }
         }
-        self.drop_gone(&listed);
+        self.reconcile(&listed);
     }
 
-    fn drop_gone(&mut self, listed: &[WindowId]) {
+    fn visit(&mut self, id: WindowId, element: Element, depth: Depth) -> AxResult<()> {
+        if depth == Depth::NewOnly && self.windows.contains_key(&id) {
+            self.set_hidden(id, false);
+            return Ok(());
+        }
+        let result = self.refresh(id, element);
+        if let Err(error) = result {
+            self.note(error);
+        }
+        result
+    }
+
+    fn reconcile(&mut self, listed: &[WindowId]) {
+        if self.shared.locked.load(Ordering::SeqCst) {
+            // Apps list odd things behind the lock screen; decide after the unlock.
+            return;
+        }
         let known: Vec<WindowId> = self.windows.keys().copied().collect();
-        let gone = proven_gone(&known, listed, |id| self.probe(id));
-        for id in gone {
-            self.forget(id);
+        for (id, verdict) in unlisted(&known, listed, |id| self.probe(id)) {
+            match verdict {
+                Unlisted::Gone => self.forget(id),
+                Unlisted::Hidden => self.set_hidden(id, true),
+            }
         }
     }
 
@@ -387,7 +435,11 @@ impl Worker {
         let Some(tracked) = self.windows.get(&id) else {
             return Ok(());
         };
-        tracked.element.string(names::ROLE).map(|_| ())
+        let result = tracked.element.string(names::ROLE).map(|_| ());
+        if let Err(error) = result {
+            self.note(error);
+        }
+        result
     }
 
     fn forget(&mut self, id: WindowId) {
@@ -410,14 +462,21 @@ impl Worker {
 
     fn handle_events(&mut self, events: Vec<ObserverEvent>) {
         let mut frames_read = HashSet::new();
+        let mut windows_changed = false;
         for event in events {
             let Some(notification) = Notification::from_name(&event.notification) else {
                 continue;
             };
             let id = u32::try_from(event.refcon).map_or(WindowId(0), WindowId);
             match notification {
-                Notification::WindowCreated => self.on_created(event.element),
-                Notification::FocusedWindowChanged => self.on_focused(&event.element),
+                Notification::WindowCreated => {
+                    self.on_created(event.element);
+                    windows_changed = true;
+                }
+                Notification::FocusedWindowChanged => {
+                    self.on_focused(&event.element);
+                    windows_changed = true;
+                }
                 Notification::Destroyed => self.forget(id),
                 Notification::Miniaturized => self.set_native(id, NativeState::Minimized),
                 Notification::Deminiaturized => self.refresh_known(id),
@@ -427,6 +486,11 @@ impl Worker {
                     }
                 }
             }
+        }
+        if windows_changed {
+            // A new tab hides the window of the previous one without any notification
+            // about it; the window list shows it.
+            self.relist(Depth::NewOnly);
         }
     }
 
@@ -470,17 +534,6 @@ impl Worker {
         if let Err(error) = self.refresh(id, element) {
             self.note(error);
         }
-    }
-
-    fn set_native(&mut self, id: WindowId, state: NativeState) {
-        let Some(tracked) = self.windows.get_mut(&id) else {
-            return;
-        };
-        if tracked.native == state {
-            return;
-        }
-        tracked.native = state;
-        self.send(Input::NativeStateChanged { id, state });
     }
 
     /// A window moved or changed size. Ignored windows are classified again; others
@@ -598,6 +651,25 @@ impl Worker {
     }
 }
 
+/// How much of a listed window is read again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    /// Describe every listed window.
+    All,
+    /// Describe only windows that are not known yet.
+    NewOnly,
+}
+
+/// The native state reported to the daemon. A window that exists but is not shown (a
+/// background tab, a window on another Space) is reported as minimized: it leaves the
+/// layout, keeps its identity, and comes back when it is listed again.
+fn effective_state(native: NativeState, hidden: bool) -> NativeState {
+    match (native, hidden) {
+        (NativeState::Normal, true) => NativeState::Minimized,
+        (NativeState::Normal | NativeState::Fullscreen | NativeState::Minimized, _) => native,
+    }
+}
+
 /// Whether a frame is reported only when it differs from the last known one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Report {
@@ -662,6 +734,26 @@ mod tests {
         let after = info("t", Rect::new(5, 5, 10, 10), WindowKind::Tiled);
         assert!(!differs_beyond_frame(&before, &after));
         assert!(!differs_beyond_frame(&before, &before));
+    }
+
+    #[test]
+    fn a_hidden_window_is_reported_as_minimized() {
+        assert_eq!(
+            effective_state(NativeState::Normal, true),
+            NativeState::Minimized
+        );
+        assert_eq!(
+            effective_state(NativeState::Normal, false),
+            NativeState::Normal
+        );
+    }
+
+    #[test]
+    fn hiding_does_not_mask_fullscreen_or_minimized() {
+        for native in [NativeState::Fullscreen, NativeState::Minimized] {
+            assert_eq!(effective_state(native, true), native);
+            assert_eq!(effective_state(native, false), native);
+        }
     }
 
     #[test]

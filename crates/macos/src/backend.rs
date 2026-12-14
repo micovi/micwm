@@ -68,6 +68,7 @@ impl Backend {
             apps: Mutex::new(HashMap::new()),
             frontmost: AtomicI32::new(frontmost),
             active: AtomicBool::new(false),
+            locked: AtomicBool::new(false),
             exceptions: BUILTIN_EXCEPTIONS.to_vec(),
             counters: Counters::default(),
             own_pid,
@@ -200,11 +201,13 @@ impl Platform for Backend {
     /// The visible frame of the primary screen (without menu bar and Dock) in
     /// Accessibility coordinates. Main thread only.
     fn screen(&self) -> Result<Rect, PlatformError> {
-        screen_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+        crate::probe::screen()
     }
 }
 
-fn screen_rect() -> Option<Rect> {
+/// The visible frame of the primary screen in Accessibility coordinates. Main thread
+/// only.
+pub fn screen_rect() -> Option<Rect> {
     let mtm = appkit::main_thread()?;
     let (frame, visible) = appkit::primary_screen(mtm)?;
     Some(cocoa_to_ax(visible, frame.h))
@@ -259,8 +262,12 @@ fn on_signal(shared: &Arc<Shared>, signal: Signal, app: Option<&AppInfo>) {
             }
         }
         Signal::Woke => request_sweep(shared),
-        Signal::ScreenLocked => shared.sink.send(Input::LockChanged(LockState::Locked)),
+        Signal::ScreenLocked => {
+            shared.locked.store(true, Ordering::SeqCst);
+            shared.sink.send(Input::LockChanged(LockState::Locked));
+        }
         Signal::ScreenUnlocked => {
+            shared.locked.store(false, Ordering::SeqCst);
             shared.sink.send(Input::LockChanged(LockState::Unlocked));
             request_sweep(shared);
         }

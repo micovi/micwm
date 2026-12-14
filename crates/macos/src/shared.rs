@@ -83,6 +83,8 @@ pub struct Shared {
     pub frontmost: AtomicI32,
     /// Whether app threads may be started (the Accessibility permission is granted).
     pub active: AtomicBool,
+    /// Whether the screen is locked. Nothing is dropped or hidden while it is.
+    pub locked: AtomicBool,
     /// Classification exceptions, user entries first.
     pub exceptions: Vec<AppException>,
     /// Failure counts.
