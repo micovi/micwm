@@ -8,8 +8,9 @@ use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
-    NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventModifierFlags, NSEventType,
-    NSRunningApplication, NSScreen, NSWorkspace, NSWorkspaceApplicationKey,
+    NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask, NSEventModifierFlags,
+    NSEventType, NSRunningApplication, NSScreen, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
     NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidWakeNotification,
 };
@@ -113,6 +114,8 @@ pub enum Signal {
     AppActivated,
     /// The machine woke from sleep.
     Woke,
+    /// The user switched to another native Space.
+    SpaceChanged,
     /// The screen was locked.
     ScreenLocked,
     /// The screen was unlocked.
@@ -124,9 +127,11 @@ pub enum Signal {
 impl Signal {
     fn center(self) -> Center {
         match self {
-            Self::AppLaunched | Self::AppTerminated | Self::AppActivated | Self::Woke => {
-                Center::Workspace
-            }
+            Self::AppLaunched
+            | Self::AppTerminated
+            | Self::AppActivated
+            | Self::Woke
+            | Self::SpaceChanged => Center::Workspace,
             Self::ScreenLocked | Self::ScreenUnlocked => Center::Distributed,
             Self::ScreenParametersChanged => Center::Default,
         }
@@ -140,6 +145,7 @@ impl Signal {
                 Self::AppTerminated => NSWorkspaceDidTerminateApplicationNotification,
                 Self::AppActivated => NSWorkspaceDidActivateApplicationNotification,
                 Self::Woke => NSWorkspaceDidWakeNotification,
+                Self::SpaceChanged => NSWorkspaceActiveSpaceDidChangeNotification,
                 Self::ScreenParametersChanged => NSApplicationDidChangeScreenParametersNotification,
                 Self::ScreenLocked => return NSString::from_str("com.apple.screenIsLocked"),
                 Self::ScreenUnlocked => return NSString::from_str("com.apple.screenIsUnlocked"),
@@ -205,6 +211,32 @@ pub fn observe(
         center.addObserverForName_object_queue_usingBlock(Some(&signal.name()), None, None, &block)
     };
     Observation { center, token }
+}
+
+/// A global monitor for mouse clicks in other apps. Dropping it removes the monitor.
+pub struct ClickMonitor(Retained<AnyObject>);
+
+impl Drop for ClickMonitor {
+    fn drop(&mut self) {
+        // SAFETY: the object is the monitor `addGlobalMonitorForEvents` returned, and
+        // it is removed exactly once.
+        unsafe { NSEvent::removeMonitor(&self.0) };
+    }
+}
+
+/// Calls `handler` on the main thread each time the left mouse button is released in
+/// another app. Watching mouse buttons needs no permission and never prompts; the
+/// events are copies and cannot be changed or swallowed.
+#[must_use]
+pub fn observe_clicks(
+    _mtm: MainThreadMarker,
+    handler: impl Fn() + 'static,
+) -> Option<ClickMonitor> {
+    let block = RcBlock::new(move |_event: NonNull<NSEvent>| handler());
+    // The monitor is installed on the main thread (`_mtm`) and its block runs there,
+    // so the non-`Send` handler never leaves its thread.
+    NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseUp, &block)
+        .map(ClickMonitor)
 }
 
 /// Runs the application event loop until [`stop_app`]. Carbon hotkey events and

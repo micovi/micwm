@@ -30,6 +30,9 @@ pub const AX_TIMEOUT_SECONDS: f32 = 1.0;
 const IDLE_SECONDS: f64 = 3600.0;
 /// How long to wait before trying again to observe an app that was not ready.
 const RETRY_SECONDS: f64 = 0.5;
+/// How long after a click the window list is read, so that the app has had time to
+/// close the window that was clicked.
+const RECHECK_SECONDS: f64 = 0.3;
 /// How often observing an app is retried on a timer. Later scans try again.
 const MAX_RETRIES: u32 = 20;
 
@@ -45,6 +48,8 @@ pub enum Request {
     Scan(Option<Sender<()>>),
     /// Report the focused window when this app is frontmost.
     ReportFocus,
+    /// Shortly, compare the app's window list with the known windows.
+    Recheck,
     /// Dump the focused window's attributes as a fixture.
     Dump(Sender<Result<String, PlatformError>>),
     /// Signal once every pending frame write was carried out.
@@ -136,6 +141,8 @@ struct Worker {
     /// Whether the app is hidden (Cmd-H).
     app_hidden: bool,
     retries: u32,
+    /// Whether a [`Request::Recheck`] waits for the run loop to go quiet.
+    recheck: bool,
     windows: HashMap<WindowId, Tracked>,
     shared: Arc<Shared>,
     writes: Arc<Mutex<WriteQueue>>,
@@ -158,6 +165,7 @@ impl Worker {
             app_observed: false,
             app_hidden: false,
             retries: 0,
+            recheck: false,
             windows: HashMap::new(),
             shared,
             writes,
@@ -188,23 +196,25 @@ impl Worker {
         self.perform_writes();
         self.handle_events(ax::take_events());
         let waiting_to_observe = !self.app_observed && self.retries < MAX_RETRIES;
-        let seconds = if waiting_to_observe {
-            RETRY_SECONDS
-        } else {
-            IDLE_SECONDS
-        };
-        match run_once(seconds) {
+        match run_once(sleep_seconds(self.recheck, waiting_to_observe)) {
             RunEnd::HandledSource => {}
-            RunEnd::TimedOut => {
-                if waiting_to_observe {
-                    self.retries += 1;
-                    self.relist(Depth::All);
-                }
-            }
+            RunEnd::TimedOut => self.on_quiet(waiting_to_observe),
             // Not expected while the wake source is installed; do not spin if it happens.
             RunEnd::Stopped => thread::sleep(Duration::from_millis(50)),
         }
         Flow::Continue
+    }
+
+    /// The run loop slept its full time without a request or a notification.
+    fn on_quiet(&mut self, waiting_to_observe: bool) {
+        if waiting_to_observe {
+            self.retries += 1;
+            self.recheck = false;
+            self.relist(Depth::All);
+        } else if self.recheck {
+            self.recheck = false;
+            self.relist(Depth::NewOnly);
+        }
     }
 
     fn drain(&mut self, rx: &Receiver<Request>) -> Flow {
@@ -236,6 +246,7 @@ impl Worker {
                 }
             }
             Request::ReportFocus => self.report_focus(),
+            Request::Recheck => self.recheck = true,
             Request::Dump(reply) => {
                 let _ = reply.send(self.dump().map_err(PlatformError::from));
             }
@@ -695,6 +706,16 @@ impl Worker {
     }
 }
 
+/// How long the run loop may sleep: until the pending recheck, until the next try to
+/// observe an app that was not ready, or until something happens.
+fn sleep_seconds(recheck: bool, waiting_to_observe: bool) -> f64 {
+    match (recheck, waiting_to_observe) {
+        (true, _) => RECHECK_SECONDS,
+        (false, true) => RETRY_SECONDS,
+        (false, false) => IDLE_SECONDS,
+    }
+}
+
 /// How much of a listed window is read again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Depth {
@@ -835,6 +856,14 @@ mod tests {
             assert_eq!(result, Err(error));
             assert_eq!(asked, 2);
         }
+    }
+
+    #[test]
+    fn a_pending_recheck_shortens_the_sleep() {
+        assert!((sleep_seconds(true, false) - RECHECK_SECONDS).abs() < f64::EPSILON);
+        assert!((sleep_seconds(true, true) - RECHECK_SECONDS).abs() < f64::EPSILON);
+        assert!((sleep_seconds(false, true) - RETRY_SECONDS).abs() < f64::EPSILON);
+        assert!((sleep_seconds(false, false) - IDLE_SECONDS).abs() < f64::EPSILON);
     }
 
     #[test]

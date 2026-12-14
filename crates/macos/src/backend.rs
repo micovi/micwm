@@ -12,7 +12,7 @@ use micwm_core::{Input, LockState, Pid, Platform, PlatformError, Rect, WindowId,
 use crate::apps::{AppInfo, should_manage};
 use crate::classify::BUILTIN_EXCEPTIONS;
 use crate::error::Error;
-use crate::ffi::appkit::{self, Observation, Signal};
+use crate::ffi::appkit::{self, ClickMonitor, Observation, Signal};
 use crate::ffi::ax;
 use crate::geometry::cocoa_to_ax;
 use crate::main_loop::Waker;
@@ -25,11 +25,12 @@ const SWEEP_DEADLINE: Duration = Duration::from_secs(2);
 /// How long [`Backend::dump_window`] waits for the app.
 const DUMP_DEADLINE: Duration = Duration::from_secs(5);
 
-const SIGNALS: [Signal; 7] = [
+const SIGNALS: [Signal; 8] = [
     Signal::AppLaunched,
     Signal::AppTerminated,
     Signal::AppActivated,
     Signal::Woke,
+    Signal::SpaceChanged,
     Signal::ScreenLocked,
     Signal::ScreenUnlocked,
     Signal::ScreenParametersChanged,
@@ -44,6 +45,7 @@ const SIGNALS: [Signal; 7] = [
 pub struct Backend {
     shared: Arc<Shared>,
     _observations: Vec<Observation>,
+    _clicks: Option<ClickMonitor>,
 }
 
 impl Backend {
@@ -80,10 +82,13 @@ impl Backend {
                 on_signal(&shared, signal, app.as_ref());
             }));
         }
+        let clicked = Arc::clone(&shared);
+        let clicks = appkit::observe_clicks(mtm, move || on_click(&clicked));
         let _ = activate(&shared);
         Ok(Self {
             shared,
             _observations: observations,
+            _clicks: clicks,
         })
     }
 
@@ -103,7 +108,8 @@ impl Backend {
     /// Starts a sweep in the background. When every app has answered or
     /// the deadline of two seconds has passed, [`Input::Sweep`] is sent, then
     /// [`Input::WindowFocused`] for the frontmost window. The backend does this itself
-    /// at start, on wake, and on unlock; call it for `micwm sync`.
+    /// at start, on wake, on unlock, and when the native Space changes; call it for
+    /// `micwm sync`.
     pub fn request_sweep(&self) {
         if activate(&self.shared).is_ok() {
             request_sweep(&self.shared);
@@ -265,7 +271,9 @@ fn on_signal(shared: &Arc<Shared>, signal: Signal, app: Option<&AppInfo>) {
                 on_activated(shared, app);
             }
         }
-        Signal::Woke => request_sweep(shared),
+        // An app lists only the windows of the visible Space, and no Accessibility
+        // notification tells that the list changed.
+        Signal::Woke | Signal::SpaceChanged => request_sweep(shared),
         Signal::ScreenLocked => {
             shared.locked.store(true, Ordering::SeqCst);
             shared.sink.send(Input::LockChanged(LockState::Locked));
@@ -280,6 +288,15 @@ fn on_signal(shared: &Arc<Shared>, signal: Signal, app: Option<&AppInfo>) {
                 shared.sink.send(Input::ScreenChanged(rect));
             }
         }
+    }
+}
+
+/// The user clicked somewhere in another app. A window closed with its close button
+/// while it was not focused often goes without a destroyed notification, so every
+/// app is asked to compare its window list with what is known.
+fn on_click(shared: &Arc<Shared>) {
+    if shared.active.load(Ordering::SeqCst) {
+        let _ = ask_all(shared, || Request::Recheck);
     }
 }
 
