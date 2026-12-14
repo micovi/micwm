@@ -259,6 +259,8 @@ fn native_focus_is_followed_without_a_focus_effect() {
 fn native_focus_on_a_hidden_workspace_shows_it() {
     let mut world = world_with(2);
     run(&mut world, "move-to-workspace 2");
+    // The focus arrives at window 1 as requested; later the user picks window 2.
+    world.apply(Input::WindowFocused(id(1))).unwrap();
     let effects = world.apply(Input::WindowFocused(id(2))).unwrap();
     assert_eq!(set_frames(&effects), vec![(2, SCREEN), (1, parked(SCREEN))]);
     assert_eq!(focus_effect(&effects), None);

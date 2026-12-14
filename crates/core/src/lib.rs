@@ -35,7 +35,7 @@
 //! |---|---|
 //! | `WindowAppeared(WindowInfo)` | A window exists. New windows get the rules applied, join a workspace next to its focused window, and take that workspace's focus. For a known window the description is updated; an ignored window whose kind changed joins the layout. |
 //! | `WindowGone(WindowId)` | The window is gone for certain (never send this for a timeout). Dropped while locked. Focus goes to a neighbor. |
-//! | `WindowFocused(WindowId)` | The system focused a window. A window on a hidden workspace makes that workspace visible. |
+//! | `WindowFocused(WindowId)` | The system focused a window. A window on a hidden workspace makes that workspace visible, unless the report repeats the previous one or is the first after a `Focus` effect for another window. |
 //! | `NativeStateChanged { id, state }` | Fullscreen and minimized windows leave the layout and are inserted again, next to the focused window, when they return to `Normal`. |
 //! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window that did not take its frame is not asked again; a visible floating window keeps the observed frame. |
 //! | `ScreenChanged(Rect)` | The usable area (visible frame) of the monitor changed. |

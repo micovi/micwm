@@ -44,6 +44,10 @@ struct Window {
     requested: Option<Rect>,
     /// Where the window sits on screen while it floats.
     floating_frame: Rect,
+    /// The on-screen frame of a window that left the layout (minimized, or its app
+    /// hidden) while it was parked. It still sits at the parking corner and must be
+    /// put back at quit like every parked window.
+    home: Option<Rect>,
 }
 
 impl Window {
@@ -87,6 +91,10 @@ pub struct World {
     mode: String,
     revision: Revision,
     lock: LockState,
+    /// The window the system last reported as focused, known to the model or not.
+    native_focus: Option<WindowId>,
+    /// The window of the last `Focus` effect, until the next focus report.
+    awaited_focus: Option<WindowId>,
 }
 
 impl World {
@@ -112,6 +120,8 @@ impl World {
             mode: DEFAULT_MODE.to_owned(),
             revision: Revision::default(),
             lock: LockState::Unlocked,
+            native_focus: None,
+            awaited_focus: None,
         }
     }
 
@@ -129,7 +139,7 @@ impl World {
     pub fn apply(&mut self, input: Input) -> Result<Vec<Effect>, Error> {
         let mut out = Out::default();
         match input {
-            Input::WindowAppeared(info) => self.window_appeared(info, &mut out),
+            Input::WindowAppeared(info) => self.new_window(info, &mut out),
             Input::WindowGone(id) => self.window_gone(id, &mut out),
             Input::WindowFocused(id) => self.window_focused(id, &mut out),
             Input::NativeStateChanged { id, state } => self.native_changed(id, state, &mut out),
@@ -154,7 +164,12 @@ impl World {
         }
         match out.focus {
             FocusRequest::None => {}
-            FocusRequest::Focused => effects.extend(self.focused_window().map(Effect::Focus)),
+            FocusRequest::Focused => {
+                if let Some(window) = self.focused_window() {
+                    self.awaited_focus = Some(window);
+                    effects.push(Effect::Focus(window));
+                }
+            }
         }
         effects.extend(out.close.map(Effect::Close));
         for kind in out.events {
@@ -205,6 +220,19 @@ impl World {
             WindowState::Fullscreen | WindowState::Minimized | WindowState::Ignored => return,
         }
         workspace.set_focus(Some(id));
+        if let Some(window) = self.windows.get_mut(&id) {
+            // Back in the layout: its frame is requested like any other.
+            window.home = None;
+        }
+    }
+
+    /// Takes the model's focus as the native one while the system has not reported any.
+    /// Called before the model takes a window off screen, so that a later report about
+    /// that window is known to be old news.
+    fn assume_native_focus(&mut self) {
+        if self.native_focus.is_none() {
+            self.native_focus = self.focused_window();
+        }
     }
 
     /// Reports the focus of a workspace after it changed: an event, and with `request`

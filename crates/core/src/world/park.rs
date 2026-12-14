@@ -67,11 +67,17 @@ impl World {
         }
     }
 
-    /// The on-screen frame of every parked window. The daemon saves this on each change
-    /// and writes these frames at quit, on a signal, and after a crash.
+    /// The on-screen frame of every parked window, including windows that left the
+    /// layout while parked (minimized, or their app hidden). The daemon saves this on
+    /// each change and writes these frames at quit, on a signal, and after a crash.
     #[must_use]
     pub fn restore_frames(&self) -> BTreeMap<WindowId, Rect> {
         let mut frames = BTreeMap::new();
+        for (id, window) in &self.windows {
+            if let Some(home) = window.home {
+                frames.insert(*id, home);
+            }
+        }
         for workspace in self.workspaces.values() {
             if workspace.id != self.monitor.visible {
                 frames.extend(self.on_screen_frames(workspace));
