@@ -141,7 +141,8 @@ name      = one word without ":", not starting with "#", not "focused"
 A name matches a workspace name, or for windows the app ID, its last part (`finder`),
 or the exact title. `#n` counts from 1 in layout order (workspaces: creation order).
 
-`focus <direction>` picks by frame geometry; `move` exchanges with the neighbor across
+`focus <direction>` picks the nearest tiled window by frame geometry (never a floating
+one); `move` exchanges with the neighbor across
 the nearest split; `resize` moves the focused window's edge toward the direction (its
 opposite edge when no split is on that side), within 10%..90%; `zoom` is display-only
 and ends when focus moves; `layout niri` fails with `Error::UnsupportedLayout`.

@@ -104,7 +104,7 @@
 //!
 //! | Command | Behavior |
 //! |---|---|
-//! | `focus <direction>` | Nearest window of the visible workspace by frame geometry. No neighbor: nothing happens. |
+//! | `focus <direction>` | Nearest tiled window of the visible workspace by frame geometry; floating windows are never the target. No neighbor: nothing happens. |
 //! | `focus next` / `prev` | Layout order (tiled, then floating), wrapping. |
 //! | `focus <target>` | Focuses a window anywhere, showing its workspace. |
 //! | `move <direction>` | Exchanges the focused tiled window with its neighbor across the nearest split. |

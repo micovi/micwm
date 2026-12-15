@@ -27,13 +27,26 @@ fn focus_direction_uses_frame_geometry() {
 }
 
 #[test]
-fn focus_direction_reaches_floating_windows() {
+fn focus_direction_from_a_tiled_window_skips_floating_windows() {
+    // 1 on the left, 2 over 3 on the right. 4 floats left of 3 and level with it, so
+    // by geometry alone it is a better match than 1.
+    let mut world = world_with(3);
+    let mut floating = info(4, "com.example.app4", WindowKind::Floating);
+    floating.frame = Rect::new(300, 400, 300, 100);
+    world.apply(Input::WindowAppeared(floating)).unwrap();
+    run(&mut world, "focus window:3");
+    assert_eq!(focus_effect(&run(&mut world, "focus left")), Some(1));
+}
+
+#[test]
+fn focus_direction_from_a_floating_window_reaches_tiled_windows() {
     let mut world = world_with(1);
     let mut floating = info(2, "com.example.app2", WindowKind::Floating);
     floating.frame = Rect::new(1200, 100, 300, 300);
     world.apply(Input::WindowAppeared(floating)).unwrap();
+    assert_eq!(world.focused_window(), Some(id(2)));
     assert_eq!(focus_effect(&run(&mut world, "focus left")), Some(1));
-    assert_eq!(focus_effect(&run(&mut world, "focus right")), Some(2));
+    assert_eq!(run(&mut world, "focus right"), vec![]);
 }
 
 #[test]

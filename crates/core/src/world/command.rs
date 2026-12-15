@@ -83,21 +83,27 @@ impl World {
         }
     }
 
-    /// The nearest arranged window of the visible workspace in a direction. Zoom is
+    /// The nearest tiled window of the visible workspace in a direction. Zoom is
     /// ignored: the tiled frames underneath decide.
+    ///
+    /// Floating windows are never a target, because they overlap the tiling and would
+    /// win by geometry over the tiled neighbor the user means. A focused floating
+    /// window still counts as the origin, so a direction leads from it into the tiling;
+    /// `focus next`, `focus prev`, and `focus <target>` reach floating windows.
     fn neighbor(&self, direction: Direction) -> Result<Option<WindowId>, Error> {
         let focused = self.focused_window().ok_or(Error::NoFocusedWindow)?;
         let Some(workspace) = self.workspace(self.monitor.visible) else {
             return Ok(None);
         };
-        let mut frames = workspace.tree_frames(self.monitor.screen, self.gaps());
-        for id in &workspace.floating {
-            if let Some(window) = self.windows.get(id) {
-                frames.insert(*id, window.floating_frame);
+        let frames = workspace.tree_frames(self.monitor.screen, self.gaps());
+        let own = self.windows.get(&focused).map(|window| {
+            if workspace.floating.contains(&focused) {
+                window.floating_frame
+            } else {
+                window.info.frame
             }
-        }
-        let observed = self.windows.get(&focused).map(|window| window.info.frame);
-        let Some(origin) = frames.get(&focused).copied().or(observed) else {
+        });
+        let Some(origin) = frames.get(&focused).copied().or(own) else {
             return Ok(None);
         };
         Ok(nearest(origin, direction, &frames, focused))
