@@ -21,7 +21,7 @@ use micwm_macos::{MenuEntry, MenuId, MenuItem};
 use super::restart::AfterStop;
 use crate::log;
 use crate::queue::{DaemonInput, DaemonSender};
-use crate::seams::Indicator;
+use crate::seams::{Indicator, IndicatorApp};
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,13 +66,22 @@ impl Menu {
     /// order, the visible one checked; the config items, with the error of the last
     /// load below them; the logs; restart and quit.
     #[must_use]
-    pub fn build(indicator: &Indicator, logs: Logs) -> Self {
+    pub fn build(
+        indicator: &Indicator,
+        logs: Logs,
+        names: &dyn Fn(&IndicatorApp) -> String,
+    ) -> Self {
         let mut menu = Self::default();
         menu.label(format!("micwm {}", env!("CARGO_PKG_VERSION")));
         menu.separator();
         for workspace in &indicator.workspaces {
             let action = MenuAction::Workspace(workspace.name.clone());
-            menu.push(&workspace.name, action, workspace.visible, true);
+            let mut apps = Vec::with_capacity(workspace.apps.len());
+            for app in &workspace.apps {
+                apps.push(names(app));
+            }
+            let title = workspace_title(&workspace.name, &apps);
+            menu.push(&title, action, workspace.visible, true);
         }
         menu.separator();
         menu.push("Open Config", MenuAction::OpenConfig, false, true);
@@ -122,6 +131,37 @@ impl Menu {
         if let Some(MenuEntry::Item(_) | MenuEntry::Label(_)) = self.entries.last() {
             self.entries.push(MenuEntry::Separator);
         }
+    }
+}
+
+/// At most this many app names are listed after a workspace; the rest are counted.
+const SHOWN_APPS: usize = 3;
+
+/// The menu line for a workspace: its name, then the apps on it, for example
+/// `2   Chrome, Slack +1`.
+#[must_use]
+pub fn workspace_title(name: &str, apps: &[String]) -> String {
+    if apps.is_empty() {
+        return name.to_owned();
+    }
+    let shown = apps.len().min(SHOWN_APPS);
+    let mut title = format!("{name}   {}", apps[..shown].join(", "));
+    if apps.len() > shown {
+        title.push_str(" +");
+        title.push_str(&(apps.len() - shown).to_string());
+    }
+    title
+}
+
+/// A readable name for an app whose real name is unknown: the last part of its
+/// bundle ID (`com.google.Chrome` gives `Chrome`), or the whole ID.
+#[must_use]
+pub fn fallback_name(app_id: &str) -> String {
+    let last = app_id.rsplit('.').next().unwrap_or(app_id);
+    if last.is_empty() {
+        app_id.to_owned()
+    } else {
+        last.to_owned()
     }
 }
 
@@ -306,12 +346,59 @@ mod tests {
     use crate::seams::IndicatorWorkspace;
     use crate::testing::TempDir;
 
+    fn by_id(app: &IndicatorApp) -> String {
+        fallback_name(&app.app_id)
+    }
+
+    #[test]
+    fn a_workspace_line_names_its_apps_and_counts_the_rest() {
+        let apps = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert_eq!(workspace_title("1", &[]), "1");
+        assert_eq!(
+            workspace_title("C", &apps(&["Chrome", "Slack"])),
+            "C   Chrome, Slack"
+        );
+        assert_eq!(
+            workspace_title("2", &apps(&["A", "B", "C", "D", "E"])),
+            "2   A, B, C +2"
+        );
+    }
+
+    #[test]
+    fn a_missing_name_falls_back_to_the_end_of_the_bundle_id() {
+        assert_eq!(fallback_name("com.google.Chrome"), "Chrome");
+        assert_eq!(fallback_name("plain"), "plain");
+        assert_eq!(fallback_name("ends.with."), "ends.with.");
+        assert_eq!(fallback_name(""), "");
+    }
+
+    #[test]
+    fn the_menu_lists_the_apps_of_each_workspace() {
+        let mut shown = indicator(&[("1", true)]);
+        shown.workspaces[0].apps = vec![
+            IndicatorApp {
+                pid: 1,
+                app_id: "com.google.Chrome".to_owned(),
+            },
+            IndicatorApp {
+                pid: 2,
+                app_id: "com.tinyspeck.slackmacgap".to_owned(),
+            },
+        ];
+        let lines = text(&Menu::build(&shown, Logs::Present, &by_id));
+        assert!(
+            lines.contains(&"*1   Chrome, slackmacgap".to_owned()),
+            "{lines:?}"
+        );
+    }
+
     fn indicator(names: &[(&str, bool)]) -> Indicator {
         let mut workspaces = Vec::new();
         for (name, visible) in names {
             workspaces.push(IndicatorWorkspace {
                 name: (*name).to_owned(),
                 visible: *visible,
+                apps: Vec::new(),
             });
         }
         Indicator {
@@ -351,6 +438,7 @@ mod tests {
         let menu = Menu::build(
             &indicator(&[("1", false), ("2", true), ("C", false)]),
             Logs::Present,
+            &by_id,
         );
         let expected = [
             &version(),
@@ -371,7 +459,7 @@ mod tests {
 
     #[test]
     fn without_workspaces_no_two_separators_meet() {
-        let menu = Menu::build(&Indicator::default(), Logs::Present);
+        let menu = Menu::build(&Indicator::default(), Logs::Present, &by_id);
         assert_eq!(
             text(&menu)[..3],
             [version(), "-".to_owned(), "Open Config".to_owned()]
@@ -380,7 +468,7 @@ mod tests {
 
     #[test]
     fn show_logs_is_disabled_without_a_log_file() {
-        let menu = Menu::build(&indicator(&[("1", true)]), Logs::Missing);
+        let menu = Menu::build(&indicator(&[("1", true)]), Logs::Missing, &by_id);
         assert!(text(&menu).contains(&"xShow Logs".to_owned()));
     }
 
@@ -388,7 +476,7 @@ mod tests {
     fn a_config_error_shows_below_reload() {
         let mut shown = indicator(&[("1", true)]);
         shown.config_error = Some("init.lua:2: unknown command `clsoe`".to_owned());
-        let lines = text(&Menu::build(&shown, Logs::Present));
+        let lines = text(&Menu::build(&shown, Logs::Present, &by_id));
         let reload = lines
             .iter()
             .position(|line| line == "Reload Config")
@@ -401,7 +489,11 @@ mod tests {
 
     #[test]
     fn each_item_maps_to_its_action() {
-        let menu = Menu::build(&indicator(&[("1", true), ("back", false)]), Logs::Present);
+        let menu = Menu::build(
+            &indicator(&[("1", true), ("back", false)]),
+            Logs::Present,
+            &by_id,
+        );
         let mut actions = Vec::new();
         for entry in menu.entries() {
             if let MenuEntry::Item(item) = entry {
@@ -425,7 +517,7 @@ mod tests {
 
     #[test]
     fn an_id_the_menu_did_not_give_has_no_action() {
-        let menu = Menu::build(&Indicator::default(), Logs::Present);
+        let menu = Menu::build(&Indicator::default(), Logs::Present, &by_id);
         assert_eq!(menu.action(MenuId(100)), None);
         assert_eq!(menu.action(MenuId(u32::MAX)), None);
     }

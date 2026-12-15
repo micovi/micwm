@@ -60,6 +60,18 @@ pub struct IndicatorWorkspace {
     pub name: String,
     /// Whether it is the workspace on screen.
     pub visible: bool,
+    /// The apps with windows on it, each once: tiled windows in layout order first,
+    /// then floating ones.
+    pub apps: Vec<IndicatorApp>,
+}
+
+/// An app in an [`IndicatorWorkspace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndicatorApp {
+    /// A process of the app, for looking up its name.
+    pub pid: i32,
+    /// The bundle ID, used when the name cannot be found.
+    pub app_id: String,
 }
 
 /// The workspaces in use, the active mode, and a config that failed to load, for a

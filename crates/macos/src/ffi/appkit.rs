@@ -64,6 +64,13 @@ pub fn running_apps() -> Vec<AppInfo> {
     infos
 }
 
+/// The name of the running app with this process ID, as the Dock shows it.
+#[must_use]
+pub fn app_name(pid: i32) -> Option<String> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    Some(app.localizedName()?.to_string())
+}
+
 /// The app that has keyboard focus.
 #[must_use]
 pub fn frontmost_app() -> Option<AppInfo> {

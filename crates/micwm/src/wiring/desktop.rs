@@ -4,11 +4,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::{Backend, Chip, ChipStyle, FailureRecord, MenuBarItem};
 
-use super::menu::{Menu, MenuContext};
-use crate::seams::{Desktop, DesktopStatus, Indicator, PlatformFailure, SweepReason, Swept};
+use super::menu::{self, Menu, MenuContext};
+use crate::seams::{
+    Desktop, DesktopStatus, Indicator, IndicatorApp, PlatformFailure, SweepReason, Swept,
+};
 
 /// The menu bar item: it shows the workspaces in use, and a click opens its menu
 /// ([`Menu`]). Main thread only.
@@ -57,7 +59,7 @@ impl StatusMenu {
             });
         }
         self.item.show(&chips, indicator.mode.as_deref());
-        let menu = Menu::build(indicator, self.context.logs());
+        let menu = Menu::build(indicator, self.context.logs(), &app_name);
         self.item.set_menu(menu.entries());
         *self.menu.borrow_mut() = menu;
     }
@@ -162,6 +164,11 @@ impl Desktop for MacDesktop {
             menu.show(indicator);
         }
     }
+}
+
+/// The name the Dock shows for an app, or the end of its bundle ID.
+fn app_name(app: &IndicatorApp) -> String {
+    micwm_macos::probe::app_name(Pid(app.pid)).unwrap_or_else(|| menu::fallback_name(&app.app_id))
 }
 
 #[cfg(test)]

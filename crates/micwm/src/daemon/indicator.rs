@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use micwm_core::{DEFAULT_MODE, WorkspaceView, World};
 
-use crate::seams::{Indicator, IndicatorWorkspace};
+use crate::seams::{Indicator, IndicatorApp, IndicatorWorkspace};
 
 /// The indicator for a world.
 ///
@@ -21,9 +21,11 @@ pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
     shown.sort_by(by_name);
     let mut workspaces = Vec::new();
     for workspace in shown {
+        let apps = apps_of(world, &workspace);
         workspaces.push(IndicatorWorkspace {
             name: workspace.name,
             visible: workspace.visible,
+            apps,
         });
     }
     let mode = (world.mode() != DEFAULT_MODE).then(|| world.mode().to_owned());
@@ -32,6 +34,24 @@ pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
         mode,
         config_error: config_error.map(str::to_owned),
     }
+}
+
+/// The apps with windows on a workspace, each once, tiled windows first.
+fn apps_of(world: &World, workspace: &WorkspaceView) -> Vec<IndicatorApp> {
+    let mut apps: Vec<IndicatorApp> = Vec::new();
+    for id in workspace.tiled.iter().chain(&workspace.floating) {
+        let Some(window) = world.window(*id) else {
+            continue;
+        };
+        if apps.iter().any(|app| app.app_id == window.app_id) {
+            continue;
+        }
+        apps.push(IndicatorApp {
+            pid: window.pid.0,
+            app_id: window.app_id,
+        });
+    }
+    apps
 }
 
 fn by_name(a: &WorkspaceView, b: &WorkspaceView) -> Ordering {
