@@ -145,6 +145,7 @@ pub mod ids;
 pub mod key;
 pub mod layout;
 pub mod platform;
+pub mod snapshot;
 pub mod target;
 #[cfg(test)]
 mod testing;
@@ -155,11 +156,14 @@ pub use crate::command::{Command, FocusTarget, Percent};
 pub use crate::config::{Config, DEFAULT_MODE, Rule, Settings};
 pub use crate::error::{Error, ParseError};
 pub use crate::event::{Effect, Event, EventKind, Input, LockState};
-pub use crate::geometry::{Direction, Orientation, Ratio, Rect, Size};
+pub use crate::geometry::{Direction, Orientation, Ratio, RatioOutOfRange, Rect, Size};
 pub use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 pub use crate::key::{Key, KeyChord, Modifier, Modifiers};
-pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind};
+pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind, LayoutTree};
 pub use crate::platform::{Platform, PlatformError};
+pub use crate::snapshot::{
+    SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
+};
 pub use crate::target::{ObjectId, Resolved, Target};
 pub use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 pub use crate::world::{FIRST_WORKSPACE, Monitor, WindowView, WorkspaceView, World};

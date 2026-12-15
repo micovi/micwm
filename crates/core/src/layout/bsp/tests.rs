@@ -373,3 +373,27 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_tree_round_trips() {
+    let mut engine = engine(&[1, 2, 3]);
+    engine.apply(id(3), resize(Direction::Left, 10));
+    let tree = engine.tree().unwrap();
+    assert_eq!(tree.windows(), vec![id(1), id(2), id(3)]);
+    let mut copy = BspEngine::default();
+    copy.set_tree(Some(&tree), SCREEN, 0);
+    assert_eq!(copy.frames(SCREEN, 0), engine.frames(SCREEN, 0));
+    copy.set_tree(None, SCREEN, 0);
+    assert!(copy.windows().is_empty());
+    assert_eq!(BspEngine::default().tree(), None);
+}
+
+#[test]
+fn retain_collapses_splits_that_lose_a_side() {
+    let tree = engine(&[1, 2, 3]).tree().unwrap();
+    let kept = tree.retain(&|window| window != id(2)).unwrap();
+    let mut pruned = BspEngine::default();
+    pruned.set_tree(Some(&kept), SCREEN, 0);
+    assert_eq!(pruned.frames(SCREEN, 0), engine(&[1, 3]).frames(SCREEN, 0));
+    assert_eq!(tree.retain(&|_| false), None);
+}

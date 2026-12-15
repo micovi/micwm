@@ -3,10 +3,12 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::ParseError;
 
 /// A rectangle in screen points with a top-left origin (the AX coordinate space).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Rect {
     /// Left edge.
     pub x: i32,
@@ -143,7 +145,7 @@ fn split_length(length: i32, ratio: Ratio, gap: i32, minimums: (i32, i32)) -> (i
 }
 
 /// A width and a height in screen points.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Size {
     /// Width.
     pub w: i32,
@@ -182,7 +184,8 @@ impl fmt::Display for Rect {
 }
 
 /// How the two children of a split are arranged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Orientation {
     /// Side by side: first child on the left, second on the right.
     Horizontal,
@@ -254,9 +257,34 @@ impl FromStr for Direction {
     }
 }
 
-/// The share of a split that goes to its first child, in thousandths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The share of a split that goes to its first child, in thousandths. Serialized as
+/// that number; one outside [`Ratio::MIN`]..=[`Ratio::MAX`] does not deserialize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
 pub struct Ratio(u16);
+
+/// A ratio outside [`Ratio::MIN`]..=[`Ratio::MAX`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("ratio {0} is outside 100..=900 thousandths")]
+pub struct RatioOutOfRange(pub u16);
+
+impl TryFrom<u16> for Ratio {
+    type Error = RatioOutOfRange;
+
+    fn try_from(permille: u16) -> Result<Self, Self::Error> {
+        if (Self::MIN.0..=Self::MAX.0).contains(&permille) {
+            Ok(Self(permille))
+        } else {
+            Err(RatioOutOfRange(permille))
+        }
+    }
+}
+
+impl From<Ratio> for u16 {
+    fn from(ratio: Ratio) -> Self {
+        ratio.0
+    }
+}
 
 impl Ratio {
     /// The smallest share a child can have (10%).
@@ -364,6 +392,14 @@ mod tests {
         assert_eq!(Ratio::HALF.adjusted(-80), Ratio::MIN);
         assert_eq!(Ratio::HALF.adjusted(i32::MAX), Ratio::MAX);
         assert_eq!(Ratio::from_permille(250).of(200), 50);
+    }
+
+    #[test]
+    fn ratio_converts_only_within_its_range() {
+        assert_eq!(Ratio::try_from(250).map(Ratio::permille), Ok(250));
+        assert_eq!(Ratio::try_from(99), Err(RatioOutOfRange(99)));
+        assert_eq!(Ratio::try_from(901), Err(RatioOutOfRange(901)));
+        assert_eq!(u16::from(Ratio::HALF), 500);
     }
 
     #[test]

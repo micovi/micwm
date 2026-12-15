@@ -6,14 +6,17 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 pub use self::bsp::BspEngine;
 use crate::command::Percent;
 use crate::error::{Error, ParseError};
-use crate::geometry::{Direction, Rect, Size};
+use crate::geometry::{Direction, Orientation, Ratio, Rect, Size};
 use crate::ids::WindowId;
 
 /// Which engine arranges a workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LayoutKind {
     /// Binary split tree.
     #[default]
@@ -59,6 +62,70 @@ impl FromStr for LayoutKind {
             }
         }
         Err(ParseError::InvalidLayout(s.to_owned()))
+    }
+}
+
+/// The arrangement of a layout as plain data, for snapshots: windows at the leaves,
+/// splits with their orientation and the ratio of the first child.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutTree {
+    /// A window.
+    Window(WindowId),
+    /// Two parts side by side or stacked.
+    Split {
+        /// How the parts are arranged.
+        orientation: Orientation,
+        /// The share of the first part.
+        ratio: Ratio,
+        /// The left or top part.
+        first: Box<LayoutTree>,
+        /// The right or bottom part.
+        second: Box<LayoutTree>,
+    },
+}
+
+impl LayoutTree {
+    /// The windows at the leaves, first to last.
+    #[must_use]
+    pub fn windows(&self) -> Vec<WindowId> {
+        let mut windows = Vec::new();
+        self.collect(&mut windows);
+        windows
+    }
+
+    fn collect(&self, out: &mut Vec<WindowId>) {
+        match self {
+            Self::Window(id) => out.push(*id),
+            Self::Split { first, second, .. } => {
+                first.collect(out);
+                second.collect(out);
+            }
+        }
+    }
+
+    /// The tree with only the windows for which `keep` holds. A split that loses one
+    /// side is replaced by the other side; `None` when no window is left.
+    #[must_use]
+    pub fn retain(&self, keep: &impl Fn(WindowId) -> bool) -> Option<Self> {
+        match self {
+            Self::Window(id) => keep(*id).then_some(Self::Window(*id)),
+            Self::Split {
+                orientation,
+                ratio,
+                first,
+                second,
+            } => match (first.retain(keep), second.retain(keep)) {
+                (Some(first), Some(second)) => Some(Self::Split {
+                    orientation: *orientation,
+                    ratio: *ratio,
+                    first: Box::new(first),
+                    second: Box::new(second),
+                }),
+                (Some(only), None) | (None, Some(only)) => Some(only),
+                (None, None) => None,
+            },
+        }
     }
 }
 
@@ -123,6 +190,39 @@ pub trait LayoutEngine: fmt::Debug + Send {
     /// The windows in layout order.
     fn windows(&self) -> Vec<WindowId>;
 
+    /// The arrangement as plain data; `None` without windows. The default describes
+    /// the windows in layout order as a chain of even side-by-side splits.
+    fn tree(&self) -> Option<LayoutTree> {
+        let mut tree = None;
+        for window in self.windows().into_iter().rev() {
+            let leaf = LayoutTree::Window(window);
+            tree = Some(match tree {
+                None => leaf,
+                Some(rest) => LayoutTree::Split {
+                    orientation: Orientation::Horizontal,
+                    ratio: Ratio::HALF,
+                    first: Box::new(leaf),
+                    second: Box::new(rest),
+                },
+            });
+        }
+        tree
+    }
+
+    /// Replaces every window with the arrangement of `tree`, which must name each
+    /// window once. `available` and `gaps` are as for [`insert`](Self::insert). The
+    /// default inserts the windows of the tree in order.
+    fn set_tree(&mut self, tree: Option<&LayoutTree>, available: Rect, gaps: u32) {
+        for window in self.windows() {
+            self.remove(window);
+        }
+        let mut anchor = None;
+        for window in tree.map(LayoutTree::windows).unwrap_or_default() {
+            self.insert(window, anchor, available, gaps);
+            anchor = Some(window);
+        }
+    }
+
     /// Whether the engine holds `window`.
     fn contains(&self, window: WindowId) -> bool {
         self.windows().contains(&window)
@@ -141,6 +241,60 @@ mod tests {
         assert_eq!(
             "grid".parse::<LayoutKind>(),
             Err(ParseError::InvalidLayout("grid".to_owned()))
+        );
+    }
+
+    /// An engine with only the required methods: a list of windows, all full size.
+    #[derive(Debug, Default)]
+    struct Stack(Vec<WindowId>);
+
+    impl LayoutEngine for Stack {
+        fn kind(&self) -> LayoutKind {
+            LayoutKind::Niri
+        }
+
+        fn insert(&mut self, window: WindowId, _: Option<WindowId>, _: Rect, _: u32) {
+            self.0.push(window);
+        }
+
+        fn remove(&mut self, window: WindowId) -> bool {
+            let before = self.0.len();
+            self.0.retain(|other| *other != window);
+            before != self.0.len()
+        }
+
+        fn replace(&mut self, _: WindowId, _: WindowId) -> bool {
+            false
+        }
+
+        fn apply(&mut self, _: WindowId, _: LayoutCommand) -> bool {
+            false
+        }
+
+        fn frames(&self, available: Rect, _: u32) -> BTreeMap<WindowId, Rect> {
+            self.0.iter().map(|window| (*window, available)).collect()
+        }
+
+        fn windows(&self) -> Vec<WindowId> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn default_tree_methods_keep_the_window_order() {
+        let ids = [WindowId(3), WindowId(1), WindowId(2)];
+        let stack = Stack(ids.to_vec());
+        let tree = stack.tree().unwrap();
+        assert_eq!(tree.windows(), ids.to_vec());
+        let mut copy = Stack(vec![WindowId(9)]);
+        copy.set_tree(Some(&tree), Rect::default(), 0);
+        assert_eq!(copy.windows(), ids.to_vec());
+        assert_eq!(Stack::default().tree(), None);
+        let minimums = BTreeMap::from([(WindowId(3), Size::new(5000, 5000))]);
+        let area = Rect::new(0, 0, 10, 10);
+        assert_eq!(
+            stack.frames_with_minimums(area, 0, &minimums),
+            stack.frames(area, 0)
         );
     }
 

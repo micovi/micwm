@@ -5,6 +5,7 @@ mod command;
 mod focus;
 mod park;
 mod query;
+mod restore;
 mod workspace;
 
 use std::collections::BTreeMap;

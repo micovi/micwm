@@ -62,7 +62,7 @@ fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
-fn check(world: &World) -> Result<(), String> {
+pub(super) fn check(world: &World) -> Result<(), String> {
     if !world.workspaces.contains_key(&world.monitor.visible) {
         return Err("the visible workspace does not exist".to_owned());
     }
@@ -190,7 +190,7 @@ fn config_input() -> impl Strategy<Value = Config> {
     })
 }
 
-fn input() -> impl Strategy<Value = Input> {
+pub(super) fn input() -> impl Strategy<Value = Input> {
     let native = prop::sample::select(vec![
         NativeState::Normal,
         NativeState::Fullscreen,

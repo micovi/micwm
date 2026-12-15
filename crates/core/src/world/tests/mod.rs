@@ -5,6 +5,7 @@ mod invariants;
 mod minimums;
 mod queries;
 mod races;
+mod snapshot;
 mod workspaces;
 
 use super::*;

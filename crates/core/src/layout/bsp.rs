@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::command::Percent;
 use crate::geometry::{Direction, Orientation, Ratio, Rect, Size};
 use crate::ids::WindowId;
-use crate::layout::{LayoutCommand, LayoutEngine, LayoutKind};
+use crate::layout::{LayoutCommand, LayoutEngine, LayoutKind, LayoutTree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -158,6 +158,35 @@ impl Node {
                 split.first.layout(first, gap, minimums, out);
                 split.second.layout(second, gap, minimums, out);
             }
+        }
+    }
+
+    fn to_tree(&self) -> LayoutTree {
+        match self {
+            Self::Leaf(id) => LayoutTree::Window(*id),
+            Self::Split(split) => LayoutTree::Split {
+                orientation: split.orientation,
+                ratio: split.ratio,
+                first: Box::new(split.first.to_tree()),
+                second: Box::new(split.second.to_tree()),
+            },
+        }
+    }
+
+    fn from_tree(tree: &LayoutTree) -> Self {
+        match tree {
+            LayoutTree::Window(id) => Self::Leaf(*id),
+            LayoutTree::Split {
+                orientation,
+                ratio,
+                first,
+                second,
+            } => Self::Split(Box::new(Split {
+                orientation: *orientation,
+                ratio: *ratio,
+                first: Self::from_tree(first),
+                second: Self::from_tree(second),
+            })),
         }
     }
 
@@ -408,6 +437,15 @@ impl LayoutEngine for BspEngine {
             root.leaves(&mut windows);
         }
         windows
+    }
+
+    fn tree(&self) -> Option<LayoutTree> {
+        self.root.as_ref().map(Node::to_tree)
+    }
+
+    fn set_tree(&mut self, tree: Option<&LayoutTree>, _available: Rect, _gaps: u32) {
+        self.root = tree.map(Node::from_tree);
+        self.next_split = None;
     }
 }
 
