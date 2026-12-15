@@ -70,6 +70,10 @@ list) and opens the pane.
   missing, instead of the system prompt. Closing it writes
   `~/.local/state/micwm/onboarded` (next to the state file); delete that file to see it
   at the next start again. A dry run never opens it.
+- Opening `micwm.app` while the daemon runs opens it too.
+
+The last step's "Starts at login" card has a "Turn on" button that installs the
+LaunchAgent (see [Autostart](#autostart)); a failure shows in red on the card.
 
 To look at it without a daemon: `cargo run -p micwm-macos --example onboarding`, or
 `-- --snapshot <dir>` to render every step to PNG in light and dark.
@@ -188,6 +192,7 @@ micwm sync                          # read the screen and all windows again
 micwm reload                        # load init.lua again
 micwm server stop
 micwm onboarding                    # the setup window (see below)
+micwm service status                # the LaunchAgent (see Autostart)
 micwm --help
 ```
 
@@ -292,6 +297,9 @@ A click on the item opens its menu:
   whole message is in the log and in `micwm server status`.
 - **Show Logs** opens `~/Library/Logs/micwm/micwm.log` in Console. It is greyed out
   when that file does not exist (the daemon only ever ran in a terminal).
+- **Start at Login** is checked while the LaunchAgent's plist exists. Choosing it
+  writes or removes the plist; launchd reads it at the next login (see
+  [Autostart](#autostart)).
 - **Restart micwm** stops the daemon as `micwm server stop` does (parked windows go
   back on screen, the arrangement is saved) and starts it again. Under the
   LaunchAgent the daemon exits with status 1 and launchd starts it again; launchd
@@ -339,12 +347,56 @@ logged and ignored. Delete it, with the daemon stopped, to start from scratch.
 
 ## Autostart
 
-`scripts/install.sh` makes launchd start the daemon at login. It is prepared, not run
-for you: without `--yes` it only prints what it would do.
+launchd starts the daemon at login through the LaunchAgent
+`~/Library/LaunchAgents/dev.micovi.micwm.plist`. There are three ways to install it,
+all of which end in the same code:
 
-1. Stop a daemon you started in a terminal (`micwm server stop`). Only one daemon can
-   hold the socket; `install.sh --yes` refuses while another one runs.
-2. Build and sign the app with a real identity, so the Accessibility grant survives
+- **The setup window:** "Turn on" on its last step.
+- **The menu bar menu:** **Start at Login**.
+- **The command line**, run as the binary inside the app:
+
+  ```sh
+  ~/Applications/micwm.app/Contents/MacOS/micwm service install
+  micwm service status          # installed? loaded? the daemon's pid
+  micwm service uninstall       # unload and remove the plist; app, config, logs stay
+  ```
+
+`service install` refuses to run outside `micwm.app` (the agent must run the app, which
+holds the Accessibility permission) and from a disk image or a copy macOS translocated.
+It stops a daemon that runs outside launchd (only one daemon can hold the socket),
+writes the plist, unloads an older agent and waits until launchd has let go of it, and
+loads the new one, so the daemon starts at once. `--json` prints the resulting state.
+
+The setup window and the menu work inside the running daemon, so they only write or
+remove the plist: launchd reads it at the next login. Unloading the agent from inside
+its own daemon would stop it, and loading it would start a second daemon. Until the
+next login a daemon you opened by hand is not restarted after a crash; quit it and
+open `micwm.app` again to hand over to launchd at once.
+
+### Opening micwm.app
+
+Opened from the Finder or with `open` (no arguments, no terminal on stdin), the app
+decides what to do:
+
+1. From a disk image or a translocated copy it asks "Move micwm to Applications?".
+   **Move to Applications** copies it with `ditto` to where a `micwm.app` already is,
+   else to `/Applications` when you may write there, else to `~/Applications`; an older
+   copy is replaced only after the copy worked. It removes the quarantine attribute
+   from the copy (or macOS would translocate it again) and opens it. **Quit** quits.
+2. When the daemon runs, it opens the setup window.
+3. When the LaunchAgent is installed, it starts it, as `micwm server start` does.
+4. Otherwise it becomes the daemon, as `micwm server run`; the first start shows the
+   setup window.
+
+`micwm` typed in a terminal without arguments still prints the usage hint.
+
+### From a checkout
+
+`scripts/install.sh` copies `dist/micwm.app` to `~/Applications` and runs its
+`micwm service install`. It is prepared, not run for you: without `--yes` it only
+prints what it would do.
+
+1. Build and sign the app with a real identity, so the Accessibility grant survives
    rebuilds. List the identities you have, then build with one of them:
 
    ```sh
@@ -353,16 +405,15 @@ for you: without `--yes` it only prints what it would do.
    ```
 
    A self-signed code signing certificate made in Keychain Access is enough.
-3. Look at the plan, then install:
+2. Look at the plan, then install:
 
    ```sh
-   scripts/install.sh          # prints the steps and the LaunchAgent, changes nothing
-   scripts/install.sh --yes    # copies the app to ~/Applications/micwm.app,
-                               # writes ~/Library/LaunchAgents/dev.micovi.micwm.plist,
-                               # and loads it with launchctl
+   scripts/install.sh          # prints the steps, changes nothing
+   scripts/install.sh --yes    # copies the app to ~/Applications/micwm.app and
+                               # runs its `micwm service install`
    ```
 
-4. Grant Accessibility to `~/Applications/micwm.app` in System Settings > Privacy &
+3. Grant Accessibility to `~/Applications/micwm.app` in System Settings > Privacy &
    Security > Accessibility (add it with `+` if it is not listed). The grant your
    terminal has does not carry over. The daemon starts working as soon as the grant is
    there.
@@ -379,8 +430,8 @@ micwm server status                                     # is it running?
 micwm server stop                                       # stop until the next login
 micwm server start                                      # start it again now, through launchd
 scripts/uninstall.sh          # prints the steps, changes nothing
-scripts/uninstall.sh --yes    # unloads the agent and removes the plist; the app,
-                              # config, logs, and layout stay
+scripts/uninstall.sh --yes    # runs `micwm service uninstall`; the app, config,
+                              # logs, and layout stay
 ```
 
 After rebuilding, run `scripts/install.sh --yes` again to copy the new app; with the
@@ -403,10 +454,13 @@ real windows:
 - Lock, unlock, wake, app launch and termination, and screen change notifications.
 - Native tabs, native fullscreen, minimized and hidden apps.
 - Putting windows back at quit and waiting for the apps (`flush`).
-- `micwm.app` started with `open` (it runs the daemon when started without arguments).
-- The LaunchAgent: `scripts/install.sh --yes` has never been run, and neither the
-  Accessibility grant of a launchd-started app nor `AssociatedBundleIdentifiers` in
-  System Settings > Login Items has been checked.
+- `micwm.app` opened from the Finder: the move from a disk image (the alert, `ditto`,
+  the quarantine removal, the swap), the setup window when the daemon runs, starting
+  the agent, and running the daemon.
+- The LaunchAgent: `micwm service install` and `uninstall` against the real launchd
+  (they are tested against a fake one), "Turn on" in the setup window, Start at Login
+  in the menu, the Accessibility grant of a launchd-started app, and
+  `AssociatedBundleIdentifiers` in System Settings > Login Items.
 - Restoring a saved layout with real windows: whether window IDs are stable across a
   daemon restart (they should be, while the app runs).
 - The menu bar menu: choosing its items, Open Config and Show Logs opening their

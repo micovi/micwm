@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use micwm_macos::onboarding::{Autostart, ConfigFile};
 
-use crate::cli::BUNDLE_ID;
+use crate::service::plist_path;
 
 /// The marker's file name, in the state file's directory.
 const MARKER: &str = "onboarded";
@@ -50,13 +50,10 @@ pub fn create_config(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot write {shown}: {error}"))
 }
 
-/// Whether the launch agent `scripts/install.sh --yes` writes is there.
+/// Whether the launch agent `micwm service install` writes is there.
 #[must_use]
 pub fn autostart(home: &Path) -> Autostart {
-    let plist = home
-        .join("Library/LaunchAgents")
-        .join(format!("{BUNDLE_ID}.plist"));
-    if plist.exists() {
+    if plist_path(home).exists() {
         Autostart::Installed
     } else {
         Autostart::Missing

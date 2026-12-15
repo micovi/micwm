@@ -4,7 +4,7 @@
 use anyhow::bail;
 
 use super::*;
-use crate::cli::args::Place;
+use crate::cli::args::{Place, ServiceCommand};
 use crate::testing::TempDir;
 
 fn fail_to_serve(_: RunOptions) -> anyhow::Result<()> {
@@ -56,12 +56,39 @@ fn onboarding(place: Place) -> Result<String, String> {
     }
 }
 
+fn service(command: ServiceCommand) -> Result<Report, String> {
+    let state = crate::service::State {
+        installed: true,
+        loaded: true,
+        pid: Some(7),
+        plist: PathBuf::from("/h/a.plist"),
+    };
+    match command {
+        ServiceCommand::Install => Ok(Report {
+            message: "installed".to_owned(),
+            state,
+        }),
+        ServiceCommand::Status => Ok(Report {
+            message: "line 1\nline 2".to_owned(),
+            state,
+        }),
+        ServiceCommand::Uninstall => Err("cannot remove /h/a.plist".to_owned()),
+    }
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "the signature of the seam")]
+fn open() -> Result<String, String> {
+    Ok("opened".to_owned())
+}
+
 const UNWIRED: Seams<'static> = Seams {
     server: &fail_to_serve,
     start: &no_start,
     list_windows: &windows,
     dump_window: &dump,
     onboarding: &onboarding,
+    service: &service,
+    open: &open,
 };
 
 #[test]
@@ -154,15 +181,68 @@ fn the_debug_commands_go_through_their_seams_without_a_daemon() {
 }
 
 #[test]
-fn an_app_bundle_started_without_arguments_runs_the_daemon() {
-    let ours = OsStr::new(BUNDLE_ID);
-    let terminal = OsStr::new("com.mitchellh.ghostty");
-    let run = vec!["server".to_owned(), "run".to_owned()];
-    assert_eq!(effective_args(vec![], Some(ours)), run);
-    assert_eq!(effective_args(vec![], Some(terminal)), Vec::<String>::new());
-    assert_eq!(effective_args(vec![], None), Vec::<String>::new());
+fn only_a_start_without_arguments_and_terminal_is_the_app_opened() {
+    assert!(opened_as_app(&[], false));
+    assert!(!opened_as_app(&[], true));
     let ls = vec!["ls".to_owned()];
-    assert_eq!(effective_args(ls.clone(), Some(ours)), ls);
+    assert!(!opened_as_app(&ls, false));
+    assert!(!opened_as_app(&ls, true));
+}
+
+#[test]
+fn service_prints_the_report_or_its_state_as_json() {
+    let (code, out, err) = run_offline("service install", UNWIRED);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "installed\n", ""));
+    let (code, out, _) = run_offline("service status", UNWIRED);
+    assert_eq!((code, out.as_str()), (0, "line 1\nline 2\n"));
+    let (code, out, _) = run_offline("service status --json", UNWIRED);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "{\"installed\":true,\"loaded\":true,\"pid\":7,\"plist\":\"/h/a.plist\"}\n"
+    );
+}
+
+#[test]
+fn a_failed_service_command_exits_one() {
+    for line in ["service uninstall", "service uninstall --json"] {
+        let (code, out, err) = run_offline(line, UNWIRED);
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (EXIT_FAILURE, "", "micwm: cannot remove /h/a.plist\n"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn the_app_opened_runs_its_seam() {
+    let context = Context {
+        socket: PathBuf::from("/nonexistent/d.sock"),
+        pid: 1,
+        seams: UNWIRED,
+    };
+    let open = Invocation {
+        action: Action::Open,
+        format: Format::Human,
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(finish(execute(&open, &context, &mut out), &mut err), 0);
+    assert_eq!(String::from_utf8(out).unwrap(), "opened\n");
+    let failing = Context {
+        seams: Seams {
+            open: &|| Err("no".to_owned()),
+            ..UNWIRED
+        },
+        ..context
+    };
+    let mut out = Vec::new();
+    assert_eq!(
+        finish(execute(&open, &failing, &mut out), &mut err),
+        EXIT_FAILURE
+    );
+    assert_eq!(String::from_utf8(err).unwrap(), "micwm: no\n");
 }
 
 struct ClosedPipe;

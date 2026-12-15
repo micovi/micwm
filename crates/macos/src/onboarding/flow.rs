@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use crate::onboarding::style;
-use crate::onboarding::{ConfigFile, Content};
+use crate::onboarding::{Autostart, ConfigFile, Content};
 
 /// One screen of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,15 +94,6 @@ pub const fn footer(step: Step, trusted: bool) -> Footer {
     }
 }
 
-/// Which "Copy" button was clicked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Copied {
-    /// `micwm reload`.
-    Reload,
-    /// The install command.
-    Install,
-}
-
 /// What the user did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -116,15 +107,16 @@ pub enum Event {
     ShowInFinder,
     /// "Reveal" or "Create from defaults".
     ConfigButton,
-    /// A "Copy" button.
-    Copy(Copied),
+    /// "Copy" next to `micwm reload`.
+    Copy,
+    /// "Turn on" for starting at login.
+    TurnOn,
 }
 
 /// One tick of the "Copied" countdown: `None` once it runs out.
 #[must_use]
-pub fn count_down(copied: Option<(Copied, u32)>) -> Option<(Copied, u32)> {
-    let (which, left) = copied?;
-    (left > 1).then(|| (which, left - 1))
+pub fn count_down(left: Option<u32>) -> Option<u32> {
+    left.filter(|left| *left > 1).map(|left| left - 1)
 }
 
 /// What the pages draw from; changed by the window.
@@ -143,8 +135,12 @@ pub struct State {
     pub config: Cell<ConfigFile>,
     /// Why "Create from defaults" failed.
     pub config_error: RefCell<Option<String>>,
-    /// The "Copy" button showing "Copied", and for how many more ticks.
-    pub copied: Cell<Option<(Copied, u32)>>,
+    /// Whether micwm starts at login, updated after "Turn on".
+    pub autostart: Cell<Autostart>,
+    /// Why "Turn on" failed.
+    pub autostart_error: RefCell<Option<String>>,
+    /// For how many more ticks "Copy" shows "Copied".
+    pub copied: Cell<Option<u32>>,
 }
 
 impl State {
@@ -157,10 +153,10 @@ impl State {
         ticks * style::TICK
     }
 
-    /// Whether a "Copy" button shows "Copied".
+    /// Whether "Copy" shows "Copied".
     #[must_use]
-    pub fn copied(&self, which: Copied) -> bool {
-        self.copied.get().is_some_and(|(shown, _)| shown == which)
+    pub fn copied(&self) -> bool {
+        self.copied.get().is_some()
     }
 }
 
@@ -223,11 +219,8 @@ mod tests {
     #[test]
     fn copied_counts_down_to_nothing() {
         assert_eq!(count_down(None), None);
-        assert_eq!(
-            count_down(Some((Copied::Reload, 3))),
-            Some((Copied::Reload, 2))
-        );
-        assert_eq!(count_down(Some((Copied::Install, 1))), None);
+        assert_eq!(count_down(Some(3)), Some(2));
+        assert_eq!(count_down(Some(1)), None);
     }
 
     #[test]

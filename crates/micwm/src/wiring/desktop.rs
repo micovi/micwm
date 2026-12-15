@@ -7,7 +7,7 @@ use std::time::Duration;
 use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::{Backend, Chip, ChipStyle, FailureRecord, MenuBarItem};
 
-use super::menu::{self, Menu, MenuContext};
+use super::menu::{self, Menu, MenuAction, MenuContext};
 use crate::seams::{
     Desktop, DesktopStatus, Indicator, IndicatorApp, PlatformFailure, SweepReason, Swept,
 };
@@ -15,30 +15,46 @@ use crate::seams::{
 /// The menu bar item: it shows the workspaces in use, and a click opens its menu
 /// ([`Menu`]). Main thread only.
 pub struct StatusMenu {
-    item: MenuBarItem,
+    item: Rc<RefCell<MenuBarItem>>,
     /// The menu last shown. The select handler reads it; both run on the main thread,
     /// never at the same time.
     menu: Rc<RefCell<Menu>>,
+    /// The indicator last shown, to build the menu again after "Start at Login".
+    indicator: Rc<RefCell<Indicator>>,
     context: Rc<MenuContext>,
 }
 
 impl StatusMenu {
     /// Makes the item's menu work: each choice is carried out by `context`.
-    pub fn new(mut item: MenuBarItem, context: MenuContext) -> Self {
+    pub fn new(item: MenuBarItem, context: MenuContext) -> Self {
+        let item = Rc::new(RefCell::new(item));
         let menu = Rc::new(RefCell::new(Menu::default()));
+        let indicator = Rc::new(RefCell::new(Indicator::default()));
         let context = Rc::new(context);
         let shown = Rc::clone(&menu);
+        let last = Rc::clone(&indicator);
         let acting = Rc::clone(&context);
-        item.on_select(move |id| {
+        // Weak: the item owns the handler, which must not keep the item alive.
+        let weak = Rc::downgrade(&item);
+        item.borrow_mut().on_select(move |id| {
             // The borrow ends before the action runs.
             let action = shown.borrow().action(id).cloned();
-            if let Some(action) = action {
-                acting.perform(action);
+            let Some(action) = action else {
+                return;
+            };
+            let rebuild = action == MenuAction::StartAtLogin;
+            acting.perform(action);
+            // The checkmark follows the plist at once, not at the next change.
+            if rebuild && let Some(item) = weak.upgrade() {
+                let menu = Menu::build(&last.borrow(), acting.files(), &app_name);
+                item.borrow_mut().set_menu(menu.entries());
+                *shown.borrow_mut() = menu;
             }
         });
         Self {
             item,
             menu,
+            indicator,
             context,
         }
     }
@@ -58,10 +74,12 @@ impl StatusMenu {
                 style,
             });
         }
-        self.item.show(&chips, indicator.mode.as_deref());
-        let menu = Menu::build(indicator, self.context.logs(), &app_name);
-        self.item.set_menu(menu.entries());
+        let mut item = self.item.borrow_mut();
+        item.show(&chips, indicator.mode.as_deref());
+        let menu = Menu::build(indicator, self.context.files(), &app_name);
+        item.set_menu(menu.entries());
         *self.menu.borrow_mut() = menu;
+        indicator.clone_into(&mut self.indicator.borrow_mut());
     }
 }
 

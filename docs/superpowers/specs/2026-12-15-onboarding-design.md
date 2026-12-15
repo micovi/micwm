@@ -94,8 +94,9 @@ defaults".
   row.
 - **After editing.** `micwm reload`, with "Copy" (shows "Copied" for 1.5 s).
 - **Starts at login.** A check when `~/Library/LaunchAgents/dev.micovi.micwm.plist`
-  exists. Otherwise "Not set up" and the command `scripts/install.sh --yes` with "Copy".
-  The onboarding never installs the agent.
+  exists. Otherwise "Not set up" and a "Turn on" button that installs the agent
+  (`micwm service install`; inside the daemon only the plist, for the next login). A
+  failure shows in red on the card; success flips it to the check.
 
 ## Entry points
 
@@ -149,6 +150,5 @@ the permission row turning green when granted.
 
 ## Not in scope
 
-- Installing the launch agent from the window.
 - Localization.
 - A "Setup…" menu item (the parallel menu work adds it; this provides the function).

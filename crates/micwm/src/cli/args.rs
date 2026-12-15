@@ -31,6 +31,9 @@ Daemon:
   server run|start|status|stop     run here, start in the background, query,
                                    or stop the daemon
   onboarding [--here]              the setup window; --here: in this process
+  service install|uninstall|status start micwm at login through launchd, stop
+                                   that, or show where it stands; install
+                                   runs from inside micwm.app only
   debug windows                    list every window and how it classifies;
                                    needs no daemon and changes nothing
   debug dump-window [--pid <pid>]  dump the focused window of the frontmost app,
@@ -50,6 +53,10 @@ Targets: focused, window:<id>, workspace:<id>, #<position>, or a name.
 Default keys, when ~/.config/micwm/init.lua does not exist: alt-h/j/k/l focus,
 alt-shift-h/j/k/l move, alt-1..9 workspace, alt-shift-1..9 move-to-workspace,
 alt-tab workspace back, alt-f zoom, alt-shift-space float, alt-r mode resize.
+
+Opened from the Finder (no arguments, no terminal), micwm.app offers to move
+itself to Applications when it runs from a disk image, opens the setup window
+when the daemon runs, and otherwise starts the daemon.
 
 Options:
   --json         print the daemon's answer as one line of JSON
@@ -72,6 +79,17 @@ pub enum Place {
     Auto,
     /// In this process.
     Here,
+}
+
+/// What `service` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceCommand {
+    /// Write the launch agent and load it.
+    Install,
+    /// Unload the launch agent and remove it.
+    Uninstall,
+    /// Say whether it is installed and loaded.
+    Status,
 }
 
 /// What `ls` shows.
@@ -188,6 +206,11 @@ pub enum Action {
     DumpWindow(Vec<String>),
     /// Show the setup window.
     Onboarding(Place),
+    /// Install, uninstall, or query the launch agent.
+    Service(ServiceCommand),
+    /// What opening `micwm.app` from the Finder does. Not typed: chosen when there are
+    /// no arguments and no terminal.
+    Open,
 }
 
 /// A parsed command line.
@@ -248,6 +271,7 @@ fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
         Some((&"server", rest)) => parse_server(rest),
         Some((&"debug", rest)) => parse_debug(rest),
         Some((&"onboarding", rest)) => parse_onboarding(rest),
+        Some((&"service", rest)) => parse_service(rest),
         // Its `--follow` belongs to the command text; the daemon rejects other words
         // that start with `--` there.
         Some((&"move-to-workspace", _)) => Ok(Action::Command(words.join(" "))),
@@ -296,6 +320,19 @@ fn parse_onboarding(rest: &[&str]) -> Result<Action, UsageError> {
             Err(usage("`onboarding` takes no arguments"))
         }
     }
+}
+
+fn parse_service(rest: &[&str]) -> Result<Action, UsageError> {
+    reject_options(rest)?;
+    let command = match rest {
+        ["install"] => ServiceCommand::Install,
+        ["uninstall"] => ServiceCommand::Uninstall,
+        ["status"] => ServiceCommand::Status,
+        _ => {
+            return Err(usage("`service` takes `install`, `uninstall`, or `status`"));
+        }
+    };
+    Ok(Action::Service(command))
 }
 
 fn bare(name: &str, rest: &[&str], action: Action) -> Result<Action, UsageError> {
@@ -463,6 +500,12 @@ mod tests {
             ),
             ("server stop", Action::ServerStop),
             ("server start", Action::ServerStart),
+            ("service install", Action::Service(ServiceCommand::Install)),
+            (
+                "service uninstall",
+                Action::Service(ServiceCommand::Uninstall),
+            ),
+            ("service status", Action::Service(ServiceCommand::Status)),
             ("debug dump-window", Action::DumpWindow(vec![])),
             (
                 "debug dump-window 412",
@@ -537,6 +580,7 @@ mod tests {
     #[test]
     fn mistakes_are_named() {
         let server = "`server` takes `run`, `start`, `status`, or `stop`";
+        let service = "`service` takes `install`, `uninstall`, or `status`";
         let cases = [
             ("", "no command given"),
             ("--json", "no command given"),
@@ -549,6 +593,10 @@ mod tests {
             ("sync x", "`sync` takes no arguments"),
             ("reload x", "`reload` takes no arguments"),
             ("server", server),
+            ("service", service),
+            ("service start", service),
+            ("service install now", service),
+            ("service install --yes", "unknown option `--yes`"),
             ("server restart", server),
             ("debug", "`debug` takes `windows` or `dump-window`"),
             (

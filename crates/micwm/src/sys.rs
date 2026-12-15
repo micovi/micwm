@@ -4,14 +4,14 @@
     reason = "libc has no safe wrappers; each block states why it is sound"
 )]
 
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The real user ID of this process.
@@ -210,6 +210,18 @@ pub fn local_seconds_of_day(unix_seconds: u64) -> u32 {
     u32::try_from(seconds).unwrap_or(0)
 }
 
+/// Whether this process may create files in the directory `dir`, by its permissions and
+/// ACLs. `false` also when the path has a NUL byte or does not exist.
+#[must_use]
+pub fn writable(dir: &Path) -> bool {
+    let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a NUL-terminated string that lives for the call; `access` only
+    // reads it.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+}
+
 /// Sends a signal to this process. For tests of the signal path.
 #[cfg(test)]
 pub fn raise(signal: libc::c_int) {
@@ -232,6 +244,15 @@ mod tests {
         assert!(first < 86_400 + 2, "{first}");
         let next = local_seconds_of_day(now + 1);
         assert!(next == first + 1 || next == 0, "{first} then {next}");
+    }
+
+    #[test]
+    fn a_temp_dir_is_writable_and_a_missing_or_odd_path_is_not() {
+        let dir = crate::testing::TempDir::new();
+        assert!(writable(dir.path()));
+        assert!(!writable(&dir.path().join("missing")));
+        assert!(!writable(Path::new("/System")));
+        assert!(!writable(Path::new("a\0b")));
     }
 
     #[test]

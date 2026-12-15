@@ -9,14 +9,16 @@ use super::button::{Face, Look, button, button_width, card_button};
 use super::draw::{
     TITLE_BAR, card, check, drop_shadow, ellipsize, heading, scene, sparkle, window_glyph,
 };
-use super::{Dispatch, INSTALL, RELOAD, count, page_frame, rect};
+use super::{Dispatch, RELOAD, count, page_frame, rect};
 use crate::ffi::onboarding::{Align, Canvas, Painter, Role, Scene, text_size};
 use crate::onboarding::art::Box2;
 use crate::onboarding::content::{Autostart, ConfigFile};
-use crate::onboarding::flow::{Copied, Event, State};
+use crate::onboarding::flow::{Event, State};
 use crate::onboarding::style;
 
 const STARTS_AT_LOGIN: &str = "Starts at login";
+const TURN_ON: &str = "Turn on";
+const AGENT: &str = "LaunchAgent dev.micovi.micwm";
 
 fn card_frame(index: u32) -> Box2 {
     let y = style::CONFIG_TOP + f64::from(index) * (style::CONFIG_CARD_HEIGHT + style::CARD_GAP);
@@ -35,9 +37,12 @@ fn config_label(config: ConfigFile) -> &'static str {
 fn button_frames(state: &State) -> [Option<Box2>; 3] {
     let config = button_width(config_label(state.config.get()), Look::Bordered);
     let copy = button_width("Copied", Look::Bordered);
-    let install = match state.content.autostart {
+    let install = match state.autostart.get() {
         Autostart::Installed => None,
-        Autostart::Missing => Some(card_button(card_frame(2), copy)),
+        Autostart::Missing => Some(card_button(
+            card_frame(2),
+            button_width(TURN_ON, Look::Bordered),
+        )),
     };
     [
         Some(card_button(card_frame(0), config)),
@@ -72,10 +77,19 @@ pub fn page(mtm: MainThreadMarker, state: &Rc<State>, dispatch: &Dispatch) -> Re
         );
         page.addSubview(&reveal);
     }
-    for (frame, which) in [(reload, Copied::Reload), (install, Copied::Install)] {
-        if let Some(frame) = frame {
-            page.addSubview(&copy_button(mtm, frame, state, dispatch, which));
-        }
+    if let Some(frame) = reload {
+        page.addSubview(&copy_button(mtm, frame, state, dispatch));
+    }
+    if let Some(frame) = install {
+        let send = Rc::clone(dispatch);
+        let turn_on = button(
+            mtm,
+            frame,
+            Look::Bordered,
+            || Face::new(TURN_ON),
+            move || send(Event::TurnOn),
+        );
+        page.addSubview(&turn_on);
     }
     page
 }
@@ -85,20 +99,11 @@ fn copy_button(
     frame: Box2,
     state: &Rc<State>,
     dispatch: &Dispatch,
-    which: Copied,
 ) -> Retained<Canvas> {
     let state = Rc::clone(state);
     let send = Rc::clone(dispatch);
-    let face = move || {
-        Face::new(if state.copied(which) {
-            "Copied"
-        } else {
-            "Copy"
-        })
-    };
-    button(mtm, frame, Look::Bordered, face, move || {
-        send(Event::Copy(which));
-    })
+    let face = move || Face::new(if state.copied() { "Copied" } else { "Copy" });
+    button(mtm, frame, Look::Bordered, face, move || send(Event::Copy))
 }
 
 /// A card's title and its second line in the mono font, cut to end before `right`.
@@ -145,10 +150,10 @@ fn cards(p: &Painter, state: &State, frames: &[Option<Box2>; 3]) {
     let third = card_frame(2);
     card(p, third);
     let right = text_right(third, install);
-    match state.content.autostart {
+    match state.autostart.get() {
         Autostart::Installed => {
             check(p, (third.x + style::CHECK_X, third.y + third.h / 2.0), 11.0);
-            let line = ("LaunchAgent dev.micovi.micwm", Role::Secondary);
+            let line = (AGENT, Role::Secondary);
             two_lines(
                 p,
                 third.y,
@@ -158,13 +163,12 @@ fn cards(p: &Painter, state: &State, frames: &[Option<Box2>; 3]) {
             );
         }
         Autostart::Missing => {
-            two_lines(
-                p,
-                third.y,
-                (x, right),
-                STARTS_AT_LOGIN,
-                (INSTALL, Role::Secondary),
-            );
+            let error = state.autostart_error.borrow();
+            let line = match error.as_deref() {
+                Some(error) => (error, Role::Red),
+                None => (AGENT, Role::Tertiary),
+            };
+            two_lines(p, third.y, (x, right), STARTS_AT_LOGIN, line);
             let after = x + text_size(STARTS_AT_LOGIN, style::STRONG).0 + 8.0;
             let at = (after, third.y + style::CARD_TITLE_Y);
             p.text("Not set up", at, (style::BODY, Role::Tertiary), Align::Left);

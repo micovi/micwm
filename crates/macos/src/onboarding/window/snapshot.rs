@@ -28,18 +28,26 @@ const SHOTS: [Shot; 6] = [
 ];
 
 /// The pictures of the worst case: more keys than fit, no config file with a failed
-/// create, no autostart.
+/// create, no autostart with a failed "Turn on".
 const WORST_SHOTS: [Shot; 2] = [
     (Step::Keys, false, "-scroll"),
     (Step::Config, false, "-missing"),
 ];
 
+/// The picture of the config step before "Turn on".
+const OFF_SHOTS: [Shot; 1] = [(Step::Config, false, "-off")];
+
 /// What "Create from defaults" says in the worst-case picture.
 const SAMPLE_ERROR: &str = "could not create /Users/someone/.config/micwm/init.lua: \
                             Permission denied (os error 13)";
 
+/// What "Turn on" says in the worst-case picture.
+const SAMPLE_SERVICE_ERROR: &str = "launchctl bootstrap gui/501 \
+                                    /Users/someone/Library/LaunchAgents/dev.micovi.micwm.plist \
+                                    failed: Bootstrap failed: 5: Input/output error";
+
 /// Renders every step in light and dark to
-/// `dir/step<N>[-granted|-scroll|-missing]-<light|dark>.png`, without showing the window
+/// `dir/step<N>[-granted|-scroll|-off|-missing]-<light|dark>.png`, without showing the window
 /// or asking for the permission.
 ///
 /// # Errors
@@ -49,7 +57,10 @@ pub fn snapshot(content: Content, dir: &Path) -> std::io::Result<()> {
     let mtm = MainThreadMarker::new().ok_or_else(|| std::io::Error::other(Error::NotMainThread))?;
     let _app = NSApplication::sharedApplication(mtm);
     let worst = worst_case(&content);
+    let mut off = content.clone();
+    off.autostart = Autostart::Missing;
     render(mtm, content, None, &SHOTS, dir)?;
+    render(mtm, off, None, &OFF_SHOTS, dir)?;
     render(mtm, worst, Some(SAMPLE_ERROR), &WORST_SHOTS, dir)
 }
 
@@ -73,10 +84,12 @@ fn render(
 ) -> std::io::Result<()> {
     let actions = Actions {
         create_config: Box::new(|| Ok(())),
+        install_service: Box::new(|| Ok(())),
         closed: Box::new(|| {}),
     };
     let this = Onboarding::new(mtm, content, actions, false);
     *this.state.config_error.borrow_mut() = error.map(str::to_owned);
+    *this.state.autostart_error.borrow_mut() = error.map(|_| SAMPLE_SERVICE_ERROR.to_owned());
     for (dark, mode) in [(false, "light"), (true, "dark")] {
         native::set_appearance(&this.window, dark);
         for (step, granted, suffix) in shots {

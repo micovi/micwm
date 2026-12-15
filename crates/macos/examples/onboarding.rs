@@ -101,6 +101,7 @@ fn open() -> ExitCode {
     let waker = main_loop.waker();
     let actions = Actions {
         create_config: Box::new(|| Ok(())),
+        install_service: Box::new(|| Ok(())),
         closed: Box::new(move || waker.stop()),
     };
     if let Err(error) = onboarding::show(sample(), actions) {

@@ -35,6 +35,8 @@ pub enum MenuAction {
     ReloadConfig,
     /// Opens the log file in Console.
     ShowLogs,
+    /// Installs the launch agent for the next login, or removes it.
+    StartAtLogin,
     /// Stops the daemon and starts it again.
     Restart,
     /// `micwm server stop`.
@@ -48,6 +50,24 @@ pub enum Logs {
     Present,
     /// It does not: the daemon logs to a terminal and never ran in the background.
     Missing,
+}
+
+/// Whether the launch agent is installed, so "Start at Login" is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Login {
+    /// The plist is there.
+    On,
+    /// It is not.
+    Off,
+}
+
+/// What the menu shows about files outside the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Files {
+    /// Whether the log file exists.
+    pub logs: Logs,
+    /// Whether the launch agent is installed.
+    pub login: Login,
 }
 
 /// The longest config error shown in the menu, in characters. The rest is in
@@ -64,11 +84,11 @@ pub struct Menu {
 impl Menu {
     /// The menu for an indicator: the version; the workspaces in the indicator's
     /// order, the visible one checked; the config items, with the error of the last
-    /// load below them; the logs; restart and quit.
+    /// load below them; the logs; starting at login, restart, and quit.
     #[must_use]
     pub fn build(
         indicator: &Indicator,
-        logs: Logs,
+        files: Files,
         names: &dyn Fn(&IndicatorApp) -> String,
     ) -> Self {
         let mut menu = Self::default();
@@ -89,9 +109,11 @@ impl Menu {
         if let Some(error) = &indicator.config_error {
             menu.label(error_label(error));
         }
-        let logs = logs == Logs::Present;
+        let logs = files.logs == Logs::Present;
         menu.push("Show Logs", MenuAction::ShowLogs, false, logs);
         menu.separator();
+        let login = files.login == Login::On;
+        menu.push("Start at Login", MenuAction::StartAtLogin, login, true);
         menu.push("Restart micwm", MenuAction::Restart, false, true);
         menu.push("Quit micwm", MenuAction::Quit, false, true);
         menu
@@ -180,6 +202,10 @@ pub fn error_label(error: &str) -> String {
     label
 }
 
+/// Installs the launch agent for the next login ([`Login::On`]) or removes it, or
+/// says why it could not.
+pub type SetLogin = Box<dyn Fn(Login) -> Result<(), String>>;
+
 /// What the menu items act on.
 pub struct MenuContext {
     /// Where workspace switches, reloads, and stops go.
@@ -190,16 +216,27 @@ pub struct MenuContext {
     pub log: PathBuf,
     /// Set to [`AfterStop::Restart`] by "Restart micwm".
     pub after_stop: Rc<Cell<AfterStop>>,
+    /// The launch agent's plist.
+    pub plist: PathBuf,
+    /// Changes whether micwm starts at login.
+    pub set_login: SetLogin,
 }
 
 impl MenuContext {
-    /// Whether the log file exists now.
+    /// Whether the log file and the launch agent exist now.
     #[must_use]
-    pub fn logs(&self) -> Logs {
-        if self.log.is_file() {
-            Logs::Present
-        } else {
-            Logs::Missing
+    pub fn files(&self) -> Files {
+        Files {
+            logs: if self.log.is_file() {
+                Logs::Present
+            } else {
+                Logs::Missing
+            },
+            login: if self.plist.is_file() {
+                Login::On
+            } else {
+                Login::Off
+            },
         }
     }
 
@@ -230,9 +267,25 @@ impl MenuContext {
                 open_in_background(show_logs_args(&self.log));
                 Ok(())
             }
+            MenuAction::StartAtLogin => {
+                self.toggle_login();
+                Ok(())
+            }
         };
         if sent.is_err() {
             log::debug(|| "menu choice after the daemon stopped".to_owned());
+        }
+    }
+
+    /// Turns starting at login on when it is off, and off when it is on. A failure is
+    /// logged; the menu keeps showing the state of the plist.
+    fn toggle_login(&self) {
+        let wanted = match self.files().login {
+            Login::On => Login::Off,
+            Login::Off => Login::On,
+        };
+        if let Err(error) = (self.set_login)(wanted) {
+            log::warn(&format!("cannot change starting at login: {error}"));
         }
     }
 
@@ -342,9 +395,17 @@ fn run_open(args: &[OsString]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use crate::seams::IndicatorWorkspace;
     use crate::testing::TempDir;
+
+    /// A log file and no launch agent.
+    const PRESENT: Files = Files {
+        logs: Logs::Present,
+        login: Login::Off,
+    };
 
     fn by_id(app: &IndicatorApp) -> String {
         fallback_name(&app.app_id)
@@ -385,7 +446,7 @@ mod tests {
                 app_id: "com.tinyspeck.slackmacgap".to_owned(),
             },
         ];
-        let lines = text(&Menu::build(&shown, Logs::Present, &by_id));
+        let lines = text(&Menu::build(&shown, PRESENT, &by_id));
         assert!(
             lines.contains(&"*1   Chrome, slackmacgap".to_owned()),
             "{lines:?}"
@@ -437,7 +498,7 @@ mod tests {
     fn the_workspaces_come_first_in_order_with_the_visible_one_checked() {
         let menu = Menu::build(
             &indicator(&[("1", false), ("2", true), ("C", false)]),
-            Logs::Present,
+            PRESENT,
             &by_id,
         );
         let expected = [
@@ -451,6 +512,7 @@ mod tests {
             "Reload Config",
             "Show Logs",
             "-",
+            "Start at Login",
             "Restart micwm",
             "Quit micwm",
         ];
@@ -459,7 +521,7 @@ mod tests {
 
     #[test]
     fn without_workspaces_no_two_separators_meet() {
-        let menu = Menu::build(&Indicator::default(), Logs::Present, &by_id);
+        let menu = Menu::build(&Indicator::default(), PRESENT, &by_id);
         assert_eq!(
             text(&menu)[..3],
             [version(), "-".to_owned(), "Open Config".to_owned()]
@@ -468,7 +530,14 @@ mod tests {
 
     #[test]
     fn show_logs_is_disabled_without_a_log_file() {
-        let menu = Menu::build(&indicator(&[("1", true)]), Logs::Missing, &by_id);
+        let menu = Menu::build(
+            &indicator(&[("1", true)]),
+            Files {
+                logs: Logs::Missing,
+                login: Login::Off,
+            },
+            &by_id,
+        );
         assert!(text(&menu).contains(&"xShow Logs".to_owned()));
     }
 
@@ -476,7 +545,7 @@ mod tests {
     fn a_config_error_shows_below_reload() {
         let mut shown = indicator(&[("1", true)]);
         shown.config_error = Some("init.lua:2: unknown command `clsoe`".to_owned());
-        let lines = text(&Menu::build(&shown, Logs::Present, &by_id));
+        let lines = text(&Menu::build(&shown, PRESENT, &by_id));
         let reload = lines
             .iter()
             .position(|line| line == "Reload Config")
@@ -489,11 +558,7 @@ mod tests {
 
     #[test]
     fn each_item_maps_to_its_action() {
-        let menu = Menu::build(
-            &indicator(&[("1", true), ("back", false)]),
-            Logs::Present,
-            &by_id,
-        );
+        let menu = Menu::build(&indicator(&[("1", true), ("back", false)]), PRESENT, &by_id);
         let mut actions = Vec::new();
         for entry in menu.entries() {
             if let MenuEntry::Item(item) = entry {
@@ -509,6 +574,7 @@ mod tests {
                 MenuAction::OpenConfig,
                 MenuAction::ReloadConfig,
                 MenuAction::ShowLogs,
+                MenuAction::StartAtLogin,
                 MenuAction::Restart,
                 MenuAction::Quit,
             ]
@@ -517,7 +583,7 @@ mod tests {
 
     #[test]
     fn an_id_the_menu_did_not_give_has_no_action() {
-        let menu = Menu::build(&Indicator::default(), Logs::Present, &by_id);
+        let menu = Menu::build(&Indicator::default(), PRESENT, &by_id);
         assert_eq!(menu.action(MenuId(100)), None);
         assert_eq!(menu.action(MenuId(u32::MAX)), None);
     }
@@ -584,8 +650,16 @@ mod tests {
             config: PathBuf::from("/none/init.lua"),
             log: PathBuf::from("/none/micwm.log"),
             after_stop: Rc::clone(&after_stop),
+            plist: PathBuf::from("/none/a.plist"),
+            set_login: Box::new(|_| Ok(())),
         };
-        assert_eq!(context.logs(), Logs::Missing);
+        assert_eq!(
+            context.files(),
+            Files {
+                logs: Logs::Missing,
+                login: Login::Off
+            }
+        );
         context.perform(MenuAction::Workspace("3".to_owned()));
         context.perform(MenuAction::ReloadConfig);
         context.perform(MenuAction::Quit);
@@ -615,7 +689,63 @@ mod tests {
             config: PathBuf::from("/none/init.lua"),
             log: PathBuf::from("/none/micwm.log"),
             after_stop: Rc::new(Cell::new(AfterStop::Exit)),
+            plist: PathBuf::from("/none/a.plist"),
+            set_login: Box::new(|_| Ok(())),
         };
         context.perform(MenuAction::Quit);
+    }
+
+    /// A context whose `set_login` writes or removes `plist` and records the calls,
+    /// failing when `fails` is set.
+    fn login_context(dir: &TempDir, fails: bool) -> (MenuContext, Rc<RefCell<Vec<Login>>>) {
+        let (daemon, _inputs) = crate::queue::queue();
+        let plist = dir.path().join("a.plist");
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&calls);
+        let written = plist.clone();
+        let set_login: SetLogin = Box::new(move |login| {
+            seen.borrow_mut().push(login);
+            if fails {
+                return Err("cannot write a.plist".to_owned());
+            }
+            match login {
+                Login::On => fs::write(&written, "").map_err(|error| error.to_string()),
+                Login::Off => fs::remove_file(&written).map_err(|error| error.to_string()),
+            }
+        });
+        let context = MenuContext {
+            daemon,
+            config: PathBuf::from("/none/init.lua"),
+            log: PathBuf::from("/none/micwm.log"),
+            after_stop: Rc::new(Cell::new(AfterStop::Exit)),
+            plist,
+            set_login,
+        };
+        (context, calls)
+    }
+
+    #[test]
+    fn start_at_login_is_checked_with_the_agent_and_toggles_it() {
+        let dir = TempDir::new();
+        let (context, calls) = login_context(&dir, false);
+        let checked = |context: &MenuContext| {
+            let menu = Menu::build(&Indicator::default(), context.files(), &by_id);
+            text(&menu).contains(&"*Start at Login".to_owned())
+        };
+        assert!(!checked(&context));
+        context.perform(MenuAction::StartAtLogin);
+        assert!(checked(&context));
+        context.perform(MenuAction::StartAtLogin);
+        assert!(!checked(&context));
+        assert_eq!(*calls.borrow(), [Login::On, Login::Off]);
+    }
+
+    #[test]
+    fn a_failed_toggle_leaves_the_state_as_it_was() {
+        let dir = TempDir::new();
+        let (context, calls) = login_context(&dir, true);
+        context.perform(MenuAction::StartAtLogin);
+        assert_eq!(*calls.borrow(), [Login::On]);
+        assert_eq!(context.files().login, Login::Off);
     }
 }

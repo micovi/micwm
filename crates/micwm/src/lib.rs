@@ -10,12 +10,14 @@
 pub mod cli;
 pub mod daemon;
 pub mod dry_run;
+pub mod finder;
 pub mod layout_file;
 mod log;
 pub mod onboarding;
 pub mod queue;
 pub mod seams;
 pub mod server;
+pub mod service;
 pub mod signals;
 pub mod state_file;
 mod sys;

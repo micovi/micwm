@@ -52,11 +52,13 @@ mod debug;
 mod desktop;
 mod hotkeys;
 mod menu;
+mod open;
 mod restart;
+mod service;
 mod start;
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
@@ -87,6 +89,8 @@ pub fn seams() -> Seams<'static> {
         list_windows: &debug::list_windows,
         dump_window: &debug::dump_window,
         onboarding: &crate::onboarding::run_command,
+        service: &service::run_service,
+        open: &open::open_app,
     }
 }
 
@@ -176,6 +180,25 @@ fn drive<P: Desktop + 'static>(main_loop: MainLoop, mut server: Server<P>) {
     });
 }
 
+/// What the menu bar item's menu acts on.
+fn menu_context(
+    daemon: DaemonSender,
+    config: &Path,
+    after_stop: Rc<Cell<AfterStop>>,
+) -> MenuContext {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    MenuContext {
+        daemon,
+        config: config.to_owned(),
+        log: crate::service::log_file(home.as_deref()),
+        after_stop,
+        plist: home
+            .as_deref()
+            .map_or_else(PathBuf::new, crate::service::plist_path),
+        set_login: Box::new(service::set_login),
+    }
+}
+
 /// `micwm server run`.
 fn run_server(options: RunOptions) -> anyhow::Result<()> {
     log::set_verbose(match options.verbosity {
@@ -221,12 +244,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     let menu_bar = match MenuBarItem::new() {
         Ok(item) => Some(StatusMenu::new(
             item,
-            MenuContext {
-                daemon: sender.clone(),
-                config: config.path().to_owned(),
-                log: start::log_file(std::env::var_os("HOME").map(PathBuf::from).as_deref()),
-                after_stop: Rc::clone(&after_stop),
-            },
+            menu_context(sender.clone(), config.path(), Rc::clone(&after_stop)),
         )),
         Err(error) => {
             log::warn(&format!("no menu bar item: {error}"));

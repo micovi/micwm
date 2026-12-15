@@ -16,6 +16,8 @@ use crate::error::Error;
 pub struct Actions {
     /// "Create from defaults": writes the config file, or says why it could not.
     pub create_config: Box<dyn Fn() -> Result<(), String>>,
+    /// "Turn on": installs the launch agent, or says why it could not.
+    pub install_service: Box<dyn Fn() -> Result<(), String>>,
     /// Runs once when the window closes, by "Done" or the close button.
     pub closed: Box<dyn Fn()>,
 }
