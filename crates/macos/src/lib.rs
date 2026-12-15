@@ -74,6 +74,7 @@
 //! [`failures`], [`apps`], and `onboarding::art` contain no system calls and are unit tested. All `unsafe` code is in
 //! the private `ffi` module.
 
+pub mod alert;
 pub mod apps;
 pub mod ax_error;
 mod backend;

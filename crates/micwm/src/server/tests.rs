@@ -43,6 +43,10 @@ fn no_service(_: cli::args::ServiceCommand) -> Result<crate::service::Report, St
     Err("not in tests".to_owned())
 }
 
+fn no_open() -> Result<String, String> {
+    Err("not in tests".to_owned())
+}
+
 const SEAMS: Seams<'static> = Seams {
     server: &no_server,
     start: &no_start,
@@ -50,6 +54,7 @@ const SEAMS: Seams<'static> = Seams {
     dump_window: &no_dump,
     onboarding: &no_onboarding,
     service: &no_service,
+    open: &no_open,
 };
 
 struct Running {

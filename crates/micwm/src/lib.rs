@@ -10,6 +10,7 @@
 pub mod cli;
 pub mod daemon;
 pub mod dry_run;
+pub mod finder;
 pub mod layout_file;
 mod log;
 pub mod onboarding;

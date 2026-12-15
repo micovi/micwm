@@ -76,6 +76,11 @@ fn service(command: ServiceCommand) -> Result<Report, String> {
     }
 }
 
+#[expect(clippy::unnecessary_wraps, reason = "the signature of the seam")]
+fn open() -> Result<String, String> {
+    Ok("opened".to_owned())
+}
+
 const UNWIRED: Seams<'static> = Seams {
     server: &fail_to_serve,
     start: &no_start,
@@ -83,6 +88,7 @@ const UNWIRED: Seams<'static> = Seams {
     dump_window: &dump,
     onboarding: &onboarding,
     service: &service,
+    open: &open,
 };
 
 #[test]
@@ -175,15 +181,12 @@ fn the_debug_commands_go_through_their_seams_without_a_daemon() {
 }
 
 #[test]
-fn an_app_bundle_started_without_arguments_runs_the_daemon() {
-    let ours = OsStr::new(BUNDLE_ID);
-    let terminal = OsStr::new("com.mitchellh.ghostty");
-    let run = vec!["server".to_owned(), "run".to_owned()];
-    assert_eq!(effective_args(vec![], Some(ours)), run);
-    assert_eq!(effective_args(vec![], Some(terminal)), Vec::<String>::new());
-    assert_eq!(effective_args(vec![], None), Vec::<String>::new());
+fn only_a_start_without_arguments_and_terminal_is_the_app_opened() {
+    assert!(opened_as_app(&[], false));
+    assert!(!opened_as_app(&[], true));
     let ls = vec!["ls".to_owned()];
-    assert_eq!(effective_args(ls.clone(), Some(ours)), ls);
+    assert!(!opened_as_app(&ls, false));
+    assert!(!opened_as_app(&ls, true));
 }
 
 #[test]
@@ -210,6 +213,36 @@ fn a_failed_service_command_exits_one() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn the_app_opened_runs_its_seam() {
+    let context = Context {
+        socket: PathBuf::from("/nonexistent/d.sock"),
+        pid: 1,
+        seams: UNWIRED,
+    };
+    let open = Invocation {
+        action: Action::Open,
+        format: Format::Human,
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    assert_eq!(finish(execute(&open, &context, &mut out), &mut err), 0);
+    assert_eq!(String::from_utf8(out).unwrap(), "opened\n");
+    let failing = Context {
+        seams: Seams {
+            open: &|| Err("no".to_owned()),
+            ..UNWIRED
+        },
+        ..context
+    };
+    let mut out = Vec::new();
+    assert_eq!(
+        finish(execute(&open, &failing, &mut out), &mut err),
+        EXIT_FAILURE
+    );
+    assert_eq!(String::from_utf8(err).unwrap(), "micwm: no\n");
 }
 
 struct ClosedPipe;

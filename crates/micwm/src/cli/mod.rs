@@ -3,6 +3,9 @@
 //! Answers go to stdout, errors to stderr with exit code 1; a command line that makes
 //! no sense exits with 2. With `--json` the daemon's response line is printed
 //! unchanged, also when it is an error.
+//!
+//! Without arguments and without a terminal on stdin, which is how the Finder and
+//! `open` start `micwm.app`, the action is [`Action::Open`].
 
 pub mod args;
 pub mod client;
@@ -10,8 +13,7 @@ pub mod output;
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -46,6 +48,9 @@ pub type ShowOnboarding<'a> = &'a dyn Fn(Place) -> Result<String, String>;
 /// Runs `micwm service <command>`: the report, or why it failed.
 pub type RunService<'a> = &'a dyn Fn(ServiceCommand) -> Result<Report, String>;
 
+/// Runs [`Action::Open`]: returns what to print, or why it failed.
+pub type OpenApp<'a> = &'a dyn Fn() -> Result<String, String>;
+
 /// What the client cannot do by itself; filled in by [`crate::wiring`].
 #[derive(Clone, Copy)]
 pub struct Seams<'a> {
@@ -61,21 +66,20 @@ pub struct Seams<'a> {
     pub onboarding: ShowOnboarding<'a>,
     /// Runs `micwm service`.
     pub service: RunService<'a>,
+    /// Runs what opening the app from the Finder does.
+    pub open: OpenApp<'a>,
 }
 
 /// The bundle identifier of `micwm.app`, as `scripts/bundle.sh` writes it.
 pub const BUNDLE_ID: &str = "dev.micovi.micwm";
 
-/// The arguments to act on. An app bundle is started without any (a double click,
-/// `open micwm.app`), and then it is the daemon that is wanted. Launch Services marks
-/// such a start by putting the bundle identifier into `__CFBundleIdentifier`; a shell
-/// inside a terminal carries the terminal's identifier there, so `micwm` typed without
-/// arguments still gets the usage hint.
-fn effective_args(args: Vec<String>, launched_bundle: Option<&OsStr>) -> Vec<String> {
-    if args.is_empty() && launched_bundle == Some(OsStr::new(BUNDLE_ID)) {
-        return vec!["server".to_owned(), "run".to_owned()];
-    }
-    args
+/// Whether this start is the app opened from the Finder or with `open`: no
+/// arguments, and stdin is not a terminal (Launch Services connects it to
+/// `/dev/null`). `micwm` typed in a terminal without arguments still gets the usage
+/// hint.
+#[must_use]
+pub fn opened_as_app(args: &[String], terminal: bool) -> bool {
+    args.is_empty() && !terminal
 }
 
 /// Everything a run of the client depends on, so tests can point it somewhere safe.
@@ -117,8 +121,7 @@ pub fn main(seams: Seams<'_>) -> ExitCode {
     for arg in std::env::args_os().skip(1) {
         args.push(arg.to_string_lossy().into_owned());
     }
-    let launched_bundle = std::env::var_os("__CFBundleIdentifier");
-    let args = effective_args(args, launched_bundle.as_deref());
+    let terminal = io::stdin().is_terminal();
     let context = Context {
         socket: ServerPaths::socket_for_current_user(),
         pid: i32::try_from(std::process::id()).unwrap_or(0),
@@ -126,6 +129,13 @@ pub fn main(seams: Seams<'_>) -> ExitCode {
     };
     let mut out = io::stdout().lock();
     let mut err = io::stderr().lock();
+    if opened_as_app(&args, terminal) {
+        let open = Invocation {
+            action: Action::Open,
+            format: Format::Human,
+        };
+        return ExitCode::from(finish(execute(&open, &context, &mut out), &mut err));
+    }
     ExitCode::from(run(&args, &context, &mut out, &mut err))
 }
 
@@ -184,6 +194,7 @@ fn execute(
         Action::Service(command) => {
             return service(*command, invocation.format, context, out);
         }
+        Action::Open => return open_app(context, out),
         Action::Events => return events(invocation.format, context, out),
         Action::Command(text) => Request::Command { text: text.clone() },
         Action::Ls(_) => Request::Ls,
@@ -219,7 +230,8 @@ fn execute(
         | Action::DebugWindows
         | Action::DumpWindow(_)
         | Action::Onboarding(_)
-        | Action::Service(_) => Shape {
+        | Action::Service(_)
+        | Action::Open => Shape {
             scope: Scope::All,
             detail: Detail::Summary,
         },
@@ -232,6 +244,12 @@ fn execute(
 /// Runs `micwm onboarding`; prints nothing when there is nothing to say.
 fn onboarding(place: Place, context: &Context<'_>, out: &mut dyn Write) -> Result<(), Failure> {
     let message = (context.seams.onboarding)(place).map_err(Failure::new)?;
+    print_unless_empty(out, message)
+}
+
+/// Runs what opening the app from the Finder does; prints what it says, if anything.
+fn open_app(context: &Context<'_>, out: &mut dyn Write) -> Result<(), Failure> {
+    let message = (context.seams.open)().map_err(Failure::new)?;
     print_unless_empty(out, message)
 }
 

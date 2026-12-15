@@ -52,6 +52,7 @@ mod debug;
 mod desktop;
 mod hotkeys;
 mod menu;
+mod open;
 mod restart;
 mod service;
 mod start;
@@ -89,6 +90,7 @@ pub fn seams() -> Seams<'static> {
         dump_window: &debug::dump_window,
         onboarding: &crate::onboarding::run_command,
         service: &service::run_service,
+        open: &open::open_app,
     }
 }
 

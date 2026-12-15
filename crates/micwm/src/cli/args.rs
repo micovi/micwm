@@ -54,6 +54,10 @@ Default keys, when ~/.config/micwm/init.lua does not exist: alt-h/j/k/l focus,
 alt-shift-h/j/k/l move, alt-1..9 workspace, alt-shift-1..9 move-to-workspace,
 alt-tab workspace back, alt-f zoom, alt-shift-space float, alt-r mode resize.
 
+Opened from the Finder (no arguments, no terminal), micwm.app offers to move
+itself to Applications when it runs from a disk image, opens the setup window
+when the daemon runs, and otherwise starts the daemon.
+
 Options:
   --json         print the daemon's answer as one line of JSON
   -h, --help     show this help
@@ -204,6 +208,9 @@ pub enum Action {
     Onboarding(Place),
     /// Install, uninstall, or query the launch agent.
     Service(ServiceCommand),
+    /// What opening `micwm.app` from the Finder does. Not typed: chosen when there are
+    /// no arguments and no terminal.
+    Open,
 }
 
 /// A parsed command line.
