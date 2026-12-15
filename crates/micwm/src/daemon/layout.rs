@@ -68,11 +68,10 @@ impl<P: Desktop> Daemon<P> {
         match self.world.restore(&saved, &windows) {
             Ok(effects) => {
                 log::info(&format!(
-                    "restored the layout of the previous run: {} workspaces, {} of {} \
-                     windows in place",
+                    "restored the layout of the previous run: {} workspaces, {} windows \
+                     back in place",
                     saved.workspaces.len(),
                     self.restored_count(&saved),
-                    windows.len(),
                 ));
                 self.carry_out(effects);
             }
