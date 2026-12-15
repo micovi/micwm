@@ -29,7 +29,7 @@ impl fmt::Display for ClientError {
         match self {
             Self::NotRunning(path) => write!(
                 f,
-                "the daemon is not running (no answer on {}); start it with `micwm server run`",
+                "the daemon is not running (no answer on {}); start it with `micwm server start`",
                 path.display()
             ),
             Self::TimedOut => f.write_str("the daemon did not answer in time"),
@@ -137,7 +137,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .ends_with("start it with `micwm server run`")
+                .ends_with("start it with `micwm server start`")
         );
         drop(UnixListener::bind(&path).unwrap());
         let Err(ClientError::NotRunning(reported)) = Client::connect(&path) else {

@@ -49,6 +49,7 @@ mod config;
 mod debug;
 mod desktop;
 mod hotkeys;
+mod start;
 
 use std::thread;
 use std::time::Duration;
@@ -73,6 +74,7 @@ use crate::{log, signals};
 pub fn seams() -> Seams<'static> {
     Seams {
         server: &run_server,
+        start: &start::start_server,
         list_windows: &debug::list_windows,
         dump_window: &debug::dump_window,
     }

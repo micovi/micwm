@@ -27,7 +27,8 @@ Queries:
 Daemon:
   sync                             reconcile with the windows that exist
   reload                           load init.lua again
-  server run|status|stop           start, query, or stop the daemon
+  server run|start|status|stop     run here, start in the background, query,
+                                   or stop the daemon
   debug windows                    list every window and how it classifies;
                                    needs no daemon and changes nothing
   debug dump-window [--pid <pid>]  dump the focused window of the frontmost app,
@@ -163,6 +164,9 @@ pub enum Action {
     Reload,
     /// Run the daemon in this process.
     ServerRun(RunOptions),
+    /// Start the daemon in the background: through its launch agent when one is
+    /// installed, otherwise as a detached process.
+    ServerStart,
     /// Ask the daemon how it is.
     ServerStatus(Detail),
     /// Stop the daemon.
@@ -295,8 +299,9 @@ fn parse_server(rest: &[&str]) -> Result<Action, UsageError> {
     }
     reject_options(rest)?;
     match rest {
+        ["start"] => Ok(Action::ServerStart),
         ["stop"] => Ok(Action::ServerStop),
-        _ => Err(usage("`server` takes `run`, `status`, or `stop`")),
+        _ => Err(usage("`server` takes `run`, `start`, `status`, or `stop`")),
     }
 }
 
@@ -424,6 +429,7 @@ mod tests {
                 Action::ServerStatus(Detail::Full),
             ),
             ("server stop", Action::ServerStop),
+            ("server start", Action::ServerStart),
             ("debug dump-window", Action::DumpWindow(vec![])),
             (
                 "debug dump-window 412",
@@ -497,7 +503,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_named() {
-        let server = "`server` takes `run`, `status`, or `stop`";
+        let server = "`server` takes `run`, `start`, `status`, or `stop`";
         let cases = [
             ("", "no command given"),
             ("--json", "no command given"),

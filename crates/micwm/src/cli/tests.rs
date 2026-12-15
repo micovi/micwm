@@ -43,8 +43,13 @@ fn run_offline(line: &str, seams: Seams<'_>) -> (u8, String, String) {
     )
 }
 
+fn no_start(_socket: &std::path::Path) -> Result<String, String> {
+    Err("not wired in tests".to_owned())
+}
+
 const UNWIRED: Seams<'static> = Seams {
     server: &fail_to_serve,
+    start: &no_start,
     list_windows: &windows,
     dump_window: &dump,
 };
@@ -92,7 +97,7 @@ fn every_daemon_request_says_clearly_when_the_daemon_is_not_running() {
             "{line}: {err}"
         );
         assert!(
-            err.ends_with("start it with `micwm server run`\n"),
+            err.ends_with("start it with `micwm server start`\n"),
             "{line}"
         );
     }

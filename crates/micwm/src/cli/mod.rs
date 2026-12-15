@@ -12,7 +12,7 @@ mod tests;
 
 use std::ffi::OsStr;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use micwm_ipc::{Reply, Request, Response, encode};
@@ -34,11 +34,17 @@ pub type DumpWindow<'a> = &'a dyn Fn(&[String]) -> Result<String, String>;
 /// it failed.
 pub type ListWindows<'a> = &'a dyn Fn(Format) -> Result<String, String>;
 
+/// Runs `micwm server start` for the daemon behind a socket: returns what to tell the
+/// user, or why it did not start.
+pub type StartServer<'a> = &'a dyn Fn(&Path) -> Result<String, String>;
+
 /// What the client cannot do by itself; filled in by [`crate::wiring`].
 #[derive(Clone, Copy)]
 pub struct Seams<'a> {
     /// Runs `micwm server run` and returns when the daemon stopped.
     pub server: &'a dyn Fn(RunOptions) -> anyhow::Result<()>,
+    /// Runs `micwm server start`.
+    pub start: StartServer<'a>,
     /// Runs `micwm debug windows`.
     pub list_windows: ListWindows<'a>,
     /// Runs `micwm debug dump-window`.
@@ -144,6 +150,10 @@ fn execute(
             return (context.seams.server)(*options)
                 .map_err(|error| Failure::new(format!("{error:#}")));
         }
+        Action::ServerStart => {
+            let message = (context.seams.start)(&context.socket).map_err(Failure::new)?;
+            return print_lines(out, message);
+        }
         Action::DebugWindows => {
             let listing = (context.seams.list_windows)(invocation.format);
             return print_lines(out, listing.map_err(Failure::new)?);
@@ -182,6 +192,7 @@ fn execute(
         | Action::Sync
         | Action::Reload
         | Action::ServerRun(_)
+        | Action::ServerStart
         | Action::ServerStop
         | Action::DebugWindows
         | Action::DumpWindow(_) => Shape {

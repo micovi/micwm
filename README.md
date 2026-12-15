@@ -333,7 +333,7 @@ finds its socket in the same per-user temp dir.
 tail -f ~/Library/Logs/micwm/micwm.log                 # the daemon's log
 micwm server status                                     # is it running?
 micwm server stop                                       # stop until the next login
-launchctl kickstart gui/$(id -u)/dev.micovi.micwm       # start it again now
+micwm server start                                      # start it again now, through launchd
 scripts/uninstall.sh          # prints the steps, changes nothing
 scripts/uninstall.sh --yes    # unloads the agent and removes the plist; the app,
                               # config, logs, and layout stay
