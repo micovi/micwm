@@ -16,6 +16,9 @@ pub(super) struct Workspace {
     pub(super) focused: Option<WindowId>,
     /// The tiled window shown over the whole area. Always the focused window.
     pub(super) zoomed: Option<WindowId>,
+    /// Windows that had the focus before the current one, most recent first. May hold
+    /// windows that left; they are skipped.
+    recent: Vec<WindowId>,
 }
 
 impl Workspace {
@@ -30,6 +33,7 @@ impl Workspace {
             floating: Vec::new(),
             focused: None,
             zoomed: None,
+            recent: Vec::new(),
         }
     }
 
@@ -50,28 +54,48 @@ impl Workspace {
     }
 
     /// Takes a window out of the layout and the floating list. When it had focus, focus
-    /// goes to the window before it in layout order, else the one after, else none.
-    /// Returns whether it had focus.
+    /// goes to the window that had it most recently, else to the window before it in
+    /// layout order, else the one after, else none. Returns whether it had focus.
     pub(super) fn detach(&mut self, id: WindowId) -> bool {
         let order = self.order();
         self.engine.remove(id);
         self.floating.retain(|other| *other != id);
+        self.recent.retain(|other| *other != id);
         if self.zoomed == Some(id) {
             self.zoomed = None;
         }
         if self.focused != Some(id) {
             return false;
         }
-        self.focused = match order.iter().position(|other| *other == id) {
+        let mut next = None;
+        for candidate in &self.recent {
+            if order.contains(candidate) {
+                next = Some(*candidate);
+                break;
+            }
+        }
+        self.focused = next.or_else(|| match order.iter().position(|other| *other == id) {
             Some(0) => order.get(1).copied(),
             Some(index) => order.get(index - 1).copied(),
             None => order.last().copied(),
-        };
+        });
+        if let Some(next) = self.focused {
+            self.recent.retain(|other| *other != next);
+        }
         true
     }
 
     /// Sets the focus. Zoom ends when focus leaves the zoomed window.
     pub(super) fn set_focus(&mut self, id: Option<WindowId>) {
+        if self.focused != id
+            && let Some(old) = self.focused
+        {
+            self.recent.retain(|other| *other != old);
+            self.recent.insert(0, old);
+        }
+        if let Some(id) = id {
+            self.recent.retain(|other| *other != id);
+        }
         self.focused = id;
         if self.zoomed != id {
             self.zoomed = None;

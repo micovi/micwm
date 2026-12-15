@@ -93,9 +93,8 @@ pub struct World {
     lock: LockState,
     /// The window the system last reported as focused, known to the model or not.
     native_focus: Option<WindowId>,
-    /// The window of the last `Focus` effect, until the next focus report. `None` when
-    /// that window had the native focus already.
-    awaited_focus: Option<WindowId>,
+    /// What the next focus report is expected to be an answer to.
+    echo: Echo,
     /// The workspace that was visible before the current one, for `workspace back`.
     previous: Option<WorkspaceId>,
 }
@@ -124,7 +123,7 @@ impl World {
             revision: Revision::default(),
             lock: LockState::Unlocked,
             native_focus: None,
-            awaited_focus: None,
+            echo: Echo::Nothing,
             previous: None,
         }
     }
@@ -171,7 +170,11 @@ impl World {
             FocusRequest::Focused => {
                 if let Some(window) = self.focused_window() {
                     // A window that has the native focus already sends no new report.
-                    self.awaited_focus = (self.native_focus != Some(window)).then_some(window);
+                    self.echo = if self.native_focus == Some(window) {
+                        Echo::Nothing
+                    } else {
+                        Echo::Request(window)
+                    };
                     effects.push(Effect::Focus(window));
                 }
             }
@@ -267,6 +270,10 @@ impl World {
         let name = workspace.name.clone();
         self.previous = Some(self.monitor.visible);
         self.monitor.visible = id;
+        if self.echo == Echo::Emptied {
+            // The emptied workspace is no longer on screen.
+            self.echo = Echo::Nothing;
+        }
         out.publish(EventKind::WorkspaceChanged {
             workspace: id,
             name,
@@ -281,6 +288,19 @@ enum FocusRequest {
     None,
     /// Focus whichever window is focused once the input is fully applied.
     Focused,
+}
+
+/// What the next focus report answers. It is taken by the first report that follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Echo {
+    /// Nothing in particular: the report is the user's doing.
+    #[default]
+    Nothing,
+    /// The `Focus` effect for this window, which did not have the native focus.
+    Request(WindowId),
+    /// The focused window of the visible workspace went away and left it empty. The
+    /// system focuses a window of its own choosing.
+    Emptied,
 }
 
 /// Who moved the focus.

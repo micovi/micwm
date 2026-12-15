@@ -1,6 +1,6 @@
 //! Inputs from the platform: windows appearing, leaving, and changing.
 
-use super::{FocusRequest, Out, Request, Window, World};
+use super::{Echo, FocusRequest, Out, Request, Window, World};
 use crate::config::{Config, DEFAULT_MODE};
 use crate::event::{EventKind, LockState};
 use crate::geometry::Rect;
@@ -167,12 +167,26 @@ impl World {
             workspace,
         });
         if had_focus {
-            self.focus_moved(workspace, Request::Ours, out);
+            self.focus_lost(workspace, out);
         }
     }
 
+    /// The focused window of a workspace left it, and the workspace picked the next one.
+    /// On the visible workspace that window is focused; when none is left the system
+    /// focuses a window of its own choosing, and that report must not show another
+    /// workspace.
+    fn focus_lost(&mut self, workspace: WorkspaceId, out: &mut Out) {
+        let empty = self
+            .workspace(workspace)
+            .is_some_and(|ws| ws.focused.is_none());
+        if empty && workspace == self.monitor.visible {
+            self.echo = Echo::Emptied;
+        }
+        self.focus_moved(workspace, Request::Ours, out);
+    }
+
     /// The system reports the focused window. The model follows, and shows the
-    /// window's workspace, with two exceptions for a window on a hidden workspace:
+    /// window's workspace, with three exceptions for a window on a hidden workspace:
     ///
     /// - The same window as in the last report. After a switch to an empty workspace
     ///   the system keeps the focus on a window that is now parked and reports it
@@ -180,8 +194,11 @@ impl World {
     /// - Another window than the one the model just asked the system to focus. That
     ///   report was on its way before the request; the answer to the request follows.
     ///   Only the first such report is dropped, in case the request never took effect.
+    /// - The first report after the focused window of the visible workspace went away
+    ///   and left it empty. The system picked that window itself (often another window
+    ///   of the same app). It is recorded, so its repeats are dropped as well.
     pub(super) fn window_focused(&mut self, id: WindowId, out: &mut Out) {
-        let awaited = self.awaited_focus.take();
+        let echo = std::mem::take(&mut self.echo);
         let repeated = self.native_focus.replace(id) == Some(id);
         let Some(window) = self.windows.get(&id) else {
             return;
@@ -195,10 +212,15 @@ impl World {
             if repeated {
                 return;
             }
-            if awaited.is_some_and(|awaited| awaited != id) {
-                // Not recorded, so that the same report is followed when it comes again.
-                self.native_focus = None;
-                return;
+            match echo {
+                Echo::Request(awaited) if awaited != id => {
+                    // Not recorded, so that the same report is followed when it comes
+                    // again.
+                    self.native_focus = None;
+                    return;
+                }
+                Echo::Emptied => return,
+                Echo::Nothing | Echo::Request(_) => {}
             }
         }
         let Some(ws) = self.workspaces.get_mut(&workspace) else {
@@ -270,7 +292,7 @@ impl World {
         }
         match after {
             WindowState::Fullscreen => ws.set_focus(Some(id)),
-            WindowState::Minimized => self.focus_moved(workspace, Request::Ours, out),
+            WindowState::Minimized => self.focus_lost(workspace, out),
             WindowState::Tiled | WindowState::Floating | WindowState::Ignored => {}
         }
     }
