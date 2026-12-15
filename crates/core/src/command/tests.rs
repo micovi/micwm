@@ -58,6 +58,10 @@ fn parses_every_spec_command() {
         ("workspace back", Command::WorkspaceBack),
         ("move-to-workspace 9", Command::MoveToWorkspace(name("9"))),
         (
+            "move-to-workspace back",
+            Command::MoveToWorkspace(name("back")),
+        ),
+        (
             "move-to-workspace 9 --follow",
             Command::MoveToWorkspaceFollow(name("9")),
         ),
