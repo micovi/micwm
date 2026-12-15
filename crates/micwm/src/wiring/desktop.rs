@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
-use micwm_macos::Backend;
+use micwm_macos::{Backend, MenuBarItem};
 
 use crate::seams::{Desktop, DesktopStatus, SweepReason, Swept};
 
@@ -13,12 +13,14 @@ use crate::seams::{Desktop, DesktopStatus, SweepReason, Swept};
 /// [`Desktop`].
 pub struct MacDesktop {
     backend: Backend,
+    /// Where the workspaces in use are shown; `None` when the item could not be made.
+    menu_bar: Option<MenuBarItem>,
 }
 
 impl MacDesktop {
-    /// Wraps a started backend.
-    pub const fn new(backend: Backend) -> Self {
-        Self { backend }
+    /// Wraps a started backend and the menu bar item that shows the workspaces.
+    pub const fn new(backend: Backend, menu_bar: Option<MenuBarItem>) -> Self {
+        Self { backend, menu_bar }
     }
 }
 
@@ -77,5 +79,11 @@ impl Desktop for MacDesktop {
 
     fn flush(&mut self, timeout: Duration) -> bool {
         self.backend.flush(timeout)
+    }
+
+    fn show_indicator(&mut self, text: &str) {
+        if let Some(item) = &mut self.menu_bar {
+            item.set_text(text);
+        }
     }
 }

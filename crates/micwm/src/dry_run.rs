@@ -64,6 +64,11 @@ impl<P: Desktop> Desktop for DryRun<P> {
     fn flush(&mut self, _timeout: Duration) -> bool {
         true
     }
+
+    /// Shown for real: the text touches no window.
+    fn show_indicator(&mut self, text: &str) {
+        self.inner.show_indicator(text);
+    }
 }
 
 #[cfg(test)]

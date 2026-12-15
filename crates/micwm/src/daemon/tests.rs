@@ -1077,3 +1077,39 @@ fn run_shuts_down_when_every_sender_is_gone() {
     rig.daemon.run(&inputs);
     assert_eq!(rig.frames_set(), vec![(1, FULL)]);
 }
+
+fn indicator(rig: &Rig) -> String {
+    rig.platform.state().indicators.last().cloned().unwrap()
+}
+
+#[test]
+fn the_indicator_lists_workspaces_in_use_and_brackets_the_visible_one() {
+    let mut rig = Rig::with_windows(2);
+    assert_eq!(indicator(&rig), "[1]");
+    rig.ok("move-to-workspace C");
+    rig.ok("move-to-workspace 10");
+    assert_eq!(indicator(&rig), "[1] 10 C");
+    rig.ok("workspace 2");
+    // 1 is empty now and no longer shown; 2 is empty but visible.
+    assert_eq!(indicator(&rig), "[2] 10 C");
+    rig.ok("workspace b");
+    assert_eq!(indicator(&rig), "10 [b] C");
+}
+
+#[test]
+fn the_indicator_names_a_mode_other_than_the_default() {
+    let mut rig = Rig::started(config(&[("resize", "h", "resize left 5")]));
+    rig.ok("mode resize");
+    assert_eq!(indicator(&rig), "[1] (resize)");
+    rig.ok("mode default");
+    assert_eq!(indicator(&rig), "[1]");
+}
+
+#[test]
+fn the_indicator_is_only_sent_when_its_text_changes() {
+    let mut rig = Rig::with_windows(2);
+    let before = rig.platform.state().indicators.len();
+    rig.ok("focus left");
+    rig.ok("focus right");
+    assert_eq!(rig.platform.state().indicators.len(), before);
+}

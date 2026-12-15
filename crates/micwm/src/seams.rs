@@ -75,6 +75,13 @@ pub trait Desktop: Platform {
         let _ = timeout;
         true
     }
+
+    /// Shows which workspaces are in use, for example `1 [2] C`, where the user can
+    /// see it at a glance. The daemon calls it at start and whenever the text changes.
+    /// The default shows nothing.
+    fn show_indicator(&mut self, text: &str) {
+        let _ = text;
+    }
 }
 
 /// Loads the configuration, at start and on every `reload`.

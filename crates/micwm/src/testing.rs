@@ -75,6 +75,8 @@ pub enum Call {
 #[derive(Debug)]
 pub struct FakeState {
     pub calls: Vec<Call>,
+    /// Every text given to `show_indicator`, oldest first.
+    pub indicators: Vec<String>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -111,6 +113,7 @@ impl FakePlatform {
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(FakeState {
             calls: Vec::new(),
+            indicators: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
@@ -207,6 +210,10 @@ impl Desktop for FakePlatform {
         let mut state = self.state();
         state.flushes += 1;
         !state.flush_fails
+    }
+
+    fn show_indicator(&mut self, text: &str) {
+        self.state().indicators.push(text.to_owned());
     }
 }
 

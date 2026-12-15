@@ -53,7 +53,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
-use micwm_macos::{Backend, MainLoop, Waker};
+use micwm_macos::{Backend, MainLoop, MenuBarItem, Waker};
 
 use self::config::FileConfig;
 use self::desktop::MacDesktop;
@@ -202,7 +202,14 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     let hotkeys = hotkey_sink(options, &sender);
     drop(sender);
 
-    let desktop = MacDesktop::new(backend);
+    let menu_bar = match MenuBarItem::new() {
+        Ok(item) => Some(item),
+        Err(error) => {
+            log::warn(&format!("no menu bar item: {error}"));
+            None
+        }
+    };
+    let desktop = MacDesktop::new(backend, menu_bar);
     let config = Box::new(config);
     match options.writes {
         Writes::Real => drive(

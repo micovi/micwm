@@ -9,6 +9,7 @@ pub mod convert;
 mod describe;
 mod effects;
 mod hotkeys;
+mod indicator;
 mod persist;
 mod requests;
 mod subscribers;
@@ -80,6 +81,8 @@ pub struct Daemon<P: Desktop> {
     recovering: Frames,
     parents: Box<dyn ParentLookup>,
     phase: Phase,
+    /// The text last given to [`Desktop::show_indicator`].
+    indicator: Option<String>,
 }
 
 impl<P: Desktop> Daemon<P> {
@@ -120,6 +123,7 @@ impl<P: Desktop> Daemon<P> {
             recovering: Frames::new(),
             parents: Box::new(ProcParents),
             phase: Phase::Running,
+            indicator: None,
         };
         daemon.hotkeys.sync(&daemon.world);
         daemon
@@ -132,6 +136,7 @@ impl<P: Desktop> Daemon<P> {
         if let Err(error) = self.sweep(SweepReason::Start) {
             log::warn(&format!("the first sweep failed: {error}"));
         }
+        self.refresh_indicator();
     }
 
     /// Handles one input. After [`Flow::Stop`] every further input is dropped.
@@ -140,6 +145,23 @@ impl<P: Desktop> Daemon<P> {
             return Flow::Stop;
         }
         log::debug(|| format!("input: {}", describe::input(&input)));
+        let flow = self.dispatch(input);
+        if flow == Flow::Continue {
+            self.refresh_indicator();
+        }
+        flow
+    }
+
+    /// Shows the workspaces in use when they differ from what is on display.
+    fn refresh_indicator(&mut self) {
+        let text = indicator::text(&self.world);
+        if self.indicator.as_deref() != Some(text.as_str()) {
+            self.platform.show_indicator(&text);
+            self.indicator = Some(text);
+        }
+    }
+
+    fn dispatch(&mut self, input: DaemonInput) -> Flow {
         match input {
             DaemonInput::Platform(input) => {
                 self.platform_input(input);

@@ -9,10 +9,11 @@ use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSEventType, NSRunningApplication, NSScreen, NSWorkspace,
-    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidWakeNotification,
+    NSEventType, NSRunningApplication, NSScreen, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
     NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
@@ -275,5 +276,35 @@ pub fn stop_app(mtm: MainThreadMarker) {
     );
     if let Some(event) = event {
         app.postEvent_atStart(&event, true);
+    }
+}
+
+/// A text item in the menu bar. Removed from the bar when dropped.
+pub struct StatusItem {
+    item: Retained<NSStatusItem>,
+    mtm: MainThreadMarker,
+}
+
+impl StatusItem {
+    /// Adds an empty item to the system menu bar, sized to its text.
+    pub fn new(mtm: MainThreadMarker) -> Self {
+        // The status bar needs the application object, which `run_app` would otherwise
+        // only create later.
+        let _app = NSApplication::sharedApplication(mtm);
+        let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        Self { item, mtm }
+    }
+
+    /// Replaces the text.
+    pub fn set_title(&self, title: &str) {
+        if let Some(button) = self.item.button(self.mtm) {
+            button.setTitle(&NSString::from_str(title));
+        }
+    }
+}
+
+impl Drop for StatusItem {
+    fn drop(&mut self) {
+        NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
     }
 }

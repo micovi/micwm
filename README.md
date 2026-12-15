@@ -218,6 +218,28 @@ They make a second, separate instance possible, for example a dry run next to no
 else: `MICWM_SOCKET=/tmp/m.sock MICWM_STATE=/tmp/m.json micwm server run --dry-run`.
 Two instances that both move windows would fight; do not run two real ones.
 
+## Workspaces
+
+A workspace exists as soon as it is named in a command; nothing has to be declared.
+Names can be numbers, letters, or words: `workspace 3`, `workspace C`, `workspace web`.
+The default keys cover `1` to `9`. Lettered ones need bindings in `init.lua`:
+
+```lua
+for _, name in ipairs({ "C", "S", "T" }) do
+  local key = string.lower(name)
+  m.bind("alt-" .. key, "workspace " .. name)
+  m.bind("alt-shift-" .. key, "move-to-workspace " .. name)
+end
+```
+
+A chord can be bound once per mode, so a letter the default keymap already uses
+(`h`, `j`, `k`, `l`, `f`, `r`) needs its other binding moved first.
+
+While the daemon runs, the menu bar shows the workspaces in use, with the visible one
+in brackets: `1 [2] C`. A workspace without windows is listed only while it is the
+visible one. Numbers come first, then names in alphabetical order. A mode other than
+the default follows in parentheses: `[1] (resize)`.
+
 ## Known limits
 
 - One monitor: the primary screen. Other screens are not supported; what happens to
