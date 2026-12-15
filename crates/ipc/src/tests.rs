@@ -64,6 +64,7 @@ fn workspace() -> WorkspaceView {
 
 fn status() -> StatusView {
     StatusView {
+        update_boot: None,
         pid: 700,
         version: "0.1.0".to_owned(),
         mode: "default".to_owned(),

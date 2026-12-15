@@ -23,5 +23,6 @@ pub mod state_file;
 mod sys;
 #[cfg(test)]
 mod testing;
+mod update;
 pub mod whoami;
 pub mod wiring;

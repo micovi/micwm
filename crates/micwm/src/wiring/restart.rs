@@ -61,20 +61,24 @@ pub fn plan(service: Option<&OsStr>) -> RestartPlan {
 /// Under launchd always, with the reason for the exit status. Otherwise only when the
 /// binary cannot be started again.
 pub fn restart() -> anyhow::Result<()> {
-    match plan(std::env::var_os(SERVICE_ENV).as_deref()) {
+    at(&std::env::current_exe()?)
+}
+
+pub(crate) fn at(exe: &std::path::Path) -> anyhow::Result<()> {
+    with_plan(exe, plan(std::env::var_os(SERVICE_ENV).as_deref()))
+}
+
+pub(crate) fn with_plan(exe: &std::path::Path, plan: RestartPlan) -> anyhow::Result<()> {
+    match plan {
         RestartPlan::Launchd => Err(anyhow!(
             "restarting: exiting with status 1 so that launchd starts micwm again"
         )),
-        RestartPlan::Exec => Err(exec_self()).context("cannot start micwm again"),
+        RestartPlan::Exec => Err(exec_self(exe)).context("cannot start micwm again"),
     }
 }
 
 /// Replaces this process with the same binary and arguments. Returns only on failure.
-fn exec_self() -> io::Error {
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => return error,
-    };
+fn exec_self(exe: &std::path::Path) -> io::Error {
     log::info(&format!("restarting: running {} again", exe.display()));
     let mut args = std::env::args_os();
     let mut command = Command::new(exe);

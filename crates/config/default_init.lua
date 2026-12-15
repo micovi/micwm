@@ -8,7 +8,8 @@
 
 local m = require("micwm")
 
-m.set { gaps = 8, default_layout = "bsp" }
+-- Use "manual" to check for releases only on request.
+m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
 
 local directions = { h = "left", j = "down", k = "up", l = "right" }
 

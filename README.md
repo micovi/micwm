@@ -165,7 +165,8 @@ the way. These are the built-in defaults: if you already have your own
 
 ### e. Command line
 
-Every binding value is a CLI command, and the other way round.
+Window commands also work as binding values. Administration commands such as
+`update install` are available only from the CLI or menu.
 
 ```sh
 micwm focus left
@@ -197,6 +198,62 @@ micwm --help
 ```
 
 `--json` works with every command. Errors go to stderr with exit code 1.
+
+## Updates
+
+The signed Apple Silicon app checks GitHub for the latest stable release once
+every 24 hours, including across restarts. A dot in the menu bar means a newer
+version is available. Choose **Update to micwm …** to review it or **Check for
+Updates…** for a fresh check. Background checks never open a window.
+
+The update window shows the installed and available versions and a plain-text
+preview of the release notes. Scroll in **What’s new** for longer notes or use
+**View on GitHub** to read the full release. **Later** closes the window.
+**Install and Restart** authorizes only the displayed version. You can reopen
+the window from the menu to follow a download or verification in progress.
+
+```sh
+micwm update check
+micwm update check --json
+micwm update install
+```
+
+With `--json`, both commands return one final response, including on failure.
+A check needs a public release. If the repository is private or no public release
+exists yet, micwm reports that it cannot check. It never uses GitHub credentials.
+
+To disable automatic checks, set `m.set { update_check = "manual" }` in
+`init.lua` and run `micwm reload`. Use `"daily"` to resume. A startup config
+error pauses automatic checks until the config loads successfully. A failed
+reload keeps the previous setting. Dry runs and local development builds can
+check manually.
+
+For a Homebrew installation, use `brew upgrade --cask micovi/tap/micwm`.
+For a direct installation, the app must be the official, user-owned
+`micwm.app` in a writable directory. Run the CLI from that same app. If no
+daemon is running, the updater tests the new version in isolation and leaves
+the daemon stopped.
+
+### If an update fails
+
+micwm checks the ZIP checksum, signing identity, version and Gatekeeper assessment,
+then tests startup before swapping bundles. It keeps the old app until the new one
+responds correctly. If startup fails, it attempts to restore the previous version.
+A running LaunchAgent restarts through launchd. Without an agent, micwm restarts
+directly from its original path.
+
+An interrupted update normally recovers on the next launch. If the new app cannot
+launch and the installer is gone, keep both copies. With the daemon stopped, run
+the retained executable using the installation directory and transaction ID
+from the error or the log. For example, replace `<id>` in
+
+```sh
+"$HOME/Applications/.micwm.update/<id>/micwm.app/Contents/MacOS/micwm" update recover
+```
+
+Recovery checks the pending transaction, both directory identities and the
+signature of the old copy before swapping back. It leaves the daemon stopped.
+If recovery refuses, keep both copies and the transaction record for diagnosis.
 
 ## If something goes wrong
 
@@ -235,7 +292,7 @@ start and on `micwm reload` only.
 ```lua
 local m = require("micwm")
 
-m.set { gaps = 8, default_layout = "bsp" }
+m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
 m.bind("alt-h", "focus left")
 m.mode("resize", function()
   m.bind("h", "resize left 5")
@@ -522,6 +579,13 @@ When a window is classified wrongly, send the output of
 `crates/macos/fixtures/`.
 
 ## Development
+
+To preview the native update window without a daemon, network requests or changes
+to an installation, render the sample states in light and dark mode.
+
+```sh
+cargo run -p micwm-macos --example update -- /tmp/micwm-update-previews
+```
 
 ```sh
 cargo fmt --all --check

@@ -30,6 +30,7 @@ impl<P: Desktop> Daemon<P> {
                 ErrorKind::Internal,
                 "events needs a connection that stays open",
             )),
+            Request::Update { action, caller } => self.update(action, caller, None),
             Request::Sync => self.sync(),
             Request::Reload => self.reload(),
             Request::Status => Ok(Reply::Status(self.status())),
@@ -48,6 +49,25 @@ impl<P: Desktop> Daemon<P> {
             }
         };
         (response, flow)
+    }
+
+    pub(super) fn update(
+        &mut self,
+        action: micwm_ipc::UpdateAction,
+        caller: Option<u32>,
+        offer: Option<String>,
+    ) -> Answer {
+        let revision = self.revision();
+        let origin = crate::update::Origin::Running {
+            caller,
+            grant: self.platform.status().accessibility,
+        };
+        let Some(worker) = &mut self.updates else {
+            return Err(failure(ErrorKind::Unsupported, "updates unavailable"));
+        };
+        worker
+            .request(action, origin, offer, revision)
+            .map_err(|e| failure(ErrorKind::InvalidState, e.to_string()))
     }
 
     fn command(&mut self, text: &str) -> Answer {
@@ -129,6 +149,10 @@ impl<P: Desktop> Daemon<P> {
                 self.config_error = None;
                 self.hotkeys.invalidate();
                 self.apply_logged(Input::ConfigLoaded(config));
+                let policy = self.update_policy();
+                if let Some(worker) = &mut self.updates {
+                    worker.policy(policy);
+                }
                 Ok(Reply::Done)
             }
             Err(message) => {
@@ -144,6 +168,7 @@ impl<P: Desktop> Daemon<P> {
     fn status(&self) -> StatusView {
         let desktop = self.platform.status();
         StatusView {
+            update_boot: self.update_boot,
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             mode: self.world.mode().to_owned(),

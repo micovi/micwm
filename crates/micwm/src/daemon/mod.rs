@@ -70,6 +70,8 @@ enum Phase {
 
 /// Owns the model and carries out what it decides.
 pub struct Daemon<P: Desktop> {
+    pub(crate) update_boot: Option<u64>,
+    pub(crate) updates: Option<crate::update::Controller>,
     world: World,
     platform: P,
     config: Box<dyn ConfigSource>,
@@ -87,6 +89,7 @@ pub struct Daemon<P: Desktop> {
     recovering: Frames,
     parents: Box<dyn ParentLookup>,
     phase: Phase,
+    shutdown_saved: bool,
     /// The text last given to [`Desktop::show_indicator`].
     indicator: Option<Indicator>,
     /// Where the arrangement is kept, and whether it is restored or saved now.
@@ -122,6 +125,8 @@ impl<P: Desktop> Daemon<P> {
             }
         };
         let mut daemon = Self {
+            update_boot: None,
+            updates: None,
             world: World::new(loaded, screen),
             platform,
             config,
@@ -134,6 +139,7 @@ impl<P: Desktop> Daemon<P> {
             recovering: Frames::new(),
             parents: Box::new(ProcParents),
             phase: Phase::Running,
+            shutdown_saved: false,
             indicator: None,
             layout: LayoutFile::new(options.layout_path),
             arrangement: Arrangement::Waiting(None),
@@ -172,7 +178,10 @@ impl<P: Desktop> Daemon<P> {
     /// Shows the workspaces in use and the config error when they differ from what is
     /// on display.
     fn refresh_indicator(&mut self) {
-        let indicator = indicator::of(&self.world, self.config_error.as_deref());
+        let mut indicator = indicator::of(&self.world, self.config_error.as_deref());
+        if let Some(worker) = &self.updates {
+            indicator.update = worker.display.clone();
+        }
         if self.indicator.as_ref() != Some(&indicator) {
             self.platform.show_indicator(&indicator);
             self.indicator = Some(indicator);
@@ -181,6 +190,11 @@ impl<P: Desktop> Daemon<P> {
 
     fn dispatch(&mut self, input: DaemonInput) -> Flow {
         match input {
+            DaemonInput::CheckUpdates => self.menu_update(micwm_ipc::UpdateAction::Check, None),
+            DaemonInput::Install(version) => {
+                self.menu_update(micwm_ipc::UpdateAction::Install, Some(version))
+            }
+            DaemonInput::Update(event) => self.update_event(event),
             DaemonInput::Platform(input) => {
                 self.platform_input(input);
                 Flow::Continue
@@ -217,6 +231,39 @@ impl<P: Desktop> Daemon<P> {
                 Flow::Stop
             }
         }
+    }
+
+    fn menu_update(&mut self, action: micwm_ipc::UpdateAction, offer: Option<String>) -> Flow {
+        if let Err(error) = self.update(action, None, offer) {
+            log::warn(&error.to_string());
+            let mut shown = indicator::of(&self.world, self.config_error.as_deref());
+            shown.update = crate::seams::UpdateDisplay::Failed(action, error.to_string());
+            self.platform.show_indicator(&shown);
+        }
+        Flow::Continue
+    }
+
+    fn update_event(&mut self, event: crate::update::Event) -> Flow {
+        let Some(controller) = self.updates.as_mut() else {
+            return Flow::Continue;
+        };
+        controller.observe(event);
+        let handoff = controller.handoff.clone();
+        if handoff.borrow().is_none() {
+            return Flow::Continue;
+        }
+        self.shutdown();
+        if let Some((_, saved)) = handoff.borrow_mut().as_mut() {
+            *saved = self.shutdown_saved;
+        }
+        Flow::Stop
+    }
+
+    pub(crate) fn update_policy(&self) -> micwm_core::UpdateCheck {
+        if self.config_error.is_some() {
+            return micwm_core::UpdateCheck::Manual;
+        }
+        self.world.config().settings.update_check
     }
 
     /// Handles inputs from a queue until the daemon stops. Blocks the calling thread.
@@ -257,9 +304,9 @@ impl<P: Desktop> Daemon<P> {
             return;
         }
         self.phase = Phase::Stopped;
-        self.save_layout();
+        self.shutdown_saved = self.save_layout();
         log::info("stopping: putting parked windows back on screen");
-        self.restore_parked();
+        self.shutdown_saved &= self.restore_parked();
         self.hotkeys.clear();
         self.subscribers.clear();
     }

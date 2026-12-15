@@ -95,6 +95,11 @@ cask "micwm" do
   app "micwm.app"
   binary "#{appdir}/micwm.app/Contents/MacOS/micwm"
 
+  postflight_steps do
+    symlink "{{staged_path}}", ".micwm.homebrew",
+            target_base: :appdir, remove_on_uninstall: true
+  end
+
   uninstall launchctl: "dev.micovi.micwm",
             quit:      "dev.micovi.micwm"
 

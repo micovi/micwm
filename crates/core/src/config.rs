@@ -9,6 +9,16 @@ use crate::layout::LayoutKind;
 /// The mode that is active at start and always exists.
 pub const DEFAULT_MODE: &str = "default";
 
+/// The daemon's background release-check policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateCheck {
+    /// Check automatically at most once per 24 hours.
+    #[default]
+    Daily,
+    /// Check only on request.
+    Manual,
+}
+
 /// Global settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -16,6 +26,8 @@ pub struct Settings {
     pub gaps: u32,
     /// The layout of new workspaces. A kind without an engine falls back to `bsp`.
     pub default_layout: LayoutKind,
+    /// When to look for new releases.
+    pub update_check: UpdateCheck,
 }
 
 impl Default for Settings {
@@ -23,6 +35,7 @@ impl Default for Settings {
         Self {
             gaps: 8,
             default_layout: LayoutKind::Bsp,
+            update_check: UpdateCheck::Daily,
         }
     }
 }
@@ -108,7 +121,8 @@ mod tests {
             Settings::default(),
             Settings {
                 gaps: 8,
-                default_layout: LayoutKind::Bsp
+                default_layout: LayoutKind::Bsp,
+                update_check: UpdateCheck::Daily,
             }
         );
     }

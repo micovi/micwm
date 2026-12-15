@@ -54,7 +54,14 @@ impl Host for System {
     fn daemon_pid(&self) -> Option<u32> {
         match self.request(&Request::Status) {
             Ok(Reply::Status(view)) => Some(view.pid),
-            Ok(Reply::Done | Reply::Listing(_) | Reply::Window(_) | Reply::Workspace(_))
+            Ok(
+                Reply::Done
+                | Reply::Listing(_)
+                | Reply::Window(_)
+                | Reply::Workspace(_)
+                | Reply::Update(_)
+                | Reply::UpdatePending { .. },
+            )
             | Err(_) => None,
         }
     }

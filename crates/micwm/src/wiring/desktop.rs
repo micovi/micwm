@@ -62,6 +62,7 @@ impl StatusMenu {
     /// The visible workspace as a filled chip, the others as plain text, the mode as
     /// a note after them; the menu to match.
     fn show(&mut self, indicator: &Indicator) {
+        menu::updates::refresh(&indicator.update);
         let mut chips = Vec::with_capacity(indicator.workspaces.len());
         for workspace in &indicator.workspaces {
             let style = if workspace.visible {
@@ -74,8 +75,18 @@ impl StatusMenu {
                 style,
             });
         }
+        let note = if indicator.update.available() {
+            Some(
+                indicator
+                    .mode
+                    .as_ref()
+                    .map_or_else(|| "•".to_owned(), |mode| format!("{mode}  •")),
+            )
+        } else {
+            indicator.mode.clone()
+        };
         let mut item = self.item.borrow_mut();
-        item.show(&chips, indicator.mode.as_deref());
+        item.show(&chips, note.as_deref());
         let menu = Menu::build(indicator, self.context.files(), &app_name);
         item.set_menu(menu.entries());
         *self.menu.borrow_mut() = menu;

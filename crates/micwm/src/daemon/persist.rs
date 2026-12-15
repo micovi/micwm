@@ -88,10 +88,11 @@ impl<P: Desktop> Daemon<P> {
     /// writes out, and settles the state file: deleted when every write was carried
     /// out, otherwise reduced to the windows that may still be off screen. When the
     /// platform did not finish in time nobody knows which those are, so all stay.
-    pub(super) fn restore_parked(&mut self) {
+    pub(super) fn restore_parked(&mut self) -> bool {
         let frames = self.frames_to_keep();
         self.unrecovered = self.write_frames(frames.clone(), Unknown::Forget);
-        if !self.platform.flush(FLUSH_TIMEOUT) {
+        let flushed = self.platform.flush(FLUSH_TIMEOUT);
+        if !flushed {
             log::warn(
                 "some windows did not confirm their frame before the deadline; \
                  the next start puts them back",
@@ -105,8 +106,12 @@ impl<P: Desktop> Daemon<P> {
         };
         match result {
             Ok(()) => self.saved.clone_from(&self.unrecovered),
-            Err(error) => log::warn(&format!("cannot settle the state file: {error:#}")),
+            Err(error) => {
+                log::warn(&format!("cannot settle the state file: {error:#}"));
+                return false;
+            }
         }
+        flushed && self.unrecovered.is_empty()
     }
 
     /// Writes each frame and returns the ones that were not accepted.

@@ -63,6 +63,101 @@ pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
     }
 }
 
+/// Check access without writing a probe file into the installation directory.
+pub fn writable_directory(dir: &std::path::Path) -> io::Result<()> {
+    let path = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())?;
+    // SAFETY: path is a NUL-terminated string valid for this entire call.
+    if unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Independent, unpredictable operation IDs.
+pub fn operation_id() -> u64 {
+    let mut id = 0u64;
+    // SAFETY: the destination is one writable u64.
+    unsafe { libc::arc4random_buf((&raw mut id).cast(), size_of::<u64>()) };
+    id
+}
+
+/// Exchange the two directory entries without ever unbinding the target name.
+pub fn exchange(parent: &File, staging: &File) -> io::Result<()> {
+    let name = c"micwm.app".as_ptr();
+    // SAFETY: both directories are open for the entire call and name is NUL terminated.
+    let result = unsafe {
+        libc::renameatx_np(
+            parent.as_raw_fd(),
+            name,
+            staging.as_raw_fd(),
+            name,
+            libc::RENAME_SWAP,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Kernel-reported peer, independent of the status response.
+pub fn peer_pid(stream: &UnixStream) -> io::Result<u32> {
+    let mut pid: libc::pid_t = 0;
+    let mut len = libc::socklen_t::try_from(size_of_val(&pid)).map_err(io::Error::other)?;
+    // SAFETY: pid and len are live and len specifies exactly the space available.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &raw mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    u32::try_from(pid).map_err(io::Error::other)
+}
+
+/// Executable for a live pid, if accessible.
+pub fn executable(pid: u32) -> Option<PathBuf> {
+    let mut path = vec![0u8; 4096];
+    let size = u32::try_from(path.len()).ok()?;
+    // SAFETY: the output buffer holds size writable bytes.
+    let len =
+        unsafe { libc::proc_pidpath(i32::try_from(pid).ok()?, path.as_mut_ptr().cast(), size) };
+    if len <= 0 {
+        return None;
+    }
+    let end = path.iter().position(|b| *b == 0)?;
+    path.truncate(end);
+    Some(PathBuf::from(OsString::from_vec(path)))
+}
+
+/// Snapshot of the caller's processes for rejecting multi-instance updates.
+pub fn user_pids() -> io::Result<Vec<u32>> {
+    const PROC_UID_ONLY: u32 = 4;
+    let mut pids = vec![0_u32; 65536];
+    let bytes = i32::try_from(size_of_val(pids.as_slice())).map_err(io::Error::other)?;
+    // SAFETY: the pid array holds exactly bytes writable bytes.
+    let n = unsafe {
+        libc::proc_listpids(
+            PROC_UID_ONLY,
+            current_uid(),
+            pids.as_mut_ptr().cast(),
+            bytes,
+        )
+    };
+    if n <= 0 || n >= bytes {
+        return Err(io::Error::other("cannot enumerate micwm instances"));
+    }
+    pids.truncate(usize::try_from(n).map_err(io::Error::other)? / size_of::<u32>());
+    Ok(pids)
+}
+
 /// The parent of a process, or `None` when the process does not exist or cannot be
 /// read.
 #[must_use]
@@ -289,5 +384,19 @@ mod tests {
         (&a).read_exact(&mut byte).unwrap();
         drop(b);
         assert!(peer_closed(&a));
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    #[test]
+    fn update_peer_is_reported_by_the_kernel() -> anyhow::Result<()> {
+        let (client, _peer) = UnixStream::pair()?;
+        let pid = std::process::id();
+        anyhow::ensure!(peer_pid(&client)? == pid);
+        anyhow::ensure!(user_pids()?.contains(&pid));
+        anyhow::ensure!(executable(pid) == Some(std::env::current_exe()?.canonicalize()?));
+        Ok(())
     }
 }

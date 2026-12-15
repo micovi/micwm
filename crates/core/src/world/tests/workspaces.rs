@@ -171,6 +171,7 @@ fn a_layout_without_an_engine_falls_back_to_bsp() {
     let settings = Settings {
         gaps: 0,
         default_layout: LayoutKind::Niri,
+        ..Settings::default()
     };
     let world = World::new(
         Config {

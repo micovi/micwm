@@ -100,17 +100,21 @@ impl<P: Desktop> Daemon<P> {
 
     /// Writes the arrangement when it changed since the last save. A failure is
     /// logged and tried again after the next change.
-    pub(super) fn save_layout(&mut self) {
+    pub(super) fn save_layout(&mut self) -> bool {
         let Arrangement::Kept(saved) = self.arrangement else {
-            return;
+            return true;
         };
         let now = self.world.revision();
         if saved == Some(now) {
-            return;
+            return true;
         }
         match self.layout.save(&self.world.snapshot()) {
             Ok(()) => self.arrangement = Arrangement::Kept(Some(now)),
-            Err(error) => log::warn(&format!("cannot save the layout: {error:#}")),
+            Err(error) => {
+                log::warn(&format!("cannot save the layout: {error:#}"));
+                return false;
+            }
         }
+        true
     }
 }

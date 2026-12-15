@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use micwm_core::target::is_name;
-use micwm_core::{Command, DEFAULT_MODE, KeyChord, LayoutKind, Rule};
+use micwm_core::{Command, DEFAULT_MODE, KeyChord, LayoutKind, Rule, UpdateCheck};
 use mlua::{Lua, MultiValue, Table, Value};
 
 use crate::context::{Context, caller_line};
@@ -13,7 +13,7 @@ use crate::value::Reader;
 
 /// The name `require` accepts.
 const MODULE: &str = "micwm";
-const SET_FIELDS: &[&str] = &["gaps", "default_layout"];
+const SET_FIELDS: &[&str] = &["gaps", "default_layout", "update_check"];
 const RULE_FIELDS: &[&str] = &["app", "float", "workspace"];
 const MODE_NAME: &str = "a mode name (one word without `:`, not `focused`, no leading `#`)";
 const WORKSPACE_NAME: &str =
@@ -70,6 +70,13 @@ fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
             let expected = "a whole number from 0 to 4294967295";
             settings.gaps = u32::try_from(number)
                 .map_err(|_| reader.invalid(&what, &number.to_string(), expected))?;
+        } else if field == "update_check" {
+            let text = reader.string(&value, &what)?;
+            settings.update_check = match text.as_str() {
+                "daily" => UpdateCheck::Daily,
+                "manual" => UpdateCheck::Manual,
+                other => return Err(reader.invalid(&what, other, "\"daily\" or \"manual\"")),
+            };
         } else {
             let text = reader.string(&value, &what)?;
             settings.default_layout = text

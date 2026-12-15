@@ -92,6 +92,17 @@ const UNWIRED: Seams<'static> = Seams {
 };
 
 #[test]
+fn update_error_is_one_json_line_and_bad_usage_is_two() -> anyhow::Result<()> {
+    let (code, out, err) = run_offline("update install --json", UNWIRED);
+    anyhow::ensure!(code == EXIT_FAILURE);
+    anyhow::ensure!(out.lines().count() == 1);
+    anyhow::ensure!(micwm_ipc::decode::<Response>(&out)?.into_result().is_err());
+    anyhow::ensure!(err.contains("official micwm.app"));
+    anyhow::ensure!(run_offline("update beta", UNWIRED).0 == EXIT_USAGE);
+    Ok(())
+}
+
+#[test]
 fn help_and_version_need_no_daemon() {
     let (code, out, err) = run_offline("--help", UNWIRED);
     assert_eq!((code, err.as_str()), (0, ""));

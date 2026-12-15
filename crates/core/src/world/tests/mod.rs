@@ -25,6 +25,7 @@ fn config() -> Config {
         settings: Settings {
             gaps: 0,
             default_layout: LayoutKind::Bsp,
+            ..Settings::default()
         },
         ..Config::default()
     }

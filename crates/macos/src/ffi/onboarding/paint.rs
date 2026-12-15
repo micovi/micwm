@@ -32,6 +32,11 @@ impl Painter {
         }
     }
 
+    /// Appearance of the view being drawn.
+    pub fn is_dark(&self) -> bool {
+        self.dark.get()
+    }
+
     /// The canvas's width.
     #[must_use]
     pub fn width(&self) -> f64 {
@@ -169,7 +174,13 @@ impl Painter {
 
     /// Draws text wrapped and centered in `rect`.
     pub fn text_in(&self, text: &str, rect: Box2, font: Font, role: Role) {
-        let attributes = attributes(font, &self.color(role), true);
+        self.paragraph(text, rect, (font, role), Align::Center);
+    }
+
+    /// Plain wrapped text. Its contents cannot create links or controls.
+    pub fn paragraph(&self, text: &str, rect: Box2, ink: (Font, Role), align: Align) {
+        let (font, role) = ink;
+        let attributes = attributes(font, &self.color(role), align == Align::Center);
         // SAFETY: as in `text`.
         unsafe {
             NSString::from_str(text).drawInRect_withAttributes(ns_rect(rect), Some(&attributes));

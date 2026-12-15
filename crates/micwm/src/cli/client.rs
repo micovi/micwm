@@ -89,6 +89,19 @@ impl Client {
         })
     }
 
+    pub(crate) fn update_peer(&self) -> anyhow::Result<u32> {
+        anyhow::ensure!(
+            crate::sys::peer_uid(&self.writer)? == crate::sys::current_uid(),
+            "another user owns the socket"
+        );
+        Ok(crate::sys::peer_pid(&self.writer)?)
+    }
+
+    pub(crate) fn probe_timeout(&self) -> io::Result<()> {
+        self.writer
+            .set_read_timeout(Some(Duration::from_millis(500)))
+    }
+
     /// Sends a request and waits for its response.
     ///
     /// # Errors

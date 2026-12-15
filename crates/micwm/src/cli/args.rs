@@ -25,6 +25,11 @@ Queries:
   whoami                           the window this command runs in
   events                           print events as they happen
 
+Updates:
+  update check                     look for a newer stable release
+  update install                   verify and install, restarting if running
+  update recover                   restore from a retained update backup
+
 Daemon:
   sync                             reconcile with the windows that exist
   reload                           load init.lua again
@@ -173,6 +178,10 @@ impl Default for RunOptions {
 /// What the user asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// Check for or explicitly install a release.
+    Update(micwm_ipc::UpdateAction),
+    /// Recover from the retained old copy after an interrupted install.
+    Recover,
     /// Print the help text.
     Help,
     /// Print the version.
@@ -269,6 +278,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
 fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
     match words.split_first() {
         Some((&"server", rest)) => parse_server(rest),
+        Some((&"update", rest)) => parse_update(rest),
         Some((&"debug", rest)) => parse_debug(rest),
         Some((&"onboarding", rest)) => parse_onboarding(rest),
         Some((&"service", rest)) => parse_service(rest),
@@ -350,6 +360,20 @@ fn parse_ls(rest: &[&str]) -> Result<Action, UsageError> {
         ["workspaces"] => Ok(Action::Ls(Scope::Workspaces)),
         _ => Err(usage("`ls` takes `windows`, `workspaces`, or nothing")),
     }
+}
+
+fn parse_update(rest: &[&str]) -> Result<Action, UsageError> {
+    use micwm_ipc::UpdateAction;
+    if let ["check"] = rest {
+        return Ok(Action::Update(UpdateAction::Check));
+    }
+    if let ["install"] = rest {
+        return Ok(Action::Update(UpdateAction::Install));
+    }
+    if let ["recover"] = rest {
+        return Ok(Action::Recover);
+    }
+    Err(usage("`update` takes `check`, `install`, or `recover`"))
 }
 
 fn parse_server(rest: &[&str]) -> Result<Action, UsageError> {
@@ -435,6 +459,22 @@ mod tests {
 
     fn error(line: &str) -> String {
         parse_line(line).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn update_grammar() -> anyhow::Result<()> {
+        for (verb, action) in [
+            ("check", micwm_ipc::UpdateAction::Check),
+            ("install", micwm_ipc::UpdateAction::Install),
+        ] {
+            let got = parse_line(&format!("update {verb} --json"))?;
+            anyhow::ensure!(got.action == Action::Update(action));
+            anyhow::ensure!(got.format == Format::Json);
+        }
+        anyhow::ensure!(parse_line("update install --force").is_err());
+        anyhow::ensure!(parse_line("update").is_err());
+        anyhow::ensure!(parse_line("update check now").is_err());
+        Ok(())
     }
 
     #[test]
