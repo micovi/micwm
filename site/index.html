@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>micwm — A small tiling window manager for macOS</title>
+  <meta name="description" content="Meet micwm, a small tiling window manager for macOS written in Rust. Try its keyboard shortcuts in an interactive desktop preview.">
+  <link rel="icon" href="tile.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="release.js"></script>
+  <script defer src="page.js"></script>
+  <script defer src="dusk.js"></script>
+</head>
+<body>
+<main>
+  <section id="home">
+    <img class="view" src="meadow.webp" alt="" fetchpriority="high">
+    <header>
+      <a class="brand" href="#home"><img src="tile.svg" width="30" alt="">micwm</a>
+      <nav>
+        <a href="docs.html">Docs</a>
+        <a class="source" href="https://github.com/micovi/micwm">GitHub ↗</a>
+        <button id="audio" aria-label="Ambient sound" title="Ambient sound" aria-pressed="false">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M1 9h4V7h2V5h2V3h3v18H9v-2H7v-2H5v-2H1z"/>
+            <path class="mute" d="M15 8h2v2h2V8h2v2h-2v3h2v2h-2v-2h-2v2h-2v-2h2v-3h-2z"/>
+            <path class="sound" d="M15 8h2v2h2v4h-2v2h-2v-2h2v-4h-2zm4-4h2v3h2v10h-2v3h-2v-3h2V7h-2z"/>
+          </svg>
+        </button>
+      </nav>
+    </header>
+    <div class="intro">
+      <h1 aria-label="micwm">
+        <svg viewBox="0 0 48 11" fill="currentColor" aria-hidden="true">
+          <defs><path id="m" d="M0 3h2v1h1V3h2v1h1V3h4v1h1v7H8.5V5.25H7V11H4.25V5.25H2.5V11H0z"/></defs>
+          <g id="mic">
+            <use href="#m"/>
+            <path d="M13 0h3v2h-3zm0 3h3v8h-3zm6 0h5v1h1v2h-3V5h-2v4h2V8h3v2h-1v1h-5v-1h-1V9h-1V5h1V4h1z"/>
+          </g>
+          <path d="M26 3h2.5v5H30V4.5h2V8h1.5V3H36v6h-1v2h-3V9.5h-2V11h-3V9h-1z"/>
+          <use href="#m" x="37"/>
+        </svg>
+        <i></i><i></i><i></i>
+      </h1>
+      <p>A small tiling window manager for macOS.</p>
+      <div class="hero-actions">
+        <a class="cta" href="#setup">
+          <span data-before-dmg>Install micwm</span><template data-dmg>Download micwm</template>
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path id="download-icon" d="M8 0h2v8h2V6h2V4h2v4h-2v2h-2v2h-2v2H8v-2H6v-2H4V8H2V4h2v2h2v2h2zM0 16h18v2H0z"/></svg>
+        </a>
+        <a class="learn-more" href="#story">
+          <span>Learn more</span>
+          <svg width="14" height="6" viewBox="0 0 14 6" fill="currentColor" aria-hidden="true"><use href="#arrow"/></svg>
+        </a>
+      </div>
+    </div>
+    <div class="birds" aria-hidden="true"><b></b><b></b><b></b></div>
+    <a class="down" href="#story" aria-label="Read the story"><svg width="28" height="24" viewBox="0 0 14 12" fill="currentColor"><path id="arrow" d="M0 0h3v2h2v2h4V2h2V0h3v2h-2v2h-2v2H4V4H2V2H0z"/><use href="#arrow" y="6"/></svg></a>
+  </section>
+  <section id="story">
+    <article>
+      <img src="tile.svg" width="40" alt="">
+      <h2>In Romanian,<br>
+        <em><span class="sr-only">mic</span><svg viewBox="0 0 26 13" aria-hidden="true">
+          <use href="#mic" x="1" y="2" fill="#163875"/>
+          <use href="#mic" x=".7" y="1.5" fill="#1048aa"/>
+          <use href="#mic" x=".4" y=".9" fill="#0563c8"/>
+          <use href="#mic" fill="#66d0ff"/>
+          <use href="#mic" y=".32" fill="#078cf0"/>
+        </svg></em> means small.</h2>
+      <p>
+        <span>That’s the whole idea behind micwm.</span>
+        <span>Open a window and the others make room.</span>
+        <span>Move between them with a few keys.</span>
+        <span>Keep the rest of your Mac just as you like it.</span>
+      </p>
+    </article>
+    <div class="islands" role="group" aria-label="What micwm needs">
+      <svg class="route" viewBox="0 0 1200 250" aria-hidden="true">
+        <path d="M225 175 C380 190 424 60 568 111 M632 111 C776 60 820 190 975 175"/>
+        <defs><g id="waypoint">
+          <path fill="#ed901d" d="M-3-15h6v8h4v4h6v6H7v4H3v8h-6V7h-4V3h-6v-6h6v-4h4z"/>
+          <path fill="#ffda38" d="M-3-15h6v8h4v4h6v3H3v5h-6V0h-10v-3h6v-4h4z"/>
+          <path fill="#fffdf1" d="M-3-6h4v5h-4z"/>
+        </g></defs>
+        <use href="#waypoint" x="400" y="129"/>
+        <use href="#waypoint" x="800" y="129"/>
+      </svg>
+      <details>
+        <summary>
+          <span class="island" aria-hidden="true"></span>
+          <span class="label">One Rust binary.</span>
+        </summary>
+        <p>The window manager and its command-line tools ship in the same executable.</p>
+      </details>
+      <details>
+        <summary>
+          <span class="island" aria-hidden="true"></span>
+          <span class="label">One Lua file for your shortcuts.</span>
+        </summary>
+        <p>Edit <code>init.lua</code>, then run <code>micwm reload</code> to use your new shortcuts.</p>
+      </details>
+      <details>
+        <summary>
+          <span class="island" aria-hidden="true"></span>
+          <span class="label">Just the Accessibility permission.</span>
+        </summary>
+        <p>Accessibility lets micwm move and resize windows. System Integrity Protection stays on.</p>
+      </details>
+    </div>
+    <div id="play">
+      <div>
+        <small>Interactive preview</small>
+        <h2>Room to focus.</h2>
+        <p>Pick a window and try a shortcut. Drag the divider to give it more room.</p>
+        <div class="actions">
+          <button id="zoom">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8V2h6m4 0h6v6m0 4v6h-6m-4 0H2v-6"/></svg>
+            <span>Zoom</span> <kbd>⌥ F</kbd>
+          </button>
+          <button id="focus-next">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 3h16v14H2zM9 3v14m0-7h9"/><path fill="currentColor" d="M11 5h5v3h-5z"/></svg>
+            <span>Move focus</span> <kbd>⌥ L</kbd>
+          </button>
+          <button id="swap">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h15l-4-4m5 12H3l4 4"/></svg>
+            <span>Swap windows</span> <kbd>⌥ ⇧ L</kbd>
+          </button>
+        </div>
+        <a class="config-link" href="docs.html#configuration">
+          Explore all configuration options in Docs
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M9 2h2v2h2v2h2v4h-2v2h-2v2H9v-2h1v-2h2V9H0V7h12V6h-2V4H9z"/></svg>
+        </a>
+        <span id="feedback" aria-live="polite" class="sr-only"></span>
+      </div>
+      <div class="desktop">
+        <button class="window" data-slot="0" aria-pressed="true"><span>Lake.webp</span><img src="lake.webp" loading="lazy" alt="A canoe on a mountain lake"></button>
+        <button class="window" data-slot="1"><span>Notes</span><strong>Sunday</strong>Walk to the lake<br>Pack a picnic</button>
+        <button class="window terminal" data-slot="2"><span>Terminal</span><code>~ $ micwm -V<br>micwm <bdi data-version>0.1.0</bdi><br>~ $ ▮</code></button>
+        <div id="divider" role="separator" aria-label="Resize windows" aria-orientation="vertical"
+          tabindex="0" aria-valuenow="50" aria-valuemin="35" aria-valuemax="65"></div>
+      </div>
+    </div>
+  </section>
+  <section id="setup" aria-labelledby="setup-title">
+    <div class="night-install">
+      <h2 id="setup-title"><img src="start-small.svg" width="474" height="72" alt="Start small."></h2>
+      <template data-dmg>
+        <button class="install-demo" type="button" aria-label="Play the installation demo and download micwm" aria-describedby="install-hint">
+          <img class="app-icon" src="micwm.png" width="96" height="96" alt="" draggable="false">
+          <svg class="star-trail" viewBox="0 0 180 56" fill="none" aria-hidden="true">
+            <path d="M6 38Q85 -11 169 35" stroke="#ffe8ab" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round"/>
+            <path fill="#ffe8ab" d="M163 24h4v4h3v4h3v4h2v4h-19v-4h11v-4h-2v-4h-2z"/>
+            <use href="#waypoint" transform="translate(88 14) scale(.74)"/>
+          </svg>
+          <img class="folder" src="applications.svg" width="96" height="96" alt="" draggable="false">
+        </button>
+        <p id="install-hint" role="status">Drag micwm to Applications or tap to download.</p>
+        <a class="cta" data-download>Download micwm <span class="release-number">v<span data-version></span></span>
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><use href="#download-icon"/></svg>
+        </a>
+        <p class="install-links">Apple Silicon <span>·</span> <a href="docs.html#install-from-dmg">Install guide</a> <span>·</span> <a href="docs.html#build-from-source">Intel Macs</a></p>
+      </template>
+      <div class="source-install" data-before-dmg>
+        <p>To <a href="docs.html#getting-started">install from source</a>, you’ll need Rust 1.98+ and access to the private repository. Run these commands from the micwm folder.</p>
+        <div class="commands"><button id="copy" aria-live="polite">Copy commands</button><code>scripts/bundle.sh &amp;&amp;
+scripts/install.sh --yes</code></div>
+        <p class="note">micwm starts now and at every login. <a href="docs.html#first-run">Follow Setup</a> to grant Accessibility and try your first shortcut.</p>
+      </div>
+    </div>
+    <canvas id="dusk" width="836" height="470" aria-hidden="true"></canvas>
+    <footer>
+      <a href="#home">Back to daylight ↑</a>
+      <a class="credit" href="https://heylola.ro/" aria-label="Made with love at heylola.ro">
+        Made with
+        <svg viewBox="0 0 13 11" aria-hidden="true">
+          <path fill="#ff685b" d="M1 1h1V0h3v1h1v1h1V1h1V0h3v1h1v1h1v3h-1v1h-1v1h-1v1H9v1H8v1H7v1H6v-1H5V9H4V8H3V7H2V6H1V5H0V2h1z"/>
+          <path fill="#ffc5a5" d="M2 2h2v1H3v1H2z"/>
+        </svg>
+        at heylola.ro
+      </a>
+      <button id="night-audio" aria-label="Ambient sound" aria-pressed="false">
+        <span class="meter" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span>
+        <span class="sound-state">Sound off</span>
+      </button>
+    </footer>
+  </section>
+</main>
+</body>
+</html>

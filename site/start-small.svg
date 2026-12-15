@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 79 12">
+  <defs>
+    <path id="t" d="M1 1h2v2h3v2H3v3h3v2H2V9H1V5H0V3h1z"/>
+    <path id="a" fill-rule="evenodd" d="M1 3h5v1h1v6H1V9H0V7h1V6h4V5H1zm1 4.5v1h3v-1z"/>
+    <g id="title">
+      <path d="M1 0h6v1h1v2H6V2H2v2h5v1h1v4H7v1H1V9H0V7h2v1h4V6H1V5H0V1h1z"/>
+      <use href="#t" x="9"/>
+      <use href="#a" x="16"/>
+      <path d="M24 3h2v1h1V3h3v2h-3v1h-1v4h-2z"/>
+      <use href="#t" x="31"/>
+      <path d="M43 3h6v1.5h-5V6h4v.5h1V9h-1v1h-6V8.5h5v-1h-4V7h-1V4h1z"/>
+      <path d="M50 3h5v1h1V3h3v1h1v6h-2V5h-2v5h-2V5h-2v5h-2z"/>
+      <use href="#a" x="61"/>
+      <path d="M69 0h2v10h-2zm4 0h2v10h-2zm4 8h2v2h-2z"/>
+    </g>
+  </defs>
+  <use href="#title" y="2" fill="#9d5038"/>
+  <use href="#title" y="1" fill="#ffb951"/>
+  <use href="#title" fill="#fff5cf"/>
+</svg>

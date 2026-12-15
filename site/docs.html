@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>micwm Docs — Getting started and Lua configuration</title>
+  <meta name="description" content="Install micwm on your Mac, grant Accessibility, and customize gaps, keyboard shortcuts, modes, workspaces and app rules with init.lua.">
+  <link rel="icon" href="tile.svg">
+  <link rel="stylesheet" href="docs.css">
+  <script defer src="release.js"></script>
+  <script defer src="docs.js"></script>
+</head>
+<body>
+<a class="skip" href="#getting-started">Skip to content</a>
+<header>
+  <div class="bar">
+    <div class="identity">
+      <a class="brand" href="index.html"><img src="tile.svg" width="27" alt="">micwm</a>
+      <a href="#getting-started">Docs</a>
+    </div>
+    <button id="search" aria-haspopup="dialog" aria-label="Search docs" hidden>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <span>Search docs</span><kbd>⌘ K</kbd>
+    </button>
+    <div class="site-links">
+      <a href="index.html">Home</a>
+      <a class="github" href="https://github.com/micovi/micwm">GitHub ↗</a>
+    </div>
+    <button id="menu" aria-expanded="false" aria-controls="topics">Contents</button>
+  </div>
+</header>
+<div class="layout">
+  <nav id="topics" aria-label="Documentation">
+    <h2>Start here</h2>
+    <a href="#getting-started">Getting started</a>
+    <a href="#first-run">First run</a>
+    <h2>Lua configuration</h2>
+    <a href="#configuration">Your init.lua</a>
+    <a href="#settings">Gaps &amp; layout</a>
+    <a href="#bindings">Key bindings</a>
+    <a href="#modes">Modes</a>
+    <a href="#workspaces">Workspaces</a>
+    <a href="#rules">App rules</a>
+    <h2>Reference</h2>
+    <a href="#shortcuts">Default shortcuts</a>
+    <a href="#commands">Window commands</a>
+    <a href="#cli">Command line</a>
+    <a href="#environment">Paths &amp; environment</a>
+    <a href="#autostart">Start at login</a>
+    <a href="#troubleshooting">Troubleshooting</a>
+  </nav>
+
+  <main>
+    <section id="getting-started">
+      <div class="opening">
+        <div>
+          <h1>Getting started</h1>
+          <p>Install micwm on your Mac, try your first shortcut, then make the layout your own.</p>
+        </div>
+        <div class="book" aria-hidden="true"></div>
+      </div>
+      <p data-before-dmg>The Apple Silicon DMG is still in development. For now, you can build micwm from the <a href="https://github.com/micovi/micwm">private repository</a> if you have access, or try the <a href="index.html#play">interactive playground</a> in your browser.</p>
+      <template data-dmg>
+        <h2 class="subheading" id="install-from-dmg">Install from the DMG</h2>
+        <p><a data-download>Download micwm for Apple Silicon</a>. The disk image is signed and notarized. On an Intel Mac, <a href="#build-from-source">build from source</a> instead.</p>
+        <ol>
+          <li>Open <code data-dmg-file></code> in Downloads.</li>
+          <li>Drag <strong>micwm</strong> onto the <strong>Applications</strong> folder in the disk image.</li>
+          <li>Open <strong>micwm</strong> from Applications. It starts the window manager and opens <a href="#first-run">Setup</a>.</li>
+        </ol>
+        <p>If you open micwm from the disk image, accept the offer to move it to Applications. To run it automatically when you sign in, choose <a href="#autostart">Start at login</a> in Setup.</p>
+      </template>
+      <h2 class="subheading" id="build-from-source">Build from source</h2>
+      <p>You’ll need Git and Rust 1.98 or later on an Apple Silicon or Intel Mac. micwm supports one display. Already have the source? Open the micwm folder in Terminal and skip to <a href="#install-the-app">installation</a>.</p>
+      <pre><code>git clone https://github.com/micovi/micwm.git
+cd micwm</code></pre>
+      <h2 class="subheading" id="install-the-app">Install your build</h2>
+      <p>Run both commands from the repository root. The first builds <code>dist/micwm.app</code>. The second installs it in <code>~/Applications</code>, replacing any previous copy there. micwm starts immediately and <a href="#autostart">at every login</a>.</p>
+      <pre><code>scripts/bundle.sh &amp;&amp;
+scripts/install.sh --yes</code></pre>
+      <p>On a fresh install, <a href="#first-run">Setup</a> opens automatically. Already running micwm? Jump to <a href="#configuration">your Lua config</a>.</p>
+    </section>
+
+    <section id="first-run">
+      <h2>First run</h2>
+      <h3>1. Grant Accessibility</h3>
+      <p>In Setup, click <strong>Open System Settings</strong>. Under <strong>Privacy &amp; Security → Accessibility</strong>, turn on <strong>micwm</strong>. On macOS 27, look for <strong>Device Control and Data Access</strong>. If micwm is missing, use <strong>Show in Finder</strong> in Setup to locate your copy of <code>micwm.app</code>, then add it with <strong>+</strong>.</p>
+      <p>Once you grant access, micwm can move your windows. The permission check in Setup turns green.</p>
+      <h3>2. Review your shortcuts</h3>
+      <p>Setup shows your current keys. Keep the <a href="#shortcuts">defaults</a> without creating a file, or click <strong>Create from defaults</strong> on the last screen to save an editable copy at <code>~/.config/micwm/init.lua</code>. If the file exists, <strong>Reveal</strong> shows it in Finder.</p>
+      <h3>3. Zoom a window</h3>
+      <p>Open two windows and let micwm tile them. Press <kbd>Option</kbd> + <kbd>F</kbd> to zoom the focused window. Press it again to return to the split. To stop tiling, choose <strong>Quit micwm</strong> from the menu bar.</p>
+      <h3 id="use-the-command-line">Use the command line</h3>
+      <p>The app includes a <a href="#cli">command-line client</a>. To use <code>micwm</code> in this terminal, add the app’s executable directory to your <code>PATH</code> and check that the server is running.</p>
+      <template data-dmg>
+        <p>For the DMG installed in <code>/Applications</code>, use this path.</p>
+        <pre><code>export PATH="/Applications/micwm.app/Contents/MacOS:$PATH"
+micwm server status</code></pre>
+        <p>For the source installer in <code>~/Applications</code>, use this path.</p>
+      </template>
+      <pre><code>export PATH="$HOME/Applications/micwm.app/Contents/MacOS:$PATH"
+micwm server status</code></pre>
+      <p>For new terminals, add only the <code>export</code> line to <code>~/.zshrc</code> if you use zsh. Run <code>micwm onboarding</code> to reopen Setup at any time.</p>
+    </section>
+
+    <section id="configuration">
+      <h2>Your init.lua</h2>
+      <p>micwm reads one Lua 5.4 file at startup and on <code>micwm reload</code>. Use <strong>Open Config</strong> in the micwm menu bar item to open the active file. If it’s missing, micwm creates it with the default shortcuts.</p>
+      <p>The usual path is <code>~/.config/micwm/init.lua</code>. To start from the <a href="https://github.com/micovi/micwm/blob/main/crates/config/default_init.lua">built-in configuration</a> without the menu bar, run this from the repository root. The <code>-n</code> flag keeps an existing file intact. If you use custom paths, check the <a href="#environment">environment variables</a> first.</p>
+      <pre><code>mkdir -p ~/.config/micwm
+cp -n examples/init.lua ~/.config/micwm/init.lua</code></pre>
+      <h3>Make your first change</h3>
+      <p>Append this example to the default file. It increases the gap around windows and binds Option + N to focus the next window.</p>
+      <pre class="lua"><code>local m = require("micwm")
+
+m.set { gaps = 12 }
+m.bind("alt-n", "focus next")</code></pre>
+      <p>Save and choose <strong>Reload Config</strong> from the menu bar. If you’ve <a href="#use-the-command-line">set up the CLI</a>, you can also reload and check for errors in Terminal.</p>
+      <pre><code>micwm reload
+micwm server status</code></pre>
+      <p><strong>A custom file replaces the built-in bindings.</strong> If you save only the three lines above, Option + N will be your only shortcut. Settings you omit still start at their defaults. Each Lua example below includes its own <code>require</code> so it also works on its own.</p>
+      <h3>How loading works</h3>
+      <ul>
+        <li>With no file, micwm uses the <a href="#shortcuts">built-in defaults</a>.</li>
+        <li>On a startup error, it uses those defaults and reports the error in <code>micwm server status</code>.</li>
+        <li>On a failed reload, the last working config stays active. Fix the reported line and reload again.</li>
+      </ul>
+      <p>Four functions make up the module. <a href="#settings"><code>m.set</code></a> changes settings, <a href="#bindings"><code>m.bind</code></a> assigns shortcuts, <a href="#modes"><code>m.mode</code></a> groups shortcuts and <a href="#rules"><code>m.rule</code></a> handles apps. Unknown fields and incorrect types are errors.</p>
+      <h3>Lua limits</h3>
+      <p>The file runs once per load. You can use loops, functions, the base library, <code>table</code>, <code>string</code>, <code>math</code> and <code>utf8</code>. Only <code>require("micwm")</code> is available. The sandbox excludes <code>os</code>, <code>io</code>, <code>debug</code>, <code>package</code>, <code>coroutine</code>, <code>dofile</code> and <code>loadfile</code>. It accepts source text only and rejects <code>__gc</code> finalizers. Each load is limited to 64 MiB and 50 million Lua instructions.</p>
+    </section>
+
+    <section id="settings">
+      <h2>Gaps &amp; layout</h2>
+      <p>Pass a table to <code>m.set</code>. You can call it more than once. Each call updates only the fields you give it.</p>
+      <div class="gap-demo" hidden>
+        <div class="tiles" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div>
+          <label for="gaps">Preview gaps <output for="gaps">8 pt</output></label>
+          <input type="range" min="0" max="32" value="8" id="gaps">
+          <button type="button" id="reset-gaps">Reset to 8 pt</button>
+        </div>
+      </div>
+      <pre class="lua"><code>local m = require("micwm")
+m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></pre>
+      <dl>
+        <dt><code>gaps</code> · integer</dt>
+        <dd>Space in points between tiles and around the usable screen edge. Defaults to <strong>8</strong>. Use <code>0</code> for no gaps. The preview shows 0–32 points. Lua accepts integers from 0 to 4,294,967,295.</dd>
+        <dt><code>default_layout</code> · string</dt>
+        <dd>Layout for new workspaces. The default <code>"bsp"</code> splits the available space into two rectangles at each step. Only BSP is implemented. The parser accepts <code>"niri"</code>, but a workspace created with it falls back to BSP. The command <code>layout niri</code> returns an error.</dd>
+      </dl>
+    </section>
+
+    <section id="bindings">
+      <h2>Key bindings</h2>
+      <p>Use <code>m.bind(key, command)</code>. Put modifiers first, followed by one key, joined with hyphens. The command is the text after <code>micwm</code> in a <a href="#commands">window command</a>. Shell commands, queries and server operations cannot be bound.</p>
+      <pre class="lua"><code>local m = require("micwm")
+m.bind("alt-left", "focus left")
+m.bind("alt-shift-left", "move left")
+m.bind("ctrl-alt-return", "split right")</code></pre>
+      <p>Key names ignore case. Modifier order doesn’t matter. A modifier cannot be repeated. Assign a chord only once per mode, including aliases. Edit an existing binding to change it.</p>
+      <table>
+        <thead><tr><th>Modifier</th><th>Accepted names</th></tr></thead>
+        <tbody>
+          <tr><td>⌥ Option</td><td><code>alt</code>, <code>opt</code>, <code>option</code></td></tr>
+          <tr><td>⌘ Command</td><td><code>cmd</code>, <code>command</code>, <code>super</code></td></tr>
+          <tr><td>⌃ Control</td><td><code>ctrl</code>, <code>control</code></td></tr>
+          <tr><td>⇧ Shift</td><td><code>shift</code></td></tr>
+        </tbody>
+      </table>
+      <h3>Key names</h3>
+      <p>Use letters <code>a</code>–<code>z</code>, digits <code>0</code>–<code>9</code>, function keys <code>f1</code>–<code>f20</code>, or one of these names.</p>
+      <dl class="key-list">
+        <dt>Editing</dt><dd>escape return tab space backspace delete</dd>
+        <dt>Navigation</dt><dd>left right up down home end pageup pagedown</dd>
+        <dt>Punctuation</dt><dd>minus equal comma period slash backslash semicolon quote leftbracket rightbracket backtick</dd>
+      </dl>
+      <p>Registered shortcuts are global while their mode is active. Other apps stop receiving them. If macOS or another app already owns one, check <code>micwm server status</code> and choose a different chord.</p>
+    </section>
+
+    <section id="modes">
+      <h2>Modes</h2>
+      <p>Bindings outside a mode belong to <code>default</code>. Use <code>m.mode(name, function)</code> to give the same keys different jobs. This example turns Option + G into a temporary navigation mode.</p>
+      <pre class="lua"><code>local m = require("micwm")
+m.bind("alt-g", "mode navigate")
+
+m.mode("navigate", function()
+  m.bind("n", "focus next")
+  m.bind("p", "focus prev")
+  m.bind("escape", "mode default")
+end)</code></pre>
+      <p>After Option + G, the plain N and P keys move focus instead of typing. Escape returns to normal typing because the example explicitly binds it. Always include a way out. From a terminal, <code>micwm mode default</code> also returns to the default mode.</p>
+      <p>A mode can be referenced before its definition, but it must exist by the end of the file. Modes cannot be nested. Names follow the <a href="#workspaces">workspace naming rules</a>. The menu bar shows the current mode when it differs from <code>default</code>.</p>
+    </section>
+
+    <section id="workspaces">
+      <h2>Workspaces</h2>
+      <p>micwm starts with workspace <code>1</code> and creates others by name. Its workspaces are separate from macOS Spaces. The menu bar lists numbered workspaces first, then names. Empty workspaces appear only while visible.</p>
+      <pre class="lua"><code>local m = require("micwm")
+m.bind("alt-w", "workspace web")
+m.bind("alt-shift-w", "move-to-workspace web --follow")
+m.bind("alt-b", "workspace back")</code></pre>
+      <p>Option + W shows <code>web</code>. Hold Shift too to send the focused window there and follow it. Omit <code>--follow</code> to stay behind. Option + B returns to the previous workspace in this example.</p>
+      <p>Use one nonempty word with no whitespace or colon. Don’t start with <code>#</code> or use the reserved name <code>focused</code>. Avoid <code>back</code> for workspaces because <code>workspace back</code> always means the previous one.</p>
+      <p>Windows on hidden workspaces are parked at the bottom-right of the usable screen. A one-pixel sliver can remain visible. Stop the daemon normally to bring parked windows back.</p>
+    </section>
+
+    <section id="rules">
+      <h2>App rules</h2>
+      <p>Use <code>m.rule</code> to choose where new windows appear. Run <code>micwm debug windows</code> and look in the <code>APP</code> column for the bundle ID.</p>
+      <pre class="lua"><code>local m = require("micwm")
+m.rule { app = "com.apple.finder", float = true }
+m.rule { app = "com.spotify.client", workspace = "music" }
+m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pre>
+      <dl>
+        <dt><code>app</code> · required string</dt><dd>Exact, nonempty bundle ID. Matching ignores ASCII case. A title or wildcard won’t match a bundle ID.</dd>
+        <dt><code>float</code> · optional boolean</dt><dd><code>true</code> floats the window. <code>false</code> tiles it. Omit the field to keep its classification. Ignored windows stay ignored.</dd>
+        <dt><code>workspace</code> · optional string</dt><dd>Send the window to a named workspace, creating it if needed. By default, new windows join the visible workspace.</dd>
+      </dl>
+      <p>Rules run in file order when a window first appears. Later matches override only the fields they specify. Reloading does not reassign existing tiled or floating windows. Use <code>micwm float</code> or <code>micwm move-to-workspace web</code> to change the focused one.</p>
+    </section>
+
+    <section id="shortcuts">
+      <h2>Default shortcuts</h2>
+      <p>These are active when no custom file exists. In the config, <code>alt</code> means Option (⌥) and <code>shift</code> means Shift (⇧). For directions, H goes left, J down, K up and L right.</p>
+      <table>
+        <thead><tr><th>Press</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>⌥ H / J / K / L</td><td>Focus a neighbor</td></tr>
+          <tr><td>⌥ ⇧ H / J / K / L</td><td>Move a tile in that direction</td></tr>
+          <tr><td>⌥ 1–9</td><td>Show a workspace</td></tr>
+          <tr><td>⌥ ⇧ 1–9</td><td>Send the window to a workspace</td></tr>
+          <tr><td>⌥ Tab</td><td>Return to the previous workspace</td></tr>
+          <tr><td>⌥ F</td><td>Zoom or restore the focused tile</td></tr>
+          <tr><td>⌥ ⇧ Space</td><td>Toggle floating</td></tr>
+          <tr><td>⌥ ⇧ R</td><td>Retile the visible workspace</td></tr>
+          <tr><td>⌥ R</td><td>Enter resize mode</td></tr>
+          <tr><td>H / J / K / L</td><td>In resize mode, adjust by 5%</td></tr>
+          <tr><td>Escape</td><td>Leave resize mode</td></tr>
+        </tbody>
+      </table>
+      <p>Option + Tab leaves the macOS Command + Tab app switcher alone. If your terminal or editor needs Option + Tab, change or remove that binding in <code>init.lua</code>.</p>
+    </section>
+
+    <section id="commands">
+      <h2>Window commands</h2>
+      <p>In a terminal, prefix each command with <code>micwm</code>. Inside <code>m.bind</code>, use the command alone. Replace <code>direction</code> with <code>left</code>, <code>down</code>, <code>up</code> or <code>right</code>.</p>
+      <dl class="reference">
+        <dt><code>focus direction</code> · <code>focus next</code> · <code>focus prev</code> · <code>focus target</code></dt>
+        <dd>Focus the nearest window in a direction, cycle through layout order with wraparound, or focus a specific window.</dd>
+        <dt><code>move direction</code></dt><dd>Move the focused tile in that direction within its layout.</dd>
+        <dt><code>swap target</code></dt><dd>Exchange the focused tile with another tiled window.</dd>
+        <dt><code>resize direction percent</code></dt><dd>Move an edge by a percentage of the parent split. Give a nonzero integer between −100 and 100 without a percent sign. For example, <code>resize left 5</code>.</dd>
+        <dt><code>split direction</code></dt><dd>Choose which side of the focused tile receives the next new window.</dd>
+        <dt><code>zoom</code></dt><dd>Show the focused tile alone without changing the layout. Repeat to restore. Moving focus ends zoom.</dd>
+        <dt><code>float</code></dt><dd>Switch the focused window between floating and tiled.</dd>
+        <dt><code>retile</code></dt><dd>Return manually moved tiles to their places and clear learned sizes on the visible workspace.</dd>
+        <dt><code>close</code></dt><dd>Ask the focused window to close.</dd>
+        <dt><code>workspace name</code> · <code>workspace back</code></dt><dd>Show or create a workspace, or go back to the last one.</dd>
+        <dt><code>move-to-workspace name [--follow]</code></dt><dd>Send the focused window to a workspace. Add <code>--follow</code> to go with it.</dd>
+        <dt><code>layout bsp</code></dt><dd>Choose binary splitting for the visible workspace. BSP is the only supported engine.</dd>
+        <dt><code>mode name</code></dt><dd>Activate a declared binding mode or return with <code>mode default</code>.</dd>
+      </dl>
+      <h3>How to target a window</h3>
+      <p><code>focused</code> means the current window or visible workspace. Use an ID from <code>micwm ls</code>, such as <code>window:5121</code> or <code>workspace:2</code>. A workspace ID can differ from its name.</p>
+      <p>For windows, use a bundle ID, its final component (like <code>finder</code>), or an exact single-word title. If several windows match, use an ID. A position such as <code>#2</code> counts from one, in tile order followed by floating windows. Workspace positions use creation order. Quote the hash in a shell.</p>
+      <pre><code>micwm ls windows
+micwm inspect focused
+micwm focus '#2'
+micwm swap finder</code></pre>
+    </section>
+
+    <section id="cli">
+      <h2>Command line</h2>
+      <p>First, <a href="#use-the-command-line">add micwm to your PATH</a>. The same executable runs the window manager and its command-line client.</p>
+      <p>Run <code>micwm --help</code> for local help or <code>micwm --version</code> for the installed version. Short forms are <code>-h</code> and <code>-V</code>. Add <code>--json</code> for machine-readable daemon responses. Errors go to standard error with exit code 1.</p>
+      <h3>Inspect and monitor</h3>
+      <dl class="reference">
+        <dt><code>micwm ls [windows|workspaces]</code></dt><dd>List both sets by default, or select one.</dd>
+        <dt><code>micwm inspect target</code></dt><dd>Show details for a window or workspace.</dd>
+        <dt><code>micwm whoami</code></dt><dd>Identify the window containing your current shell.</dd>
+        <dt><code>micwm events [--json]</code></dt><dd>Stream one event per line. Control + C closes the stream.</dd>
+        <dt><code>micwm debug windows</code></dt><dd>List window classifications without starting the daemon.</dd>
+        <dt><code>micwm debug dump-window [--pid PID]</code></dt><dd>Dump the frontmost app’s focused window, or the focused window of a specific process. Useful for investigating misclassified windows.</dd>
+      </dl>
+      <h3>Manage the daemon</h3>
+      <dl class="reference">
+        <dt><code>micwm server run</code></dt><dd>Stop the background server first. A foreground run uses your terminal’s Accessibility permission. <code>--dry-run</code> logs proposed changes without moving windows, registering shortcuts or prompting for access. <code>--no-hotkeys</code> allows real changes through the CLI only. <code>-v</code> or <code>--verbose</code> logs every input and effect.</dd>
+        <dt><code>micwm server start</code></dt><dd>Start in the background through the installed LaunchAgent, or as a detached process if there is no agent.</dd>
+        <dt><code>micwm server status</code></dt><dd>Check permissions, hotkeys and config errors. Add <code>-v</code> or <code>--verbose</code> for recent Accessibility failures.</dd>
+        <dt><code>micwm server stop</code></dt><dd>Restore parked windows, save the layout and exit.</dd>
+        <dt><code>micwm sync</code></dt><dd>Request a fresh scan of the screen and windows. Allow up to two seconds for the list to update.</dd>
+        <dt><code>micwm reload</code></dt><dd>Read the current Lua file again.</dd>
+        <dt><code>micwm onboarding [--here]</code></dt><dd>Open the setup window in the app when possible. Use <code>--here</code> to check permissions in this process.</dd>
+      </dl>
+    </section>
+
+    <section id="environment">
+      <h2>Paths &amp; environment</h2>
+      <p>Set overrides before starting the daemon. A LaunchAgent does not automatically inherit variables from your shell.</p>
+      <dl class="reference">
+        <dt><code>MICWM_CONFIG</code></dt><dd>Full path to your Lua file. Overrides <code>$XDG_CONFIG_HOME/micwm/init.lua</code>, which defaults to <code>~/.config/micwm/init.lua</code>.</dd>
+        <dt><code>MICWM_STATE</code></dt><dd>Full path to the recovery file. Overrides <code>$XDG_STATE_HOME/micwm/state.json</code>, normally <code>~/.local/state/micwm/state.json</code>. Both XDG paths must be absolute to take effect.</dd>
+        <dt><code>MICWM_SOCKET</code></dt><dd>Path to the Unix socket. Use the same value in the daemon and the client. The default is <code>micwm-&lt;uid&gt;.sock</code> in the per-user temporary directory reported by <code>getconf DARWIN_USER_TEMP_DIR</code>.</dd>
+        <dt><code>MICWM_SIGN_IDENTITY</code></dt><dd>Code signing identity for <code>scripts/bundle.sh</code>. This affects builds only.</dd>
+      </dl>
+      <h3>Saved state</h3>
+      <p><code>state.json</code> stores positions for crash recovery. Beside it, <code>layout.json</code> remembers workspaces, tiling, floating windows and the visible workspace. Windows that still have the same ID, process and app can return to their old places. Restarted apps create new windows.</p>
+      <p>A dry run uses <code>state.json.dry-run</code> and <code>layout.json.dry-run</code> by default. Give each separate instance its own state directory and socket. Run only one instance that moves windows.</p>
+      <p>The <code>onboarded</code> file beside the state file records that setup has closed. Remove just that marker to show the setup again at the next eligible start.</p>
+    </section>
+
+    <section id="autostart">
+      <h2>Start at login</h2>
+      <template data-dmg>
+        <p>With the DMG, starting at login is optional. Click <strong>Start at login</strong> in Setup or run <code>micwm service install</code> after <a href="#use-the-command-line">setting up the CLI</a>. To revisit Setup, run <code>micwm onboarding</code>.</p>
+      </template>
+      <p>The <a href="#install-the-app">source installer</a> registers <code>~/Library/LaunchAgents/dev.micovi.micwm.plist</code>. macOS starts micwm immediately, at every login and after a crash. Running <code>scripts/install.sh</code> without <code>--yes</code> previews the installation plan.</p>
+      <p>Choose <strong>Quit micwm</strong> from the menu bar or run <code>micwm server stop</code> to stop until the next login. Run <code>micwm server start</code> to bring it back sooner.</p>
+      <h3>Turn off automatic startup</h3>
+      <template data-dmg>
+        <p>For a DMG installation, run <code>micwm service uninstall</code> to remove the login service.</p>
+      </template>
+      <p>For a source build, preview the change with <code>scripts/uninstall.sh</code> from the repository root. Run <code>scripts/uninstall.sh --yes</code> to stop micwm and remove the LaunchAgent. The app, config, logs and saved layout stay on disk.</p>
+      <h3>Keep Accessibility across rebuilds</h3>
+      <p>The default ad hoc signature changes with every build, so you may have to grant access again. For a stable signature, use <code>security find-identity -v -p codesigning</code> to find a signing identity. Replace the quoted name below and run these commands from the repository root.</p>
+      <pre><code>MICWM_SIGN_IDENTITY="Your signing identity" scripts/bundle.sh &amp;&amp;
+scripts/install.sh --yes</code></pre>
+    </section>
+
+    <section id="troubleshooting">
+      <h2>Troubleshooting</h2>
+      <h3>A window disappeared</h3>
+      <p>Run <code>micwm server stop</code> or press Control + C in the foreground daemon. If it crashed, restart with <code>micwm server run --no-hotkeys</code> to recover saved frames, then stop it normally. If necessary, choose <strong>Window → Move &amp; Resize → Fill</strong> or <strong>Window → Zoom</strong> in the affected app.</p>
+      <h3>A key does nothing</h3>
+      <p>Check <code>micwm server status</code> for registration conflicts. Check the mode in the menu bar, then run <code>micwm mode default</code> if needed. A custom file needs explicit bindings for the shortcuts you want to keep.</p>
+      <h3>A window overlaps another</h3>
+      <p>Try <code>micwm retile</code> after moving a tile manually. A fixed-size app can refuse the requested size. Minimized and native fullscreen windows leave the layout until restored. On extra displays parked windows may remain visible. Use one display for this preview.</p>
+      <h3>Find a failure</h3>
+      <pre><code>micwm server status -v
+tail -f ~/Library/Logs/micwm/micwm.log</code></pre>
+      <p>The log file belongs to background launches. A foreground daemon writes to the terminal. If a config change fails, check the reported file and line before reloading.</p>
+    </section>
+    <footer><a href="#getting-started">Back to top ↑</a><a href="index.html">Return to micwm</a></footer>
+  </main>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="search-line">
+    <input id="query" type="search" aria-label="Search docs" placeholder="Search commands, keys, settings…" autocomplete="off">
+    <button id="close" aria-label="Close search">Esc</button>
+  </div>
+  <div id="results"></div>
+  <span id="count" role="status" class="sr-only"></span>
+</dialog>
+</body>
+</html>
