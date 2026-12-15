@@ -131,7 +131,10 @@ fn errors_carry_the_offending_text() {
             "move-to-workspace --stay 2",
             ParseError::UnexpectedArgument(name("--stay")),
         ),
-        ("workspace back 2", ParseError::UnexpectedArgument(name("2"))),
+        (
+            "workspace back 2",
+            ParseError::UnexpectedArgument(name("2")),
+        ),
         ("layout", missing("layout", "`bsp` or `niri`")),
         ("layout grid", ParseError::InvalidLayout(name("grid"))),
         ("mode", missing("mode", "a name")),
