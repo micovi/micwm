@@ -62,7 +62,13 @@ PLIST
 plutil -lint "$staging/Contents/Info.plist" >/dev/null
 
 identity="${MICWM_SIGN_IDENTITY:--}"
-codesign --force --sign "$identity" --identifier "$BUNDLE_ID" "$staging"
+if [[ "$identity" == "-" ]]; then
+	codesign --force --sign - --identifier "$BUNDLE_ID" "$staging"
+else
+	# Notarization needs the hardened runtime and a secure timestamp.
+	codesign --force --sign "$identity" --identifier "$BUNDLE_ID" \
+		--options runtime --timestamp "$staging"
+fi
 codesign --verify --strict "$staging"
 
 if [[ -e "$app" ]]; then
