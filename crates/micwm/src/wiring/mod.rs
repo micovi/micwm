@@ -211,7 +211,11 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         .platform_inputs()
         .context("starting the input thread")?;
     let backend = Backend::start(platform_inputs, waker).context("starting the backend")?;
-    report_permission(backend.trusted(), options.writes);
+    let trusted = backend.trusted();
+    // The setup window asks for the permission itself, on its button.
+    if !crate::onboarding::first_run(&paths, config.path(), options.writes, trusted) {
+        report_permission(trusted, options.writes);
+    }
     let hotkeys = hotkey_sink(options, &sender);
     let after_stop = Rc::new(Cell::new(AfterStop::Exit));
     let menu_bar = match MenuBarItem::new() {
