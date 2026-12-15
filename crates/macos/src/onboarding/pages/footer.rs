@@ -57,7 +57,7 @@ pub fn footer_bar(
 }
 
 fn dots(p: &Painter, step: Step) {
-    let center = p.height() - style::FOOTER_INSET - style::BUTTON.1 / 2.0;
+    let center = p.height() - style::FOOTER_INSET - f64::midpoint(style::BUTTON.1, style::LEDGE);
     let mut x = style::INSET;
     for each in Step::ALL {
         let active = each == step;
@@ -66,10 +66,14 @@ fn dots(p: &Painter, step: Step) {
         } else {
             style::DOT
         };
-        let role = if active { Role::Label } else { Role::Tertiary };
+        let role = if active {
+            Role::Accent
+        } else {
+            Role::Quaternary
+        };
         p.fill(
-            rect(x, center - style::DOT / 2.0, width, style::DOT),
-            style::DOT / 2.0,
+            rect(x, (center - style::DOT / 2.0).round(), width, style::DOT),
+            0.0,
             role,
         );
         x += width + style::DOT_GAP;

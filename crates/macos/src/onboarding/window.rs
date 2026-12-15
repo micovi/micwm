@@ -10,7 +10,7 @@ use objc2_app_kit::NSWindow;
 
 use crate::error::Error;
 use crate::ffi::ax;
-use crate::ffi::onboarding::{self as native, Canvas, CloseWatch, Ticker};
+use crate::ffi::onboarding::{self as native, Canvas, CloseWatch, Role, Ticker};
 use crate::onboarding::flow::{Copied, Event, State, Step, animates, count_down, footer};
 use crate::onboarding::pages::{self, Dispatch, rect};
 use crate::onboarding::style;
@@ -92,6 +92,9 @@ impl Onboarding {
         let (window, background) = native::new_window(mtm, (style::WIDTH, style::HEIGHT));
         let root = Canvas::new(mtm, rect(0.0, 0.0, style::WIDTH, style::HEIGHT));
         background.addSubview(&root);
+        root.on_draw(|p| {
+            p.fill(rect(0.0, 0.0, p.width(), p.height()), 0.0, Role::Paper);
+        });
         let state = Rc::new(State {
             config: Cell::new(content.config),
             content,
