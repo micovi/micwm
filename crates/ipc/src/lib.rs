@@ -1,8 +1,9 @@
 //! The wire protocol between the micwm daemon and its clients.
 //!
-//! A client connects to the Unix socket at [`socket_path`], writes one [`Request`] as
-//! a line of JSON, and reads one [`Response`] line. After [`Request::Events`] the
-//! daemon keeps the connection open and writes one [`Event`] per line.
+//! A client connects to the Unix socket at [`socket_path_in`], in the directory
+//! [`runtime_dir`] picks, writes one [`Request`] as a line of JSON, and reads one
+//! [`Response`] line. After [`Request::Events`] the daemon keeps the connection open
+//! and writes one [`Event`] per line.
 //!
 //! ```
 //! use micwm_ipc::{Outcome, Reply, Request, Response, decode, encode};
@@ -33,5 +34,5 @@ pub use crate::codec::{
 };
 pub use crate::event::{Event, EventKind};
 pub use crate::message::{ErrorKind, ErrorReply, Listing, Outcome, Reply, Request, Response};
-pub use crate::socket::{socket_path, socket_path_in};
+pub use crate::socket::{runtime_dir, socket_path_in};
 pub use crate::view::{Frame, Layout, StatusView, WindowState, WindowView, WorkspaceView};

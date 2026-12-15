@@ -62,11 +62,15 @@ fn path_from(value: Option<OsString>) -> Option<PathBuf> {
 
 impl ServerPaths {
     /// The socket of the current user: the path in `MICWM_SOCKET` when set, otherwise
-    /// [`micwm_ipc::socket_path`]. The daemon and the client both use this.
+    /// `micwm-<uid>.sock` in the per-user temporary directory the system reports
+    /// ([`micwm_ipc::runtime_dir`]). The daemon and the client both use this, and they
+    /// agree also when one was started by launchd and the other in a shell.
     #[must_use]
     pub fn socket_for_current_user() -> PathBuf {
-        path_from(std::env::var_os(SOCKET_ENV))
-            .unwrap_or_else(|| micwm_ipc::socket_path(sys::current_uid()))
+        path_from(std::env::var_os(SOCKET_ENV)).unwrap_or_else(|| {
+            let dir = micwm_ipc::runtime_dir(sys::user_temp_dir(), std::env::var_os("TMPDIR"));
+            micwm_ipc::socket_path_in(&dir, sys::current_uid())
+        })
     }
 
     /// The paths of the current user: the socket from

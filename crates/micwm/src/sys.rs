@@ -4,11 +4,14 @@
     reason = "libc has no safe wrappers; each block states why it is sound"
 )]
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The real user ID of this process.
@@ -16,6 +19,30 @@ use std::sync::atomic::{AtomicI32, Ordering};
 pub fn current_uid() -> u32 {
     // SAFETY: getuid takes no arguments and cannot fail.
     unsafe { libc::getuid() }
+}
+
+/// The per-user temporary directory, as `confstr(_CS_DARWIN_USER_TEMP_DIR)` reports
+/// it (the system creates it when needed). It is what a login shell has in `TMPDIR`,
+/// but unlike `TMPDIR` it does not depend on how the process was started. `None` when
+/// the system does not answer.
+#[must_use]
+pub fn user_temp_dir() -> Option<PathBuf> {
+    let mut buffer = vec![0_u8; usize::try_from(libc::PATH_MAX).unwrap_or(1024)];
+    // SAFETY: the buffer is writable for its full length, which is the length passed;
+    // `confstr` writes at most that many bytes, NUL included.
+    let needed = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+        )
+    };
+    // `needed` counts the NUL; 0 is an error, more than the buffer a truncated answer.
+    if needed <= 1 || needed > buffer.len() {
+        return None;
+    }
+    buffer.truncate(needed - 1);
+    Some(PathBuf::from(OsString::from_vec(buffer)))
 }
 
 /// The effective user ID of the process at the other end of a socket.
@@ -205,6 +232,13 @@ mod tests {
         assert!(first < 86_400 + 2, "{first}");
         let next = local_seconds_of_day(now + 1);
         assert!(next == first + 1 || next == 0, "{first} then {next}");
+    }
+
+    #[test]
+    fn the_user_temp_dir_is_an_existing_absolute_directory() {
+        let dir = user_temp_dir().unwrap();
+        assert!(dir.is_absolute(), "{}", dir.display());
+        assert!(dir.is_dir(), "{}", dir.display());
     }
 
     #[test]

@@ -9,14 +9,19 @@ pub fn socket_path_in(dir: &Path, uid: u32) -> PathBuf {
     dir.join(format!("micwm-{uid}.sock"))
 }
 
-/// The socket path for a user: `$TMPDIR/micwm-<uid>.sock`, with `/tmp` when `TMPDIR` is
-/// unset or empty. On macOS `TMPDIR` is a per-user directory.
+/// The directory the socket goes in, from what the caller found out:
+///
+/// 1. `user_temp_dir`, the per-user temporary directory macOS reports through
+///    `confstr(_CS_DARWIN_USER_TEMP_DIR)`. It does not depend on the environment, so a
+///    daemon started by launchd and a client in a shell agree on it.
+/// 2. `tmpdir`, the value of `TMPDIR`, when the system did not answer. In a login
+///    shell on macOS this is the same directory.
+/// 3. `/tmp` when neither is known or both are empty.
 #[must_use]
-pub fn socket_path(uid: u32) -> PathBuf {
-    socket_path_in(&runtime_dir(std::env::var_os("TMPDIR")), uid)
-}
-
-fn runtime_dir(tmpdir: Option<OsString>) -> PathBuf {
+pub fn runtime_dir(user_temp_dir: Option<PathBuf>, tmpdir: Option<OsString>) -> PathBuf {
+    if let Some(dir) = user_temp_dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        return dir;
+    }
     match tmpdir {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
         Some(_) | None => PathBuf::from("/tmp"),
@@ -34,17 +39,27 @@ mod tests {
     }
 
     #[test]
-    fn runtime_dir_falls_back_to_tmp() {
+    fn the_system_s_answer_wins_over_tmpdir() {
+        let system = Some(PathBuf::from("/var/folders/ab/T/"));
         assert_eq!(
-            runtime_dir(Some(OsString::from("/x/y"))),
-            PathBuf::from("/x/y")
+            runtime_dir(system.clone(), Some(OsString::from("/elsewhere"))),
+            PathBuf::from("/var/folders/ab/T/")
         );
-        assert_eq!(runtime_dir(Some(OsString::new())), PathBuf::from("/tmp"));
-        assert_eq!(runtime_dir(None), PathBuf::from("/tmp"));
+        assert_eq!(runtime_dir(system, None), PathBuf::from("/var/folders/ab/T/"));
     }
 
     #[test]
-    fn default_path_ends_with_the_socket_name() {
-        assert!(socket_path(501).ends_with("micwm-501.sock"));
+    fn without_the_system_s_answer_tmpdir_then_tmp() {
+        for system in [None, Some(PathBuf::new())] {
+            assert_eq!(
+                runtime_dir(system.clone(), Some(OsString::from("/x/y"))),
+                PathBuf::from("/x/y")
+            );
+            assert_eq!(
+                runtime_dir(system.clone(), Some(OsString::new())),
+                PathBuf::from("/tmp")
+            );
+            assert_eq!(runtime_dir(system, None), PathBuf::from("/tmp"));
+        }
     }
 }
