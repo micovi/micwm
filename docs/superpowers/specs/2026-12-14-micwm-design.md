@@ -346,4 +346,6 @@ what was added after the first version. Where they disagree, this section wins.
 
 - Niri engine (milestone 6) and the focus border (milestone 7).
 - A tiled window enlarged with the mouse has that size learned as its minimum until
-  it is made smaller again.
+  it is made smaller again, or until `retile` (`alt-shift-r`) forgets it. A window
+  moved with the mouse stays where it was dropped until `retile` or the next layout
+  change.
