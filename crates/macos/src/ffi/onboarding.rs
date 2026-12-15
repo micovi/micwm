@@ -705,8 +705,15 @@ pub fn copy(text: &str) {
     pasteboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
 }
 
-/// Brings this app to the front.
-pub fn activate_app(mtm: MainThreadMarker) {
+/// Puts the window above every other app's windows and asks for the keyboard focus.
+///
+/// Activation is only a request since macOS 14: the frontmost app (the terminal that
+/// ran `micwm onboarding --here`, or whatever app was in use when the daemon started)
+/// keeps it while the user works there. `orderFrontRegardless` shows the window on top
+/// anyway, so it is never hidden behind other windows.
+pub fn bring_forward(window: &NSWindow, mtm: MainThreadMarker) {
+    window.makeKeyAndOrderFront(None);
+    window.orderFrontRegardless();
     NSApplication::sharedApplication(mtm).activate();
 }
 

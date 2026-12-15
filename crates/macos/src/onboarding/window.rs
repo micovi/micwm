@@ -211,8 +211,7 @@ thread_local! {
 pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
     let mtm = MainThreadMarker::new().ok_or(Error::NotMainThread)?;
     if let Some(open) = OPEN.with(|open| open.borrow().clone()) {
-        open.window.makeKeyAndOrderFront(None);
-        native::activate_app(mtm);
+        native::bring_forward(&open.window, mtm);
         return Ok(());
     }
     let this = Onboarding::new(mtm, content, actions, ax::is_trusted());
@@ -229,9 +228,16 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
         }
     }));
     OPEN.with(|open| *open.borrow_mut() = Some(Rc::clone(&this)));
-    this.window.makeKeyAndOrderFront(None);
     this.window.makeFirstResponder(Some(&this.root));
-    native::activate_app(mtm);
+    native::bring_forward(&this.window, mtm);
+    // Before the app's run loop starts (the daemon, `micwm onboarding --here`) the app
+    // cannot take the focus yet; ask again once the loop runs.
+    let weak = Weak::clone(&this.me);
+    native::soon(move || {
+        if let Some(this) = weak.upgrade() {
+            native::bring_forward(&this.window, mtm);
+        }
+    });
     Ok(())
 }
 
