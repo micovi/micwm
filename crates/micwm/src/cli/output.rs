@@ -1,11 +1,13 @@
 //! Human output: compact aligned text. Everything here builds strings; the caller
 //! writes them.
 
+use std::fmt::Write;
+
 use micwm_ipc::{
     Event, EventKind, Frame, Layout, Listing, StatusView, WindowState, WindowView, WorkspaceView,
 };
 
-use super::args::Scope;
+use super::args::{Detail, Scope};
 
 /// Lays rows out in columns two spaces apart. The last column is not padded, and no
 /// line ends in spaces.
@@ -175,9 +177,10 @@ pub fn workspace(view: &WorkspaceView) -> String {
     ])
 }
 
-/// The daemon's status, a field per line.
+/// The daemon's status, a field per line. With [`Detail::Full`] the recent
+/// Accessibility failures follow, one per line.
 #[must_use]
-pub fn status(view: &StatusView, revision: u64) -> String {
+pub fn status(view: &StatusView, revision: u64, detail: Detail) -> String {
     let accessibility = if view.accessibility {
         "granted"
     } else {
@@ -192,11 +195,22 @@ pub fn status(view: &StatusView, revision: u64) -> String {
         Some(error) => error.clone(),
         None => "ok".to_owned(),
     };
-    let ax_errors = format!(
+    let mut ax_errors = format!(
         "{} timeouts, {} failures",
         view.ax_timeouts, view.ax_failures
     );
-    pairs(&[
+    let kinds = view.ax_recent_failures.len();
+    match detail {
+        Detail::Summary if kinds > 0 => {
+            // Writing to a String cannot fail.
+            let _ = write!(
+                ax_errors,
+                "; {kinds} recent kinds (`micwm server status -v` lists them)"
+            );
+        }
+        Detail::Summary | Detail::Full => {}
+    }
+    let mut text = pairs(&[
         ("pid", view.pid.to_string()),
         ("version", view.version.clone()),
         ("revision", revision.to_string()),
@@ -207,7 +221,26 @@ pub fn status(view: &StatusView, revision: u64) -> String {
         ("config", config),
         ("hotkeys", hotkeys),
         ("ax errors", ax_errors),
-    ])
+    ]);
+    match detail {
+        Detail::Full => text.push_str(&recent_failures(&view.ax_recent_failures)),
+        Detail::Summary => {}
+    }
+    text
+}
+
+/// The recent failures under a heading, or a line saying there are none.
+fn recent_failures(failures: &[String]) -> String {
+    if failures.is_empty() {
+        return "\nno recent Accessibility failures\n".to_owned();
+    }
+    let mut text = String::from("\nrecent Accessibility failures, the latest last:\n");
+    for failure in failures {
+        text.push_str("  ");
+        text.push_str(failure);
+        text.push('\n');
+    }
+    text
 }
 
 /// One event on one line: revision, kind, then the IDs.
@@ -385,7 +418,7 @@ zoomed    window:7
             ax_recent_failures: vec![],
         };
         assert_eq!(
-            status(&view, 42),
+            status(&view, 42, Detail::Summary),
             "\
 pid            812
 version        0.1.0
@@ -403,11 +436,52 @@ ax errors      0 timeouts, 3 failures
         view.dry_run = true;
         view.hotkey_error = Some("not registered: alt-h (in use by another app)".to_owned());
         view.config_error = Some("init.lua:3: unknown command `fcus`".to_owned());
-        let text = status(&view, 42);
+        let text = status(&view, 42, Detail::Summary);
         assert!(text.contains("accessibility  missing (grant it in System Settings"));
         assert!(text.contains("config         error: init.lua:3: unknown command `fcus`\n"));
         assert!(text.contains("dry run        yes\n"));
         assert!(text.contains("hotkeys        not registered: alt-h (in use by another app)\n"));
+        assert!(status(&view, 42, Detail::Full).ends_with("\nno recent Accessibility failures\n"));
+    }
+
+    #[test]
+    fn status_counts_recent_failures_and_lists_them_on_request() {
+        let view = StatusView {
+            pid: 812,
+            version: "0.1.0".to_owned(),
+            mode: "default".to_owned(),
+            accessibility: true,
+            locked: false,
+            config_error: None,
+            hotkey_error: None,
+            dry_run: false,
+            ax_timeouts: 1,
+            ax_failures: 15,
+            ax_recent_failures: vec![
+                "com.example.a: read AXWindows: kAXErrorCannotComplete (-25204) x14".to_owned(),
+                "com.example.b: observe AXWindowCreated: kAXErrorFailure (-25200)".to_owned(),
+            ],
+        };
+        let brief = status(&view, 7, Detail::Summary);
+        assert!(
+            brief.ends_with(
+                "ax errors      1 timeouts, 15 failures; 2 recent kinds \
+                 (`micwm server status -v` lists them)\n"
+            ),
+            "{brief}"
+        );
+        let full = status(&view, 7, Detail::Full);
+        assert!(
+            full.ends_with(
+                "ax errors      1 timeouts, 15 failures
+
+recent Accessibility failures, the latest last:
+  com.example.a: read AXWindows: kAXErrorCannotComplete (-25204) x14
+  com.example.b: observe AXWindowCreated: kAXErrorFailure (-25200)
+"
+            ),
+            "{full}"
+        );
     }
 
     #[test]

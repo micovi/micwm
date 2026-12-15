@@ -13,7 +13,9 @@ Window commands (the same text works in init.lua bindings):
   move left|right|up|down          swap <target>
   resize left|right|up|down <percent>
   zoom | float | close             split left|right|up|down
-  workspace <name>                 move-to-workspace <name>
+  workspace <name>|back            back: the workspace shown before
+  move-to-workspace <name> [--follow]
+                                   --follow: go along with the window
   layout bsp|niri                  mode <name>
 
 Queries:
@@ -31,6 +33,9 @@ Daemon:
   debug dump-window [--pid <pid>]  dump the focused window of the frontmost app,
                                    or of <pid>, as a classification fixture
 
+Options of `server status`:
+  -v, --verbose  also list the recent Accessibility failures
+
 Options of `server run`:
   --dry-run      log frame writes, focus changes, and closes instead of
                  carrying them out; registers no hotkeys
@@ -39,14 +44,21 @@ Options of `server run`:
 
 Targets: focused, window:<id>, workspace:<id>, #<position>, or a name.
 
+Default keys, when ~/.config/micwm/init.lua does not exist: alt-h/j/k/l focus,
+alt-shift-h/j/k/l move, alt-1..9 workspace, alt-shift-1..9 move-to-workspace,
+alt-tab workspace back, alt-f zoom, alt-shift-space float, alt-r mode resize.
+
 Options:
   --json         print the daemon's answer as one line of JSON
   -h, --help     show this help
   -V, --version  show the version
 
 Environment:
-  MICWM_SOCKET   the daemon's socket, instead of $TMPDIR/micwm-<uid>.sock
-  MICWM_STATE    the state file, instead of ~/.local/state/micwm/state.json
+  MICWM_SOCKET   the daemon's socket, instead of micwm-<uid>.sock in the
+                 per-user temp dir (getconf DARWIN_USER_TEMP_DIR)
+  MICWM_STATE    the state file, instead of ~/.local/state/micwm/state.json;
+                 layout.json, the arrangement kept across restarts, sits next
+                 to it
   MICWM_CONFIG   the config file, instead of ~/.config/micwm/init.lua
 ";
 
@@ -59,6 +71,15 @@ pub enum Scope {
     Windows,
     /// Workspaces only.
     Workspaces,
+}
+
+/// How much `server status` shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// Counts only.
+    Summary,
+    /// Also the list of recent failures.
+    Full,
 }
 
 /// How answers are printed.
@@ -143,7 +164,7 @@ pub enum Action {
     /// Run the daemon in this process.
     ServerRun(RunOptions),
     /// Ask the daemon how it is.
-    ServerStatus,
+    ServerStatus(Detail),
     /// Stop the daemon.
     ServerStop,
     /// List every window with its classification, without a daemon.
@@ -209,6 +230,9 @@ fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
     match words.split_first() {
         Some((&"server", rest)) => parse_server(rest),
         Some((&"debug", rest)) => parse_debug(rest),
+        // Its `--follow` belongs to the command text; the daemon rejects other words
+        // that start with `--` there.
+        Some((&"move-to-workspace", _)) => Ok(Action::Command(words.join(" "))),
         Some((first, rest)) => {
             reject_options(words)?;
             parse_plain(first, rest, words)
@@ -266,12 +290,29 @@ fn parse_server(rest: &[&str]) -> Result<Action, UsageError> {
     if let ["run", options @ ..] = rest {
         return parse_run(options).map(Action::ServerRun);
     }
+    if let ["status", options @ ..] = rest {
+        return parse_status(options).map(Action::ServerStatus);
+    }
     reject_options(rest)?;
     match rest {
-        ["status"] => Ok(Action::ServerStatus),
         ["stop"] => Ok(Action::ServerStop),
         _ => Err(usage("`server` takes `run`, `status`, or `stop`")),
     }
+}
+
+fn parse_status(options: &[&str]) -> Result<Detail, UsageError> {
+    let mut detail = Detail::Summary;
+    for option in options {
+        match *option {
+            "--verbose" | "-v" => detail = Detail::Full,
+            other => {
+                return Err(usage(format!(
+                    "`server status` takes `--verbose`, not `{other}`"
+                )));
+            }
+        }
+    }
+    Ok(detail)
 }
 
 fn parse_run(options: &[&str]) -> Result<RunOptions, UsageError> {
@@ -340,6 +381,23 @@ mod tests {
             Action::Command("resize left -5".to_owned())
         );
         assert_eq!(action("zoom"), Action::Command("zoom".to_owned()));
+        assert_eq!(
+            action("workspace back"),
+            Action::Command("workspace back".to_owned())
+        );
+        for line in [
+            "move-to-workspace web --follow",
+            "move-to-workspace --follow web",
+        ] {
+            assert_eq!(action(line), Action::Command(line.to_owned()), "{line}");
+        }
+        assert_eq!(
+            parse_line("move-to-workspace web --follow --json"),
+            Ok(Invocation {
+                action: Action::Command("move-to-workspace web --follow".to_owned()),
+                format: Format::Json,
+            })
+        );
     }
 
     #[test]
@@ -359,7 +417,12 @@ mod tests {
                 "debug dump-window --pid 412",
                 Action::DumpWindow(vec!["--pid".to_owned(), "412".to_owned()]),
             ),
-            ("server status", Action::ServerStatus),
+            ("server status", Action::ServerStatus(Detail::Summary)),
+            ("server status -v", Action::ServerStatus(Detail::Full)),
+            (
+                "server status --verbose",
+                Action::ServerStatus(Detail::Full),
+            ),
             ("server stop", Action::ServerStop),
             ("debug dump-window", Action::DumpWindow(vec![])),
             (
@@ -456,7 +519,14 @@ mod tests {
             ("debug windows all", "`debug windows` takes no arguments"),
             ("debug windows --pid 1", "unknown option `--pid`"),
             ("--dry-run", "unknown option `--dry-run`"),
-            ("server status --dry-run", "unknown option `--dry-run`"),
+            (
+                "server status --dry-run",
+                "`server status` takes `--verbose`, not `--dry-run`",
+            ),
+            (
+                "server status all",
+                "`server status` takes `--verbose`, not `all`",
+            ),
             ("focus left --verbose", "unknown option `--verbose`"),
             (
                 "server run --dry",

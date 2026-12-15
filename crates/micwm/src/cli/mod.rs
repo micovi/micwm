@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use micwm_ipc::{Reply, Request, Response, encode};
 
-use self::args::{Action, Format, Invocation, RunOptions, Scope};
+use self::args::{Action, Detail, Format, Invocation, RunOptions, Scope};
 use self::client::Client;
 use crate::server::ServerPaths;
 
@@ -161,11 +161,18 @@ fn execute(
         Action::Whoami => Request::Whoami { pid: context.pid },
         Action::Sync => Request::Sync,
         Action::Reload => Request::Reload,
-        Action::ServerStatus => Request::Status,
+        Action::ServerStatus(_) => Request::Status,
         Action::ServerStop => Request::Stop,
     };
-    let scope = match &invocation.action {
-        Action::Ls(scope) => *scope,
+    let shape = match &invocation.action {
+        Action::Ls(scope) => Shape {
+            scope: *scope,
+            detail: Detail::Summary,
+        },
+        Action::ServerStatus(detail) => Shape {
+            scope: Scope::All,
+            detail: *detail,
+        },
         Action::Help
         | Action::Version
         | Action::Command(_)
@@ -175,21 +182,32 @@ fn execute(
         | Action::Sync
         | Action::Reload
         | Action::ServerRun(_)
-        | Action::ServerStatus
         | Action::ServerStop
         | Action::DebugWindows
-        | Action::DumpWindow(_) => Scope::All,
+        | Action::DumpWindow(_) => Shape {
+            scope: Scope::All,
+            detail: Detail::Summary,
+        },
     };
     let mut client = Client::connect(&context.socket).map_err(Failure::new)?;
     let response = client.request(&request).map_err(Failure::new)?;
-    report(&response, invocation.format, scope, out)
+    report(&response, invocation.format, shape, out)
+}
+
+/// How much of an answer is printed for people.
+#[derive(Debug, Clone, Copy)]
+struct Shape {
+    /// What `ls` shows.
+    scope: Scope,
+    /// What `server status` shows.
+    detail: Detail,
 }
 
 /// Prints a response and turns an error response into a failure.
 fn report(
     response: &Response,
     format: Format,
-    scope: Scope,
+    shape: Shape,
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let reply = response.clone().into_result();
@@ -197,20 +215,20 @@ fn report(
         Format::Json => print(out, &encode(response).map_err(Failure::new)?)?,
         Format::Human => {
             if let Ok(reply) = &reply {
-                print(out, &render(reply, response.revision, scope))?;
+                print(out, &render(reply, response.revision, shape))?;
             }
         }
     }
     reply.map(|_| ()).map_err(Failure::new)
 }
 
-fn render(reply: &Reply, revision: u64, scope: Scope) -> String {
+fn render(reply: &Reply, revision: u64, shape: Shape) -> String {
     match reply {
         Reply::Done => String::new(),
-        Reply::Listing(listing) => output::listing(listing, scope),
+        Reply::Listing(listing) => output::listing(listing, shape.scope),
         Reply::Window(view) => output::window(view),
         Reply::Workspace(view) => output::workspace(view),
-        Reply::Status(view) => output::status(view, revision),
+        Reply::Status(view) => output::status(view, revision, shape.detail),
     }
 }
 
