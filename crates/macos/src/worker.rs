@@ -15,6 +15,7 @@ use crate::apps::AppInfo;
 use crate::ax_error::{AxError, AxFailure, AxResult};
 use crate::classify::{Fixture, classify};
 use crate::coalesce::WriteQueue;
+use crate::enhanced;
 use crate::ffi::appkit;
 use crate::ffi::ax::{self, Element, Observer, ObserverEvent};
 use crate::ffi::runloop::{RunEnd, WakeSource, run_once};
@@ -146,6 +147,8 @@ struct Worker {
     windows: HashMap<WindowId, Tracked>,
     shared: Arc<Shared>,
     writes: Arc<Mutex<WriteQueue>>,
+    /// Whether the app lets `AXEnhancedUserInterface` be switched off.
+    enhanced: enhanced::Toggle,
 }
 
 extern "C-unwind" fn woke(_info: *mut std::ffi::c_void) {}
@@ -169,6 +172,7 @@ impl Worker {
             windows: HashMap::new(),
             shared,
             writes,
+            enhanced: enhanced::Toggle::default(),
         }
     }
 
@@ -640,9 +644,16 @@ impl Worker {
         if lock(&self.writes).is_empty() {
             return;
         }
-        let enhanced = self.app.boolean(names::ENHANCED_USER_INTERFACE) == Ok(Some(true));
-        if enhanced {
-            self.check(self.app.set_boolean(names::ENHANCED_USER_INTERFACE, false));
+        let reported_on = self.app.boolean(names::ENHANCED_USER_INTERFACE) == Ok(Some(true));
+        let mut restore = false;
+        if enhanced::should_switch_off(self.enhanced, reported_on) {
+            let result = self.app.set_boolean(names::ENHANCED_USER_INTERFACE, false);
+            let outcome = enhanced::switched_off(self.enhanced, result);
+            self.enhanced = outcome.toggle;
+            restore = outcome.restore;
+            if let Some(error) = outcome.failure {
+                self.note(error);
+            }
         }
         loop {
             let next = lock(&self.writes).pop();
@@ -655,7 +666,7 @@ impl Worker {
                 self.drop_pending_writes();
             }
         }
-        if enhanced {
+        if restore {
             self.check(self.app.set_boolean(names::ENHANCED_USER_INTERFACE, true));
         }
     }

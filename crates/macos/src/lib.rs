@@ -79,6 +79,7 @@ pub mod ax_error;
 mod backend;
 pub mod classify;
 pub mod coalesce;
+mod enhanced;
 mod error;
 pub mod failures;
 mod ffi;
