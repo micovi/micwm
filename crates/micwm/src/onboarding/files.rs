@@ -4,13 +4,12 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use micwm_macos::onboarding::Autostart;
+use micwm_macos::onboarding::{Autostart, ConfigFile};
 
 use crate::cli::BUNDLE_ID;
-use crate::cli::args::Writes;
 
 /// The marker's file name, in the state file's directory.
-pub const MARKER: &str = "onboarded";
+const MARKER: &str = "onboarded";
 
 /// Where the marker goes for this state file.
 #[must_use]
@@ -73,41 +72,25 @@ pub fn display_path(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
-/// What the daemon knows at start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FirstRun {
-    /// The marker exists.
-    pub marker: bool,
-    /// The Accessibility permission is there.
-    pub trusted: bool,
-    /// The config file exists.
-    pub config: bool,
-    /// A real run or a dry run.
-    pub writes: Writes,
+/// Whether the daemon opens the window at start: once, and only when the permission or
+/// the config is missing.
+#[must_use]
+pub fn should_show(marker: bool, trusted: bool, config: ConfigFile) -> bool {
+    let missing = !trusted
+        || match config {
+            ConfigFile::Present => false,
+            ConfigFile::Missing => true,
+        };
+    !marker && missing
 }
 
-/// Whether the daemon opens the window at start.
-#[must_use]
-pub fn should_show(state: FirstRun) -> bool {
-    let missing = !state.trusted || !state.config;
-    match state.writes {
-        Writes::Real => !state.marker && missing,
-        Writes::DryRun => false,
-    }
-}
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("micwm-onb-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::TempDir;
 
     #[test]
     fn the_marker_sits_next_to_the_state_file() {
@@ -119,7 +102,8 @@ mod tests {
 
     #[test]
     fn create_config_writes_the_defaults_once() {
-        let dir = scratch("create");
+        let temp = TempDir::new();
+        let dir = temp.path();
         let path = dir.join("micwm/init.lua");
         create_config(&path).unwrap();
         assert_eq!(
@@ -130,43 +114,42 @@ mod tests {
         let error = create_config(&path).unwrap_err();
         assert!(error.contains("already exists"), "{error}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "-- mine");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn create_config_reports_a_write_error() {
-        let dir = scratch("blocked");
+        let temp = TempDir::new();
+        let dir = temp.path();
         fs::write(dir.join("micwm"), "a file where the directory should be").unwrap();
         let error = create_config(&dir.join("micwm/init.lua")).unwrap_err();
         assert!(error.starts_with("cannot create"), "{error}");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn write_marker_creates_the_directory() {
-        let dir = scratch("marker");
+        let temp = TempDir::new();
+        let dir = temp.path();
         let path = dir.join("state/onboarded");
         write_marker(&path).unwrap();
         assert!(path.exists());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn write_marker_reports_a_write_error() {
-        let dir = scratch("marker-blocked");
+        let temp = TempDir::new();
+        let dir = temp.path();
         fs::write(dir.join("state"), "a file").unwrap();
         assert!(write_marker(&dir.join("state/onboarded")).is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn autostart_is_the_agent_plist() {
-        let dir = scratch("agent");
-        assert_eq!(autostart(&dir), Autostart::Missing);
+        let temp = TempDir::new();
+        let dir = temp.path();
+        assert_eq!(autostart(dir), Autostart::Missing);
         fs::create_dir_all(dir.join("Library/LaunchAgents")).unwrap();
         fs::write(dir.join("Library/LaunchAgents/dev.micovi.micwm.plist"), "").unwrap();
-        assert_eq!(autostart(&dir), Autostart::Installed);
-        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(autostart(dir), Autostart::Installed);
     }
 
     #[test]
@@ -186,17 +169,14 @@ mod tests {
     fn the_daemon_shows_it_once_and_only_when_something_is_missing() {
         for marker in [false, true] {
             for trusted in [false, true] {
-                for config in [false, true] {
-                    for writes in [Writes::Real, Writes::DryRun] {
-                        let expected = !marker && writes == Writes::Real && (!trusted || !config);
-                        let state = FirstRun {
-                            marker,
-                            trusted,
-                            config,
-                            writes,
-                        };
-                        assert_eq!(should_show(state), expected, "{state:?}");
-                    }
+                for config in [ConfigFile::Present, ConfigFile::Missing] {
+                    let missing = !trusted || config == ConfigFile::Missing;
+                    let expected = !marker && missing;
+                    assert_eq!(
+                        should_show(marker, trusted, config),
+                        expected,
+                        "{marker} {trusted} {config:?}"
+                    );
                 }
             }
         }

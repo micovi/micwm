@@ -1,9 +1,9 @@
 //! The first-run window: content from the config and the files, and the three ways
 //! to open it. The window itself is [`micwm_macos::onboarding`].
 
-pub mod files;
+pub(crate) mod files;
 pub mod keys;
-pub mod launch;
+pub(crate) mod launch;
 
 use std::ffi::OsString;
 use std::io;
@@ -19,6 +19,29 @@ use crate::cli::args::{Place, Writes};
 use crate::log;
 use crate::server::ServerPaths;
 use crate::wiring::config::FileConfig;
+
+/// What the process knows about where it runs, read once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Env {
+    /// The home directory (`HOME`).
+    pub home: Option<PathBuf>,
+    /// This executable.
+    pub exe: PathBuf,
+    /// The bundle identifier Launch Services or the terminal set
+    /// (`__CFBundleIdentifier`).
+    pub launched: Option<OsString>,
+}
+
+impl Env {
+    /// The environment of this process.
+    pub(crate) fn current() -> Self {
+        Self {
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            exe: std::env::current_exe().unwrap_or_default(),
+            launched: std::env::var_os("__CFBundleIdentifier"),
+        }
+    }
+}
 
 /// The key rows and the line under them, from what loading the config gave.
 fn keys_from(
@@ -43,31 +66,29 @@ fn keys_from(
 }
 
 /// Builds the window's content from the config file and the environment.
-#[must_use]
-pub fn content(config_path: &Path) -> Content {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let exe = std::env::current_exe().unwrap_or_default();
-    let launched = std::env::var_os("__CFBundleIdentifier");
-    let shown = files::display_path(config_path, home.as_deref());
+pub(crate) fn content(env: &Env, config_path: &Path) -> Content {
+    let shown = files::display_path(config_path, env.home.as_deref());
     let loaded = micwm_config::load(config_path);
+    let config = match &loaded {
+        Err(error) if error.is_not_found() => ConfigFile::Missing,
+        Err(_) | Ok(_) => ConfigFile::Present,
+    };
     let names_from = loaded
         .clone()
         .unwrap_or_else(|_| micwm_config::default_config());
     let (keys, keys_note) = keys_from(loaded, &shown);
-    let config = if config_path.exists() {
-        ConfigFile::Present
-    } else {
-        ConfigFile::Missing
-    };
     Content {
-        checker: launch::checker(&exe, launched.as_deref()),
+        checker: launch::checker(&env.exe, env.launched.as_deref()),
         workspaces: keys::menu_bar_names(&names_from),
         keys,
         keys_note,
         config_path: config_path.to_owned(),
         config_display: shown,
         config,
-        autostart: home.as_deref().map_or(Autostart::Missing, files::autostart),
+        autostart: env
+            .home
+            .as_deref()
+            .map_or(Autostart::Missing, files::autostart),
     }
 }
 
@@ -89,43 +110,66 @@ fn actions(config_path: PathBuf, marker: Option<PathBuf>, after: Box<dyn Fn()>) 
     }
 }
 
-/// The marker of the current user's state directory, when it can be found.
+/// The marker of the current user's state directory. When that directory cannot be
+/// found the window still works; it shows again at the next start.
 fn current_marker() -> Option<PathBuf> {
-    ServerPaths::for_current_user()
-        .ok()
-        .map(|paths| files::marker_path(&paths.state))
+    match ServerPaths::for_current_user() {
+        Ok(paths) => Some(files::marker_path(&paths.state)),
+        Err(error) => {
+            log::warn(&format!(
+                "cannot find the state directory: {error:#}; \
+                 the setup window shows again at the next start"
+            ));
+            None
+        }
+    }
+}
+
+/// Opens the window; `after` runs when it closes.
+fn show(
+    env: &Env,
+    config_path: &Path,
+    marker: Option<PathBuf>,
+    after: Box<dyn Fn()>,
+) -> Result<(), String> {
+    let called = actions(config_path.to_owned(), marker, after);
+    window::show(content(env, config_path), called).map_err(|error| error.to_string())
 }
 
 /// Opens the window in this process (the menu's "Setup..."). Call on the main thread
 /// while the app's run loop runs.
 pub fn open() {
     let config = FileConfig::from_env();
-    let path = config.path();
-    let shown = window::show(
-        content(path),
-        actions(path.to_owned(), current_marker(), Box::new(|| {})),
+    let shown = show(
+        &Env::current(),
+        config.path(),
+        current_marker(),
+        Box::new(|| {}),
     );
     if let Err(error) = shown {
         log::warn(&format!("cannot open the setup window: {error}"));
     }
 }
 
-/// At daemon start: opens the window when [`files::should_show`] says so. Returns
-/// whether it did, so the caller skips the system prompt.
+/// At daemon start: opens the window once, when the permission or the config is
+/// missing and the run is not a dry run. Returns whether it did, so the caller skips
+/// the system prompt.
 #[must_use]
 pub fn first_run(paths: &ServerPaths, config_path: &Path, writes: Writes, trusted: bool) -> bool {
+    match writes {
+        Writes::DryRun => return false,
+        Writes::Real => {}
+    }
     let marker = files::marker_path(&paths.state);
-    let state = files::FirstRun {
-        marker: marker.exists(),
-        trusted,
-        config: config_path.exists(),
-        writes,
+    let config = if config_path.exists() {
+        ConfigFile::Present
+    } else {
+        ConfigFile::Missing
     };
-    if !files::should_show(state) {
+    if !files::should_show(marker.exists(), trusted, config) {
         return false;
     }
-    let called = actions(config_path.to_owned(), Some(marker), Box::new(|| {}));
-    match window::show(content(config_path), called) {
+    match show(&Env::current(), config_path, Some(marker), Box::new(|| {})) {
         Ok(()) => {
             log::info("first start: showing the setup window");
             true
@@ -144,11 +188,9 @@ pub fn first_run(paths: &ServerPaths, config_path: &Path, writes: Writes, truste
 ///
 /// When the window cannot be shown here either.
 pub fn run_command(place: Place) -> Result<String, String> {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let launched = std::env::var_os("__CFBundleIdentifier");
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let env = Env::current();
     let launch = match place {
-        Place::Auto => launch::plan(&exe, launched.as_deref(), home.as_deref(), Path::exists),
+        Place::Auto => launch::plan(&env, Path::exists),
         Place::Here => launch::Launch::Here,
     };
     if let launch::Launch::Open(app) = launch {
@@ -157,7 +199,7 @@ pub fn run_command(place: Place) -> Result<String, String> {
             Err(reason) => log::warn(&reason),
         }
     }
-    run_here()?;
+    run_here(&env)?;
     Ok(String::new())
 }
 
@@ -185,26 +227,24 @@ fn open_app(
 }
 
 /// Shows the window in this process and runs the app until it closes.
-fn run_here() -> Result<(), String> {
+fn run_here(env: &Env) -> Result<(), String> {
     let main_loop = MainLoop::new().map_err(|error| error.to_string())?;
     let waker = main_loop.waker();
     let config = FileConfig::from_env();
-    let path = config.path();
     let stop: Box<dyn Fn()> = Box::new(move || waker.stop());
-    window::show(
-        content(path),
-        actions(path.to_owned(), current_marker(), stop),
-    )
-    .map_err(|error| error.to_string())?;
+    show(env, config.path(), current_marker(), stop)?;
     main_loop.run(|| {});
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::cell::Cell;
+    use std::fs;
+    use std::rc::Rc;
 
     use super::*;
+    use crate::testing::TempDir;
 
     #[test]
     fn a_config_error_falls_back_to_the_defaults_and_says_where() {
@@ -226,7 +266,7 @@ mod tests {
 
     #[test]
     fn open_reports_success_a_bad_status_and_a_spawn_error() {
-        use std::os::unix::process::ExitStatusExt;
+        use std::os::unix::process::ExitStatusExt as _;
 
         let app = Path::new("/A/micwm.app");
         let ok = open_app(app, |_| Ok(ExitStatus::from_raw(0)));
@@ -242,5 +282,78 @@ mod tests {
     fn a_good_file_names_where_it_was_read() {
         let (_, note) = keys_from(Ok(micwm_config::default_config()), "~/x/init.lua");
         assert_eq!(note, "Read from ~/x/init.lua");
+    }
+
+    fn env_at(home: &Path) -> Env {
+        Env {
+            home: Some(home.to_owned()),
+            exe: PathBuf::from("/r/target/release/micwm"),
+            launched: None,
+        }
+    }
+
+    #[test]
+    fn content_reflects_the_config_file_and_the_agent() {
+        let temp = TempDir::new();
+        let home = temp.path();
+        let env = env_at(home);
+        let config = home.join(".config/micwm/init.lua");
+
+        let before = content(&env, &config);
+        assert_eq!(before.config, ConfigFile::Missing);
+        assert_eq!(before.autostart, Autostart::Missing);
+        assert_eq!(before.config_display, "~/.config/micwm/init.lua");
+        assert_eq!(before.keys_note, "Built-in defaults; no init.lua yet");
+
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, micwm_config::DEFAULT_INIT_LUA).unwrap();
+        fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        fs::write(home.join("Library/LaunchAgents/dev.micovi.micwm.plist"), "").unwrap();
+
+        let after = content(&env, &config);
+        assert_eq!(after.config, ConfigFile::Present);
+        assert_eq!(after.autostart, Autostart::Installed);
+        assert_eq!(after.keys_note, "Read from ~/.config/micwm/init.lua");
+    }
+
+    #[test]
+    fn a_broken_config_file_is_present() {
+        let temp = TempDir::new();
+        let config = temp.path().join("init.lua");
+        fs::write(&config, "this is not lua").unwrap();
+        assert_eq!(
+            content(&env_at(temp.path()), &config).config,
+            ConfigFile::Present
+        );
+    }
+
+    #[test]
+    fn closing_runs_the_callback_also_when_the_marker_cannot_be_written() {
+        let temp = TempDir::new();
+        fs::write(temp.path().join("state"), "a file").unwrap();
+        let marker = temp.path().join("state/onboarded");
+        let ran = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&ran);
+        let called = actions(
+            temp.path().join("init.lua"),
+            Some(marker.clone()),
+            Box::new(move || flag.set(true)),
+        );
+        (called.closed)();
+        assert!(ran.get());
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn closing_writes_the_marker() {
+        let temp = TempDir::new();
+        let marker = temp.path().join("state/onboarded");
+        let called = actions(
+            temp.path().join("init.lua"),
+            Some(marker.clone()),
+            Box::new(|| {}),
+        );
+        (called.closed)();
+        assert!(marker.exists());
     }
 }
