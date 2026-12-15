@@ -9,7 +9,7 @@ use micwm_core::{NativeState, Pid, PlatformError, Rect, WindowId, WindowKind};
 
 use crate::apps::should_manage;
 use crate::ax_error::{AxError, AxResult};
-use crate::backend::screen_rect;
+use crate::backend::{screen_frame_rect, screen_rect};
 use crate::classify::{AxAttributes, BUILTIN_EXCEPTIONS, classify};
 use crate::failures::{self, FailureLog, FailureRecord};
 use crate::ffi::appkit;
@@ -96,6 +96,16 @@ fn record<T>(
 /// [`PlatformError::Failed`] off the main thread or without a screen.
 pub fn screen() -> Result<Rect, PlatformError> {
     screen_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+}
+
+/// The full frame of the primary screen, menu bar and Dock included, in Accessibility
+/// coordinates. Needs no permission.
+///
+/// # Errors
+///
+/// [`PlatformError::Failed`] off the main thread or without a screen.
+pub fn screen_frame() -> Result<Rect, PlatformError> {
+    screen_frame_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
 }
 
 /// The apps the backend would manage, as pid and bundle ID. Needs no permission.

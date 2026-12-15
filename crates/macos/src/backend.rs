@@ -116,6 +116,17 @@ impl Backend {
         self.shared.failures()
     }
 
+    /// The full frame of the primary screen, menu bar and Dock included, in
+    /// Accessibility coordinates: its origin is (0, 0). [`Platform::screen`] gives the
+    /// visible part. Main thread only.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError::Failed`] off the main thread or without a screen.
+    pub fn screen_frame(&self) -> Result<Rect, PlatformError> {
+        crate::probe::screen_frame()
+    }
+
     /// Starts a sweep in the background. When every app has answered or
     /// the deadline of two seconds has passed, [`Input::Sweep`] is sent, then
     /// [`Input::WindowFocused`] for the frontmost window. The backend does this itself
@@ -228,6 +239,14 @@ pub fn screen_rect() -> Option<Rect> {
     let mtm = appkit::main_thread()?;
     let (frame, visible) = appkit::primary_screen(mtm)?;
     Some(cocoa_to_ax(visible, frame.h))
+}
+
+/// The full frame of the primary screen in Accessibility coordinates. Main thread
+/// only.
+pub fn screen_frame_rect() -> Option<Rect> {
+    let mtm = appkit::main_thread()?;
+    let (frame, _visible) = appkit::primary_screen(mtm)?;
+    Some(cocoa_to_ax(frame, frame.h))
 }
 
 /// Starts the app threads once the Accessibility permission is there.

@@ -106,6 +106,7 @@ fn main() -> io::Result<()> {
         }
         Some(_) | None => {
             writeln!(out, "screen: {:?}", probe::screen())?;
+            writeln!(out, "screen frame: {:?}", probe::screen_frame())?;
             writeln!(out, "managed apps: {}", probe::managed_apps().len())?;
             match probe::list_windows() {
                 Ok(report) => print_report(&mut out, &report),
