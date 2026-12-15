@@ -88,6 +88,10 @@ fn record<T>(
         Ok(value) => return Some(value),
         Err(error) => error,
     };
+    if error.proves_gone() {
+        // Closed while being read: no failure, as in the backend.
+        return None;
+    }
     match error {
         AxError::TimedOut => report.timeouts += 1,
         AxError::Failed(_) => report.failures += 1,
