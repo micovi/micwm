@@ -22,6 +22,7 @@ for i = 1, 9 do
   m.bind("alt-shift-" .. i, "move-to-workspace " .. i)
 end
 
+m.bind("alt-tab", "workspace back")
 m.bind("alt-f", "zoom")
 m.bind("alt-shift-space", "float")
 m.bind("alt-r", "mode resize")
