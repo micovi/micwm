@@ -345,7 +345,5 @@ what was added after the first version. Where they disagree, this section wins.
 ### Still open
 
 - Niri engine (milestone 6) and the focus border (milestone 7).
-- Chrome rejects `AXEnhancedUserInterface` writes; they are counted as failures
-  although nothing goes wrong.
 - A tiled window enlarged with the mouse has that size learned as its minimum until
   it is made smaller again.
