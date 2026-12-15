@@ -1,7 +1,7 @@
 # micwm design
 
 Date: 2026-12-14
-Status: approved design, not yet implemented
+Status: implemented (milestones 1–5 plus follow-ups); see "As built" at the end
 
 ## Goal
 
@@ -24,7 +24,7 @@ output.
 | Event model | Incremental per app, full sweep as a safety net |
 | Private APIs | `_AXUIElementGetWindow` only |
 | Permissions | Accessibility only; SIP stays enabled |
-| UI | None in v1; a minimal focus border later in a separate crate |
+| UI | A menu bar item showing the workspaces; a focus border later |
 
 ## Non-goals for v1
 
@@ -46,9 +46,10 @@ output.
 | `core` | Model (workspaces, trees), layout engines, commands, target resolution | no macOS crates |
 | `ipc` | Protocol types (requests, responses, events) shared by daemon and CLI | `serde` |
 | `macos` | AX, observers, window classification, frame writes, parking, Carbon hotkeys | `objc2`, `core` |
-| `micwm` | The binary: daemon, CLI, `init.lua` loading | all of the above, `mlua` |
+| `config` | `init.lua` evaluation in a sandboxed Lua state | `mlua`, `core` |
+| `micwm` | The binary: daemon, CLI, wiring | all of the above |
 
-A `ui` crate (focus border, menu bar item) comes after v1.
+The menu bar item lives in `macos`; a separate `ui` crate is no longer planned.
 
 The binary ships inside a signed `.app` bundle with a stable identity, so the
 Accessibility grant survives rebuilds.
@@ -293,3 +294,58 @@ Versions are pinned exactly and looked up at the time each crate is added.
 - Rex CLI 0.1.0-preview.25: typed stable IDs, one target resolver, anchor-relative
   verbs, ratio resize, display-only zoom, `whoami`, JSON events.
 - Rust window managers on macOS 27: rift, paneru, glide.
+
+## As built (2026-12-15)
+
+This section records where the implementation differs from the design above, and
+what was added after the first version. Where they disagree, this section wins.
+
+### Differences from the design
+
+- **Config crate.** `init.lua` loading is its own crate, `micwm-config`, so `mlua`
+  stays out of the rest. The Lua state has no `os`, `io`, `debug`, or C modules, and
+  a config is stopped after 50 million instructions or 64 MiB.
+- **Hotkeys.** Only the active mode's chords are registered; a mode switch replaces
+  the set. The design registered all modes and switched between them.
+- **Restart.** The arrangement survives a daemon restart through `layout.json`
+  (`World::snapshot` / `World::restore`), matching windows by id, pid, and bundle id.
+  Windows that were minimized or fullscreen at the time come back as normal windows.
+- **Fullscreen and minimized windows** rejoin the layout next to the focused window,
+  not at their exact previous place.
+- **Classification** is decided when a window first appears; only `ignored` windows
+  are reconsidered later.
+- **Directional focus** moves between tiled windows only. Floating windows are
+  reached with `focus next/prev` or `focus <target>`.
+
+### Added after the first version
+
+- **Menu bar item.** The visible workspace in a filled pill, the other workspaces in
+  use as dimmed text, the mode as a dimmed word after them. Drawn as a template
+  image. Clicking a workspace switches to it.
+- **Lettered workspaces.** Any name works; bindings for letters go in `init.lua`.
+- **Minimum sizes.** A tiled window that refuses its size keeps that size as a
+  minimum, and its sibling in the split gets the rest. The user's ratio is kept and
+  comes back when the constraint goes away.
+- **Commands.** `workspace back` (bound to `alt-tab` by default),
+  `move-to-workspace <name> --follow`, and `server start`.
+- **Focus on close.** Closing the focused window focuses the most recently used
+  window left on that workspace. Closing the last one keeps the empty workspace on
+  screen.
+- **Quiet start.** The backend delivers the windows it finds at start in one sweep, so
+  they are placed once.
+- **Diagnostics.** `server status -v` and the log name recent Accessibility failures
+  by bundle id, call, and error code. `debug windows` gives a reason per failure.
+- **Autostart.** `scripts/bundle.sh` builds and signs `micwm.app`,
+  `scripts/install.sh --yes` installs it with a launch agent that starts at login and
+  restarts after a crash, and `scripts/uninstall.sh --yes` removes the agent.
+- **Socket path.** The socket lives in the per-user temp dir from
+  `confstr(_CS_DARWIN_USER_TEMP_DIR)`, so a daemon started by launchd and a CLI
+  started from a shell agree on it.
+
+### Still open
+
+- Niri engine (milestone 6) and the focus border (milestone 7).
+- Chrome rejects `AXEnhancedUserInterface` writes; they are counted as failures
+  although nothing goes wrong.
+- A tiled window enlarged with the mouse has that size learned as its minimum until
+  it is made smaller again.
