@@ -25,8 +25,6 @@ pub type Dispatch = Rc<dyn Fn(Event)>;
 
 /// The command shown on the config step.
 pub const RELOAD: &str = "micwm reload";
-/// The command that installs the launch agent.
-pub const INSTALL: &str = "scripts/install.sh --yes";
 
 /// A rectangle.
 #[must_use]

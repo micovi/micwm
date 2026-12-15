@@ -11,10 +11,10 @@ use objc2_app_kit::NSWindow;
 use crate::error::Error;
 use crate::ffi::ax;
 use crate::ffi::onboarding::{self as native, Canvas, CloseWatch, Role, Ticker};
-use crate::onboarding::flow::{Copied, Event, State, Step, animates, count_down, footer};
+use crate::onboarding::flow::{Event, State, Step, animates, count_down, footer};
 use crate::onboarding::pages::{self, Dispatch, rect};
 use crate::onboarding::style;
-use crate::onboarding::{Actions, Checker, ConfigFile, Content};
+use crate::onboarding::{Actions, Autostart, Checker, ConfigFile, Content};
 
 /// The Accessibility list in System Settings.
 pub const PRIVACY_ACCESSIBILITY: &str =
@@ -97,12 +97,14 @@ impl Onboarding {
         });
         let state = Rc::new(State {
             config: Cell::new(content.config),
+            autostart: Cell::new(content.autostart),
             content,
             step: Cell::new(Step::Tiling),
             trusted: Cell::new(trusted),
             tick: Cell::new(0),
             since: Cell::new(0),
             config_error: RefCell::new(None),
+            autostart_error: RefCell::new(None),
             copied: Cell::new(None),
         });
         Rc::new_cyclic(|me: &Weak<Self>| {
@@ -162,14 +164,12 @@ impl Onboarding {
                 }
             }
             Event::ConfigButton => self.config_button(),
-            Event::Copy(which) => {
-                native::copy(match which {
-                    Copied::Reload => pages::RELOAD,
-                    Copied::Install => pages::INSTALL,
-                });
-                self.state.copied.set(Some((which, style::COPIED_TICKS)));
+            Event::Copy => {
+                native::copy(pages::RELOAD);
+                self.state.copied.set(Some(style::COPIED_TICKS));
                 native::redraw(&self.root);
             }
+            Event::TurnOn => self.turn_on(),
         }
     }
 
@@ -264,16 +264,36 @@ impl Onboarding {
                     }
                     Err(error) => *self.state.config_error.borrow_mut() = Some(error),
                 }
-                // The button that was clicked is part of the page being replaced, so
-                // the page is replaced after the click has been handled.
-                let weak = Weak::clone(&self.me);
-                native::soon(self.mtm, move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.rebuild(Step::Config);
-                    }
-                });
+                self.rebuild_config_soon();
             }
         }
+    }
+
+    fn turn_on(&self) {
+        match self.state.autostart.get() {
+            Autostart::Installed => {}
+            Autostart::Missing => {
+                match (self.actions.install_service)() {
+                    Ok(()) => {
+                        self.state.autostart.set(Autostart::Installed);
+                        *self.state.autostart_error.borrow_mut() = None;
+                    }
+                    Err(error) => *self.state.autostart_error.borrow_mut() = Some(error),
+                }
+                self.rebuild_config_soon();
+            }
+        }
+    }
+
+    /// The button that was clicked is part of the page being replaced, so the page is
+    /// replaced after the click has been handled.
+    fn rebuild_config_soon(&self) {
+        let weak = Weak::clone(&self.me);
+        native::soon(self.mtm, move || {
+            if let Some(this) = weak.upgrade() {
+                this.rebuild(Step::Config);
+            }
+        });
     }
 
     fn rebuild(&self, step: Step) {

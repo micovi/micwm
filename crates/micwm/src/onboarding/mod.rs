@@ -18,6 +18,8 @@ use micwm_macos::onboarding::{self as window, Actions, Autostart, ConfigFile, Co
 use crate::cli::args::{Place, Writes};
 use crate::log;
 use crate::server::ServerPaths;
+use crate::service::host::{self as service_host, System};
+use crate::service::{self, When};
 use crate::wiring::config::FileConfig;
 
 /// What the process knows about where it runs, read once.
@@ -92,10 +94,24 @@ pub(crate) fn content(env: &Env, config_path: &Path) -> Content {
     }
 }
 
-/// What the window calls back: create the config, and write the marker on close.
-fn actions(config_path: PathBuf, marker: Option<PathBuf>, after: Box<dyn Fn()>) -> Actions {
+/// "Turn on" in the window: installs the launch agent for the current user.
+fn install_service(when: When) -> Result<(), String> {
+    let setup = service_host::current_setup()?;
+    let system = System::new(&ServerPaths::socket_for_current_user());
+    service::install(&system, &setup, when).map(drop)
+}
+
+/// What the window calls back: create the config, install the launch agent, and
+/// write the marker on close.
+fn actions(
+    config_path: PathBuf,
+    marker: Option<PathBuf>,
+    install: Box<dyn Fn() -> Result<(), String>>,
+    after: Box<dyn Fn()>,
+) -> Actions {
     Actions {
         create_config: Box::new(move || files::create_config(&config_path)),
+        install_service: install,
         closed: Box::new(move || {
             if let Some(marker) = &marker
                 && let Err(error) = files::write_marker(marker)
@@ -125,14 +141,17 @@ fn current_marker() -> Option<PathBuf> {
     }
 }
 
-/// Opens the window; `after` runs when it closes.
+/// Opens the window; `after` runs when it closes. "Turn on" installs the agent
+/// `when` says: at login inside the daemon, now in a process of its own.
 fn show(
     env: &Env,
     config_path: &Path,
     marker: Option<PathBuf>,
+    when: When,
     after: Box<dyn Fn()>,
 ) -> Result<(), String> {
-    let called = actions(config_path.to_owned(), marker, after);
+    let install = Box::new(move || install_service(when));
+    let called = actions(config_path.to_owned(), marker, install, after);
     window::show(content(env, config_path), called).map_err(|error| error.to_string())
 }
 
@@ -144,6 +163,7 @@ pub fn open() {
         &Env::current(),
         config.path(),
         current_marker(),
+        When::AtLogin,
         Box::new(|| {}),
     );
     if let Err(error) = shown {
@@ -169,7 +189,14 @@ pub fn first_run(paths: &ServerPaths, config_path: &Path, writes: Writes, truste
     if !files::should_show(marker.exists(), trusted, config) {
         return false;
     }
-    match show(&Env::current(), config_path, Some(marker), Box::new(|| {})) {
+    let marker = Some(marker);
+    match show(
+        &Env::current(),
+        config_path,
+        marker,
+        When::AtLogin,
+        Box::new(|| {}),
+    ) {
         Ok(()) => {
             log::info("first start: showing the setup window");
             true
@@ -232,7 +259,7 @@ fn run_here(env: &Env) -> Result<(), String> {
     let waker = main_loop.waker();
     let config = FileConfig::from_env();
     let stop: Box<dyn Fn()> = Box::new(move || waker.stop());
-    show(env, config.path(), current_marker(), stop)?;
+    show(env, config.path(), current_marker(), When::Now, stop)?;
     main_loop.run(|| {});
     Ok(())
 }
@@ -337,6 +364,7 @@ mod tests {
         let called = actions(
             temp.path().join("init.lua"),
             Some(marker.clone()),
+            Box::new(|| Ok(())),
             Box::new(move || flag.set(true)),
         );
         (called.closed)();
@@ -351,7 +379,12 @@ mod tests {
         let called = actions(
             temp.path().join("init.lua"),
             Some(marker.clone()),
+            Box::new(|| Err("no launchd here".to_owned())),
             Box::new(|| {}),
+        );
+        assert_eq!(
+            (called.install_service)(),
+            Err("no launchd here".to_owned())
         );
         (called.closed)();
         assert!(marker.exists());
