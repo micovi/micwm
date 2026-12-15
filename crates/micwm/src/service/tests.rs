@@ -430,7 +430,11 @@ fn uninstall_boots_out_and_removes_the_plist() {
     let report = uninstall(&host, &setup(home), When::Now).unwrap();
     assert_eq!(host.calls(), [PRINT, BOOTOUT, PRINT, PRINT]);
     assert!(!plist_path(home).exists());
-    assert!(report.message.starts_with("removed"), "{}", report.message);
+    assert!(
+        report.message.starts_with("unloaded the launch agent"),
+        "{}",
+        report.message
+    );
     assert!(!report.state.loaded);
 }
 
@@ -453,6 +457,17 @@ fn a_plist_that_cannot_be_removed_is_an_error() {
     let host = FakeHost::default();
     let error = uninstall(&host, &setup(home), When::AtLogin).unwrap_err();
     assert!(error.starts_with("cannot remove"), "{error}");
+}
+
+#[test]
+fn uninstall_at_login_says_it_only_removed_the_plist() {
+    let temp = TempDir::new();
+    let home = temp.path();
+    let host = FakeHost::default();
+    host.loaded.set(true);
+    install(&host, &setup(home), When::AtLogin).unwrap();
+    let report = uninstall(&host, &setup(home), When::AtLogin).unwrap();
+    assert!(report.message.starts_with("removed"), "{}", report.message);
 }
 
 #[test]

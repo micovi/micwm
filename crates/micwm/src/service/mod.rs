@@ -440,16 +440,22 @@ pub fn install(host: &dyn Host, setup: &Setup, when: When) -> Result<Report, Str
 pub fn uninstall(host: &dyn Host, setup: &Setup, when: When) -> Result<Report, String> {
     let facts = facts(host, setup, when);
     let had = setup.plist().exists() || facts.loaded;
-    for step in uninstall_plan(when, facts) {
-        carry_out(host, setup, step)?;
+    let plan = uninstall_plan(when, facts);
+    for step in &plan {
+        carry_out(host, setup, *step)?;
     }
-    let message = if had {
-        format!(
+    let plist = setup.plist();
+    let message = match (had, plan.contains(&Step::Bootout)) {
+        (false, _) => "the launch agent was not installed; nothing to do".to_owned(),
+        (true, true) => format!(
+            "unloaded the launch agent, which stops its daemon, and removed {}; micwm no \
+             longer starts at login",
+            plist.display()
+        ),
+        (true, false) => format!(
             "removed {}; micwm no longer starts at login",
-            setup.plist().display()
-        )
-    } else {
-        "the launch agent was not installed; nothing to do".to_owned()
+            plist.display()
+        ),
     };
     Ok(Report {
         message,
