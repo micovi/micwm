@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
-use micwm_macos::{Backend, MenuBarItem};
+use micwm_macos::{Backend, Chip, ChipStyle, MenuBarItem};
 
-use crate::seams::{Desktop, DesktopStatus, SweepReason, Swept};
+use crate::seams::{Desktop, DesktopStatus, Indicator, SweepReason, Swept};
 
 /// Owns the [`Backend`]. The daemon owns this in turn, so the backend has exactly one
 /// owner on the main thread and is dropped there together with the daemon; everything
@@ -81,9 +81,24 @@ impl Desktop for MacDesktop {
         self.backend.flush(timeout)
     }
 
-    fn show_indicator(&mut self, text: &str) {
-        if let Some(item) = &mut self.menu_bar {
-            item.set_text(text);
+    /// The visible workspace as a filled chip, the others as plain text, the mode as
+    /// a note after them.
+    fn show_indicator(&mut self, indicator: &Indicator) {
+        let Some(item) = &mut self.menu_bar else {
+            return;
+        };
+        let mut chips = Vec::with_capacity(indicator.workspaces.len());
+        for workspace in &indicator.workspaces {
+            let style = if workspace.visible {
+                ChipStyle::Filled
+            } else {
+                ChipStyle::Plain
+            };
+            chips.push(Chip {
+                text: workspace.name.clone(),
+                style,
+            });
         }
+        item.show(&chips, indicator.mode.as_deref());
     }
 }

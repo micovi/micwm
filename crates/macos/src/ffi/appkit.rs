@@ -4,20 +4,22 @@ use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
-    NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSEventType, NSRunningApplication, NSScreen, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
-    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
-    NSWorkspaceDidWakeNotification,
+    NSApplicationDidChangeScreenParametersNotification, NSBezierPath, NSColor,
+    NSCompositingOperation, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
+    NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
+    NSGraphicsContext, NSImage, NSRunningApplication, NSScreen, NSStatusBar, NSStatusItem,
+    NSStringDrawing, NSVariableStatusItemLength, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
-    NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSNotificationName,
-    NSPoint, NSString,
+    NSAttributedStringKey, NSDictionary, NSDistributedNotificationCenter, NSNotification,
+    NSNotificationCenter, NSNotificationName, NSPoint, NSRect, NSSize, NSString,
 };
 
 use crate::apps::{ActivationPolicy, AppInfo};
@@ -279,14 +281,117 @@ pub fn stop_app(mtm: MainThreadMarker) {
     }
 }
 
-/// A text item in the menu bar. Removed from the bar when dropped.
+/// How a [`Stroke`] of text is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextStyle {
+    /// Cut out of a filled rounded rectangle that spans the stroke.
+    CutOut,
+    /// Dimmed text, centered in the stroke.
+    Dimmed,
+    /// Smaller dimmed text.
+    Note,
+}
+
+/// One piece of text in a [`StatusItem`] drawing, with the span it is centered in.
+#[derive(Debug, Clone)]
+pub struct Stroke {
+    pub text: String,
+    pub style: TextStyle,
+    pub x: f64,
+    pub width: f64,
+}
+
+/// The opacity of everything that is not the cut-out chip.
+const DIMMED_ALPHA: f64 = 0.6;
+/// The corner radius of the filled chip.
+const CORNER_RADIUS: f64 = 4.0;
+
+type TextAttributes = NSDictionary<NSAttributedStringKey, AnyObject>;
+
+/// Font and color for a style. The color is only an opacity: the drawing is a template
+/// image, which the menu bar tints itself.
+fn attributes(style: TextStyle) -> Retained<TextAttributes> {
+    // SAFETY: both are immutable AppKit constants.
+    let (medium, regular) = unsafe { (NSFontWeightMedium, NSFontWeightRegular) };
+    let (font, alpha) = match style {
+        TextStyle::CutOut => (
+            NSFont::monospacedDigitSystemFontOfSize_weight(12.0, medium),
+            1.0,
+        ),
+        TextStyle::Dimmed => (
+            NSFont::monospacedDigitSystemFontOfSize_weight(12.0, medium),
+            DIMMED_ALPHA,
+        ),
+        TextStyle::Note => (NSFont::systemFontOfSize_weight(11.0, regular), DIMMED_ALPHA),
+    };
+    let color = NSColor::blackColor().colorWithAlphaComponent(alpha);
+    let font: &AnyObject = font.as_ref();
+    let color: &AnyObject = color.as_ref();
+    // SAFETY: both are immutable AppKit constants.
+    let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+    NSDictionary::from_slices(&keys, &[font, color])
+}
+
+/// The width and height of a text in a style, in points.
+pub fn text_size(text: &str, style: TextStyle) -> (f64, f64) {
+    let attributes = attributes(style);
+    // SAFETY: the dictionary maps attribute names to a font and a color, as the names
+    // require.
+    let size = unsafe { NSString::from_str(text).sizeWithAttributes(Some(&attributes)) };
+    (size.width, size.height)
+}
+
+fn draw(stroke: &Stroke, height: f64) {
+    let attributes = attributes(stroke.style);
+    let text = NSString::from_str(&stroke.text);
+    // SAFETY: as in `text_size`.
+    let size = unsafe { text.sizeWithAttributes(Some(&attributes)) };
+    let origin = NSPoint {
+        x: stroke.x + (stroke.width - size.width) / 2.0,
+        y: (height - size.height) / 2.0,
+    };
+    let context = match stroke.style {
+        TextStyle::CutOut => {
+            let rect = NSRect::new(
+                NSPoint {
+                    x: stroke.x,
+                    y: 0.0,
+                },
+                NSSize {
+                    width: stroke.width,
+                    height,
+                },
+            );
+            NSColor::blackColor().set();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                rect,
+                CORNER_RADIUS,
+                CORNER_RADIUS,
+            )
+            .fill();
+            NSGraphicsContext::currentContext()
+        }
+        TextStyle::Dimmed | TextStyle::Note => None,
+    };
+    if let Some(context) = &context {
+        context.setCompositingOperation(NSCompositingOperation::DestinationOut);
+    }
+    // SAFETY: as in `text_size`; called inside a drawing handler, so a context is
+    // current.
+    unsafe { text.drawAtPoint_withAttributes(origin, Some(&attributes)) };
+    if let Some(context) = &context {
+        context.setCompositingOperation(NSCompositingOperation::SourceOver);
+    }
+}
+
+/// An item in the menu bar. Removed from the bar when dropped.
 pub struct StatusItem {
     item: Retained<NSStatusItem>,
     mtm: MainThreadMarker,
 }
 
 impl StatusItem {
-    /// Adds an empty item to the system menu bar, sized to its text.
+    /// Adds an empty item to the system menu bar, sized to its content.
     pub fn new(mtm: MainThreadMarker) -> Self {
         // The status bar needs the application object, which `run_app` would otherwise
         // only create later.
@@ -295,12 +400,36 @@ impl StatusItem {
         Self { item, mtm }
     }
 
-    /// Replaces the text.
-    pub fn set_title(&self, title: &str) {
-        if let Some(button) = self.item.button(self.mtm) {
-            button.setTitle(&NSString::from_str(title));
-        }
+    /// Replaces the content with a drawing of the strokes. It is a template image, so
+    /// the menu bar tints it for its light or dark appearance.
+    pub fn set_drawing(&self, width: f64, height: f64, strokes: Vec<Stroke>) {
+        let Some(button) = self.item.button(self.mtm) else {
+            return;
+        };
+        let image = drawing(width, height, strokes);
+        image.setTemplate(true);
+        button.setTitle(&NSString::new());
+        button.setImage(Some(&image));
     }
+}
+
+/// An image that draws the strokes whenever it is rendered.
+fn drawing(width: f64, height: f64, strokes: Vec<Stroke>) -> Retained<NSImage> {
+    let handler = RcBlock::new(move |_rect: NSRect| -> Bool {
+        for stroke in &strokes {
+            draw(stroke, height);
+        }
+        Bool::YES
+    });
+    let size = NSSize { width, height };
+    NSImage::imageWithSize_flipped_drawingHandler(size, false, &handler)
+}
+
+/// The strokes rendered to TIFF data, black on transparent, for looking at a drawing
+/// without putting it in the menu bar.
+pub fn drawing_tiff(width: f64, height: f64, strokes: Vec<Stroke>) -> Option<Vec<u8>> {
+    let data = drawing(width, height, strokes).TIFFRepresentation()?;
+    Some(data.to_vec())
 }
 
 impl Drop for StatusItem {

@@ -235,10 +235,11 @@ end
 A chord can be bound once per mode, so a letter the default keymap already uses
 (`h`, `j`, `k`, `l`, `f`, `r`) needs its other binding moved first.
 
-While the daemon runs, the menu bar shows the workspaces in use, with the visible one
-in brackets: `1 [2] C`. A workspace without windows is listed only while it is the
-visible one. Numbers come first, then names in alphabetical order. A mode other than
-the default follows in parentheses: `[1] (resize)`.
+While the daemon runs, the menu bar shows the workspaces in use. The visible one sits
+in a filled pill, the others are dimmed text next to it. A workspace without windows is
+listed only while it is the visible one. Numbers come first, then names in alphabetical
+order. A mode other than the default follows as a dimmed word, for example `resize`.
+The item follows the menu bar's light or dark appearance.
 
 ## Known limits
 

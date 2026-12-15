@@ -79,7 +79,7 @@ pub mod geometry;
 mod hotkeys;
 pub mod keycode;
 mod main_loop;
-mod menu_bar;
+pub mod menu_bar;
 pub mod names;
 pub mod probe;
 pub mod registry;
@@ -94,7 +94,7 @@ pub use crate::classify::{
 pub use crate::error::{Error, HotkeyError, RejectedChord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
 pub use crate::main_loop::{MainLoop, Waker};
-pub use crate::menu_bar::MenuBarItem;
+pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem};
 pub use crate::shared::Stats;
 
 /// Whether this process has the Accessibility permission. Never prompts.

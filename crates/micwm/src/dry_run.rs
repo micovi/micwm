@@ -5,7 +5,7 @@ use std::time::Duration;
 use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
 
 use crate::log;
-use crate::seams::{Desktop, DesktopStatus, SweepReason, Swept};
+use crate::seams::{Desktop, DesktopStatus, Indicator, SweepReason, Swept};
 
 /// Wraps a window system so that everything the daemon would change is logged instead:
 /// frame writes, focus changes, and closes report success without reaching `inner`.
@@ -66,8 +66,8 @@ impl<P: Desktop> Desktop for DryRun<P> {
     }
 
     /// Shown for real: the text touches no window.
-    fn show_indicator(&mut self, text: &str) {
-        self.inner.show_indicator(text);
+    fn show_indicator(&mut self, indicator: &Indicator) {
+        self.inner.show_indicator(indicator);
     }
 }
 

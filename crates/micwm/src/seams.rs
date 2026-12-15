@@ -1,6 +1,7 @@
 //! The seams the integrator fills in: the window system, where the config comes from,
 //! and where hotkeys go.
 
+use std::fmt;
 use std::time::Duration;
 
 use micwm_core::{Config, KeyChord, Platform, PlatformError, WindowInfo};
@@ -27,6 +28,45 @@ impl Default for DesktopStatus {
             timeouts: 0,
             failures: 0,
         }
+    }
+}
+
+/// One workspace in an [`Indicator`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndicatorWorkspace {
+    /// The workspace name.
+    pub name: String,
+    /// Whether it is the workspace on screen.
+    pub visible: bool,
+}
+
+/// The workspaces in use and the active mode, for a menu bar item.
+///
+/// As text it reads `1 [2] C (resize)`: the visible workspace in brackets, the mode in
+/// parentheses.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Indicator {
+    /// The visible workspace and every other one that holds a window, in display order.
+    pub workspaces: Vec<IndicatorWorkspace>,
+    /// The mode, when it is not the default one.
+    pub mode: Option<String>,
+}
+
+impl fmt::Display for Indicator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut separator = "";
+        for workspace in &self.workspaces {
+            if workspace.visible {
+                write!(f, "{separator}[{}]", workspace.name)?;
+            } else {
+                write!(f, "{separator}{}", workspace.name)?;
+            }
+            separator = " ";
+        }
+        if let Some(mode) = &self.mode {
+            write!(f, "{separator}({mode})")?;
+        }
+        Ok(())
     }
 }
 
@@ -76,11 +116,11 @@ pub trait Desktop: Platform {
         true
     }
 
-    /// Shows which workspaces are in use, for example `1 [2] C`, where the user can
-    /// see it at a glance. The daemon calls it at start and whenever the text changes.
-    /// The default shows nothing.
-    fn show_indicator(&mut self, text: &str) {
-        let _ = text;
+    /// Shows which workspaces are in use where the user can see it at a glance. The
+    /// daemon calls it at start and whenever the indicator changes. The default shows
+    /// nothing.
+    fn show_indicator(&mut self, indicator: &Indicator) {
+        let _ = indicator;
     }
 }
 

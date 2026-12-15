@@ -27,7 +27,7 @@ pub use self::hotkeys::HotkeyTable;
 pub use self::subscribers::Subscribers;
 use crate::log;
 use crate::queue::DaemonInput;
-use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, SweepReason};
+use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason};
 use crate::state_file::{Frames, StateFile};
 use crate::whoami::{ParentLookup, ProcParents};
 
@@ -82,7 +82,7 @@ pub struct Daemon<P: Desktop> {
     parents: Box<dyn ParentLookup>,
     phase: Phase,
     /// The text last given to [`Desktop::show_indicator`].
-    indicator: Option<String>,
+    indicator: Option<Indicator>,
 }
 
 impl<P: Desktop> Daemon<P> {
@@ -154,10 +154,10 @@ impl<P: Desktop> Daemon<P> {
 
     /// Shows the workspaces in use when they differ from what is on display.
     fn refresh_indicator(&mut self) {
-        let text = indicator::text(&self.world);
-        if self.indicator.as_deref() != Some(text.as_str()) {
-            self.platform.show_indicator(&text);
-            self.indicator = Some(text);
+        let indicator = indicator::of(&self.world);
+        if self.indicator.as_ref() != Some(&indicator) {
+            self.platform.show_indicator(&indicator);
+            self.indicator = Some(indicator);
         }
     }
 

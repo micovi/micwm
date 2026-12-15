@@ -11,7 +11,9 @@ use micwm_core::{
     Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
 };
 
-use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, SweepReason, Swept};
+use crate::seams::{
+    ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason, Swept,
+};
 
 /// A directory under the system temp dir, deleted on drop. The path is short so a Unix
 /// socket inside it fits the 104-byte limit.
@@ -212,8 +214,8 @@ impl Desktop for FakePlatform {
         !state.flush_fails
     }
 
-    fn show_indicator(&mut self, text: &str) {
-        self.state().indicators.push(text.to_owned());
+    fn show_indicator(&mut self, indicator: &Indicator) {
+        self.state().indicators.push(indicator.to_string());
     }
 }
 
