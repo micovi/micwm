@@ -8,14 +8,14 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSString;
 
-use super::{Align, Font, Role, attributes, ns_color, ns_rect, point};
+use super::{Align, Font, Role, Scene, attributes, ns_color, ns_rect, point, scene};
 use crate::onboarding::art::Box2;
 
 /// Draws inside a [`Canvas`]: top-left origin, colors by [`Role`].
 pub struct Painter {
     width: f64,
     height: f64,
-    dark: bool,
+    dark: Cell<bool>,
     pressed: bool,
     alpha: Cell<f64>,
 }
@@ -26,7 +26,7 @@ impl Painter {
         Self {
             width: size.0,
             height: size.1,
-            dark,
+            dark: Cell::new(dark),
             pressed,
             alpha: Cell::new(1.0),
         }
@@ -56,7 +56,7 @@ impl Painter {
     }
 
     fn color(&self, role: Role) -> Retained<NSColor> {
-        let color = ns_color(role, self.dark);
+        let color = ns_color(role, self.dark.get());
         let alpha = self.alpha.get();
         if alpha < 1.0 {
             let base = color.alphaComponent();
@@ -174,6 +174,47 @@ impl Painter {
         unsafe {
             NSString::from_str(text).drawInRect_withAttributes(ns_rect(rect), Some(&attributes));
         };
+    }
+
+    /// Runs `draw` in the light palette whatever the appearance: pictures that sit on
+    /// a daylight scene stay in daylight.
+    pub fn daylight(&self, draw: impl FnOnce()) {
+        let dark = self.dark.replace(false);
+        draw();
+        self.dark.set(dark);
+    }
+
+    /// Draws a scene filling `rect`.
+    pub fn scene(&self, which: Scene, rect: Box2) {
+        scene::draw(which, rect, self.alpha.get());
+    }
+
+    /// Pixel art: each character of `rows` is one `size`-point square, colored by
+    /// `ink`; characters `ink` maps to `None` stay clear.
+    pub fn pixels(
+        &self,
+        origin: (f64, f64),
+        size: f64,
+        rows: &[&str],
+        ink: impl Fn(char) -> Option<Role>,
+    ) {
+        let mut y = origin.1;
+        for row in rows {
+            let mut x = origin.0;
+            for cell in row.chars() {
+                if let Some(role) = ink(cell) {
+                    self.color(role).setFill();
+                    NSBezierPath::fillRect(ns_rect(Box2 {
+                        x,
+                        y,
+                        w: size,
+                        h: size,
+                    }));
+                }
+                x += size;
+            }
+            y += size;
+        }
     }
 
     /// Runs `draw` with drawing limited to a rounded rectangle. An opacity `draw` sets

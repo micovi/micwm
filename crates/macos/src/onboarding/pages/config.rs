@@ -6,9 +6,11 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 
 use super::button::{Face, Look, button, button_width, card_button};
-use super::draw::{card, check, ellipsize, heading, window_glyph};
+use super::draw::{
+    TITLE_BAR, card, check, drop_shadow, ellipsize, heading, scene, sparkle, window_glyph,
+};
 use super::{Dispatch, INSTALL, RELOAD, count, page_frame, rect};
-use crate::ffi::onboarding::{Align, Canvas, Painter, Role, text_size};
+use crate::ffi::onboarding::{Align, Canvas, Painter, Role, Scene, text_size};
 use crate::onboarding::art::Box2;
 use crate::onboarding::content::{Autostart, ConfigFile};
 use crate::onboarding::flow::{Copied, Event, State};
@@ -50,8 +52,9 @@ pub fn page(mtm: MainThreadMarker, state: &Rc<State>, dispatch: &Dispatch) -> Re
     let frames = button_frames(state);
     let drawn = Rc::clone(state);
     page.on_draw(move |p| {
-        editor_art(p);
-        heading(p, style::CONFIG_TITLE_TOP, "Make it yours", None);
+        scene(p, Scene::Dusk, style::CONFIG_SCENE);
+        editor_art(p, drawn.seconds());
+        heading(p, style::CONFIG_TITLE_TOP, "Make it *yours*", None);
         cards(p, &drawn, &frames);
     });
     let [config, reload, install] = frames;
@@ -169,11 +172,30 @@ fn cards(p: &Painter, state: &State, frames: &[Option<Box2>; 3]) {
     }
 }
 
-fn editor_art(p: &Painter) {
-    let frame = rect(style::WIDTH / 2.0 - 68.0, style::EDITOR_TOP, 136.0, 78.0);
-    window_glyph(p, frame);
-    for (i, width) in [76.0, 34.0, 52.0].into_iter().enumerate() {
-        let y = frame.y + 32.0 + count(i) * 13.0;
-        p.fill(rect(frame.x + 14.0, y, width, 5.0), 2.5, Role::Tertiary);
+/// An editor window on the dusk scene, with Lua lines and a blinking cursor.
+fn editor_art(p: &Painter, seconds: f64) {
+    let frame = rect(64.0, style::EDITOR_TOP, 150.0, 84.0);
+    drop_shadow(p, frame, 9.0);
+    window_glyph(p, frame, Role::Night);
+    let lines = [
+        (0.0, 40.0, Role::Accent),
+        (12.0, 62.0, Role::Mint),
+        (12.0, 44.0, Role::Mint),
+    ];
+    let mut end = (0.0, 0.0);
+    for (i, (indent, width, role)) in lines.into_iter().enumerate() {
+        let y = frame.y + TITLE_BAR + 12.0 + count(i) * 12.0;
+        let x = frame.x + 14.0 + indent;
+        p.fill(rect(x, y, width, 4.0), 0.0, role);
+        end = (x + width + 4.0, y);
     }
+    if seconds.rem_euclid(1.0) < 0.55 {
+        p.fill(rect(end.0, end.1 - 3.0, 3.0, 10.0), 0.0, Role::Mint);
+    }
+    sparkle(
+        p,
+        (frame.x + frame.w + 24.0, frame.y + 10.0),
+        10.0,
+        Role::Sun,
+    );
 }

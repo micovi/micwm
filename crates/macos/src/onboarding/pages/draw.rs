@@ -1,6 +1,6 @@
 //! Drawing shared by the pages: headings, cards, small glyphs, and fitting text.
 
-use crate::ffi::onboarding::{Align, Font, Painter, Role, text_size, wrapped_height};
+use crate::ffi::onboarding::{Align, Font, Painter, Role, Scene, text_size, wrapped_height};
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::rect;
 use crate::onboarding::style;
@@ -46,15 +46,40 @@ pub fn line_height(font: Font) -> f64 {
     text_size("Ag", font).1
 }
 
+/// A title's parts: plain text, and the words between `*` marks, which are emphasized.
+#[must_use]
+pub fn title_runs(title: &str) -> Vec<(&str, bool)> {
+    title
+        .split('*')
+        .enumerate()
+        .filter(|(_, run)| !run.is_empty())
+        .map(|(i, run)| (run, i % 2 == 1))
+        .collect()
+}
+
+/// The title centered on `center` at `top`: plain runs in the title font, emphasized
+/// runs in the serif italic and the accent color, sharing one baseline.
+pub fn title(p: &Painter, top: f64, center: f64, title: &str) {
+    let runs = title_runs(title);
+    let font = |em: bool| if em { style::TITLE_EM } else { style::TITLE };
+    let total: f64 = runs
+        .iter()
+        .map(|(run, em)| text_size(run, font(*em)).0)
+        .sum();
+    let base = line_height(style::TITLE);
+    let mut x = center - total / 2.0;
+    for (run, em) in runs {
+        let (ink, role) = (font(em), if em { Role::Accent } else { Role::Label });
+        // Text draws from its line's top; drop the shorter line onto the same baseline.
+        let y = top + (base - line_height(ink)) * if em { 0.75 } else { 0.0 };
+        x += p.text(run, (x, y), (ink, role), Align::Left);
+    }
+}
+
 /// The title centered at `top` and the body wrapped under it at `wrap` points.
-pub fn heading(p: &Painter, top: f64, title: &str, body: Option<(&str, f64)>) {
+pub fn heading(p: &Painter, top: f64, text: &str, body: Option<(&str, f64)>) {
     let center = style::WIDTH / 2.0;
-    p.text(
-        title,
-        (center, top),
-        (style::TITLE, Role::Label),
-        Align::Center,
-    );
+    title(p, top, center, text);
     let Some((body, wrap)) = body else {
         return;
     };
@@ -64,35 +89,68 @@ pub fn heading(p: &Painter, top: f64, title: &str, body: Option<(&str, f64)>) {
     p.text_in(body, frame, style::BODY, Role::Secondary);
 }
 
+/// A scene across the top of the page, `height` tall, with a thin ink line under it.
+pub fn scene(p: &Painter, which: Scene, height: f64) {
+    p.scene(which, rect(0.0, 0.0, style::WIDTH, height));
+    p.fill(rect(0.0, height - 2.0, style::WIDTH, 2.0), 0.0, Role::Label);
+}
+
+/// Text on a scene, centered, with the landing page's soft dark shadow under it.
+pub fn scene_text(p: &Painter, text: &str, at: (f64, f64), font: Font) {
+    let (x, y) = at;
+    p.set_alpha(0.35);
+    p.text(text, (x, y + 2.0), (font, Role::Night), Align::Center);
+    p.set_alpha(1.0);
+    p.text(text, (x, y), (font, Role::White), Align::Center);
+}
+
 /// A card's surface and border.
 pub fn card(p: &Painter, frame: Box2) {
     p.fill(frame, style::CARD_RADIUS, Role::Card);
     p.stroke(frame, style::CARD_RADIUS, Role::Separator, 1.0);
 }
 
-/// A small window outline with a title bar, as in the permission and config art.
-pub fn window_glyph(p: &Painter, frame: Box2) {
-    const RADIUS: f64 = 10.0;
-    const TITLE_BAR: f64 = 20.0;
-    p.fill(frame, RADIUS, Role::Card);
-    p.clipped(frame, RADIUS, || {
-        p.fill(
-            rect(frame.x, frame.y, frame.w, TITLE_BAR),
-            0.0,
-            Role::Raised,
-        );
-    });
-    let bar = frame.y + TITLE_BAR;
-    p.line(
-        &[(frame.x, bar), (frame.x + frame.w, bar)],
-        1.0,
-        Role::Separator,
+/// A soft block shadow under a shape on a scene.
+pub fn drop_shadow(p: &Painter, frame: Box2, radius: f64) {
+    p.set_alpha(0.28);
+    p.fill(
+        rect(frame.x + 4.0, frame.y + 7.0, frame.w, frame.h),
+        radius,
+        Role::Night,
     );
-    for i in 0..3 {
-        let x = frame.x + 13.0 + f64::from(i) * 11.0;
-        p.circle((x, frame.y + TITLE_BAR / 2.0), 3.0, Role::Secondary);
-    }
-    p.stroke(frame, RADIUS, Role::Label, 2.5);
+    p.set_alpha(1.0);
+}
+
+/// The height of a window's title bar in the pictures.
+pub const TITLE_BAR: f64 = 20.0;
+
+/// A window as on the landing page: a light title bar with the three colored dots, and
+/// `body` filling the rest.
+pub fn window_glyph(p: &Painter, frame: Box2, body: Role) {
+    const RADIUS: f64 = 9.0;
+    p.fill(frame, RADIUS, body);
+    p.clipped(frame, RADIUS, || {
+        let bar = rect(frame.x, frame.y, frame.w, TITLE_BAR.min(frame.h));
+        p.fill(bar, 0.0, Role::Raised);
+        if frame.w > 44.0 {
+            let dots = [Role::Tomato, Role::Amber, Role::Leaf];
+            for (i, role) in dots.into_iter().enumerate() {
+                let x = frame.x + 11.0 + f64::from(u8::try_from(i).unwrap_or(0)) * 9.0;
+                p.circle((x, frame.y + TITLE_BAR / 2.0), 3.0, role);
+            }
+        }
+    });
+}
+
+/// The landing page's four-pointed pixel sparkle, `size` points across, at `center`.
+pub fn sparkle(p: &Painter, center: (f64, f64), size: f64, role: Role) {
+    const ROWS: [&str; 5] = ["..#..", ".###.", "#####", ".###.", "..#.."];
+    let cell = (size / 5.0).round().max(1.0);
+    let origin = (
+        (center.0 - cell * 2.5).round(),
+        (center.1 - cell * 2.5).round(),
+    );
+    p.pixels(origin, cell, &ROWS, |c| (c == '#').then_some(role));
 }
 
 /// A ring with a turning arc, `seconds` into its turn.
@@ -150,6 +208,19 @@ mod tests {
                 prop_assert!(width(&cut) <= max || cut == "…");
             }
         }
+    }
+
+    #[test]
+    fn title_runs_split_at_the_marks() {
+        assert_eq!(
+            title_runs("Make it *yours*"),
+            vec![("Make it ", false), ("yours", true)]
+        );
+        assert_eq!(title_runs("Plain"), vec![("Plain", false)]);
+        assert_eq!(
+            title_runs("*A* b *c*"),
+            vec![("A", true), (" b ", false), ("c", true)]
+        );
     }
 
     #[test]
