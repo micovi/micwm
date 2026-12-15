@@ -4,7 +4,8 @@
 //! the example. `cargo run -p micwm-macos --example onboarding -- --snapshot <dir>`
 //! writes `step<N>[-granted]-<light|dark>.png` to `<dir>` instead.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use micwm_macos::MainLoop;
@@ -74,28 +75,46 @@ fn sample() -> Content {
     }
 }
 
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--snapshot") {
-        let Some(dir) = args.next() else {
-            return ExitCode::from(2);
-        };
-        return match onboarding::snapshot(sample(), &PathBuf::from(dir)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => ExitCode::FAILURE,
-        };
+const USAGE: &str = "usage: onboarding [--snapshot <dir>]";
+
+/// Says what went wrong on stderr and returns `code`.
+fn fail(message: &dyn std::fmt::Display, code: u8) -> ExitCode {
+    let _ = writeln!(std::io::stderr(), "onboarding: {message}");
+    ExitCode::from(code)
+}
+
+fn snapshot(dir: &Path) -> ExitCode {
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        return fail(&format_args!("cannot create {}: {error}", dir.display()), 1);
     }
-    let Ok(main_loop) = MainLoop::new() else {
-        return ExitCode::FAILURE;
+    match onboarding::snapshot(sample(), dir) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => fail(&error, 1),
+    }
+}
+
+fn open() -> ExitCode {
+    let main_loop = match MainLoop::new() {
+        Ok(main_loop) => main_loop,
+        Err(error) => return fail(&error, 1),
     };
     let waker = main_loop.waker();
     let actions = Actions {
         create_config: Box::new(|| Ok(())),
         closed: Box::new(move || waker.stop()),
     };
-    if onboarding::show(sample(), actions).is_err() {
-        return ExitCode::FAILURE;
+    if let Err(error) = onboarding::show(sample(), actions) {
+        return fail(&error, 1);
     }
     main_loop.run(|| {});
     ExitCode::SUCCESS
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => open(),
+        [flag, dir] if flag == "--snapshot" => snapshot(Path::new(dir)),
+        _ => fail(&USAGE, 2),
+    }
 }
