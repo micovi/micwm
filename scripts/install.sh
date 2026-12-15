@@ -155,9 +155,25 @@ plist_text >"$plist.tmp"
 plutil -lint "$plist.tmp" >/dev/null
 mv "$plist.tmp" "$plist"
 
-# Not loaded yet is fine.
+# Not loaded yet is fine. bootout returns before launchd has finished removing the
+# service, and a bootstrap in that window fails with "5: Input/output error", so wait
+# until the service is gone (at most 10 s) and retry the bootstrap a few times.
 launchctl bootout "$domain/$LABEL" 2>/dev/null || true
-launchctl bootstrap "$domain" "$plist"
+for _ in $(seq 1 50); do
+	launchctl print "$domain/$LABEL" >/dev/null 2>&1 || break
+	sleep 0.2
+done
+loaded=false
+for _ in 1 2 3 4 5; do
+	if launchctl bootstrap "$domain" "$plist" 2>/dev/null; then
+		loaded=true
+		break
+	fi
+	sleep 1
+done
+if [ "$loaded" != true ]; then
+	launchctl bootstrap "$domain" "$plist"
+fi
 
 echo
 echo "Installed. The daemon logs to $log_file."
