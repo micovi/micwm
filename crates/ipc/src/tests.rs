@@ -74,6 +74,9 @@ fn status() -> StatusView {
         dry_run: true,
         ax_timeouts: 2,
         ax_failures: u64::MAX,
+        ax_recent_failures: vec![
+            "com.example.app: read AXWindows: kAXErrorCannotComplete (-25204) x3".to_owned(),
+        ],
     }
 }
 
@@ -139,6 +142,21 @@ fn every_reply_round_trips() {
     for reply in replies {
         round_trip(&Response::ok(9, reply));
     }
+}
+
+#[test]
+fn a_status_without_the_failure_list_still_decodes() {
+    let mut line = encode(&status()).unwrap();
+    let field = line.find(",\"ax_recent_failures\"").unwrap();
+    line.replace_range(field..line.len() - 2, "");
+    let decoded: StatusView = decode(&line).unwrap();
+    assert_eq!(
+        decoded,
+        StatusView {
+            ax_recent_failures: vec![],
+            ..status()
+        }
+    );
 }
 
 #[test]

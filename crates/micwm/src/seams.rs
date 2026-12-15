@@ -31,6 +31,28 @@ impl Default for DesktopStatus {
     }
 }
 
+/// A kind of call to the window system that did not succeed, for `server status` and
+/// the daemon log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformFailure {
+    /// What failed, without the count: for the macOS backend the app's bundle ID, the
+    /// call, the attribute, and the error, never window content.
+    pub what: String,
+    /// How often it happened.
+    pub count: u64,
+}
+
+impl fmt::Display for PlatformFailure {
+    /// `what`, followed by ` xN` when it happened more than once.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.what)?;
+        if self.count > 1 {
+            write!(f, " x{}", self.count)?;
+        }
+        Ok(())
+    }
+}
+
 /// One workspace in an [`Indicator`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndicatorWorkspace {
@@ -95,6 +117,12 @@ pub trait Desktop: Platform {
     /// How the window system is doing. Called for every `server status`.
     fn status(&self) -> DesktopStatus {
         DesktopStatus::default()
+    }
+
+    /// The most recent distinct calls that did not succeed, the most recent last. The
+    /// daemon shows them in `server status` and logs each new one. The default has none.
+    fn failures(&self) -> Vec<PlatformFailure> {
+        Vec::new()
     }
 
     /// Produces the list of all windows without holding up the daemon's thread longer

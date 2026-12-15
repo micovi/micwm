@@ -47,10 +47,7 @@ struct Running {
 }
 
 fn paths(dir: &TempDir) -> ServerPaths {
-    ServerPaths {
-        socket: dir.path().join("d.sock"),
-        state: dir.path().join("state/state.json"),
-    }
+    ServerPaths::with_state(dir.path().join("d.sock"), dir.path().join("state/state.json"))
 }
 
 fn setup(platform: &FakePlatform, hotkeys: &FakeHotkeys) -> ServerSetup<FakePlatform> {
@@ -443,6 +440,7 @@ fn the_real_paths_are_derived_from_the_environment() {
     assert!(paths.socket.to_string_lossy().ends_with(".sock"));
     let state = paths.state.to_string_lossy().into_owned();
     assert!(state.ends_with("state.json"), "{state}");
+    assert_eq!(paths.layout, paths.state.with_file_name("layout.json"));
 }
 
 #[test]
@@ -463,11 +461,13 @@ fn the_state_path_can_be_named_and_an_empty_name_counts_as_unset() {
 
 #[test]
 fn a_dry_run_keeps_its_state_next_to_the_real_file_under_another_name() {
-    let paths = ServerPaths {
-        socket: PathBuf::from("/t/d.sock"),
-        state: PathBuf::from("/t/state/state.json"),
-    };
+    let paths = ServerPaths::with_state(
+        PathBuf::from("/t/d.sock"),
+        PathBuf::from("/t/state/state.json"),
+    );
+    assert_eq!(paths.layout, PathBuf::from("/t/state/layout.json"));
     let dry = paths.clone().for_dry_run();
     assert_eq!(dry.socket, paths.socket);
     assert_eq!(dry.state, PathBuf::from("/t/state/state.json.dry-run"));
+    assert_eq!(dry.layout, PathBuf::from("/t/state/layout.json.dry-run"));
 }

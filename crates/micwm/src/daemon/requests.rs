@@ -154,6 +154,12 @@ impl<P: Desktop> Daemon<P> {
             dry_run: desktop.dry_run,
             ax_timeouts: desktop.timeouts,
             ax_failures: desktop.failures,
+            ax_recent_failures: self
+                .platform
+                .failures()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 }

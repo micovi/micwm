@@ -382,6 +382,7 @@ zoomed    window:7
             dry_run: false,
             ax_timeouts: 0,
             ax_failures: 3,
+            ax_recent_failures: vec![],
         };
         assert_eq!(
             status(&view, 42),

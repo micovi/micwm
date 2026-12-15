@@ -5,7 +5,7 @@ use std::time::Duration;
 use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
 
 use crate::log;
-use crate::seams::{Desktop, DesktopStatus, Indicator, SweepReason, Swept};
+use crate::seams::{Desktop, DesktopStatus, Indicator, PlatformFailure, SweepReason, Swept};
 
 /// Wraps a window system so that everything the daemon would change is logged instead:
 /// frame writes, focus changes, and closes report success without reaching `inner`.
@@ -56,6 +56,10 @@ impl<P: Desktop> Desktop for DryRun<P> {
         }
     }
 
+    fn failures(&self) -> Vec<PlatformFailure> {
+        self.inner.failures()
+    }
+
     fn list_windows(&mut self, reason: SweepReason) -> Result<Swept, PlatformError> {
         self.inner.list_windows(reason)
     }
@@ -92,6 +96,17 @@ mod tests {
         assert!(dry.flush(Duration::ZERO));
         assert_eq!(fake.take_calls(), vec![]);
         assert_eq!(fake.state().flushes, 0);
+    }
+
+    #[test]
+    fn failures_go_through() {
+        let fake = FakePlatform::new();
+        let failure = PlatformFailure {
+            what: "com.example.app: read AXWindows: kAXErrorFailure (-25200)".to_owned(),
+            count: 2,
+        };
+        fake.state().failures = vec![failure.clone()];
+        assert_eq!(DryRun::new(fake).failures(), vec![failure]);
     }
 
     #[test]

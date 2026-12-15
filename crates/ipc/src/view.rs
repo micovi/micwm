@@ -106,4 +106,9 @@ pub struct StatusView {
     pub ax_timeouts: u64,
     /// Accessibility calls that were answered with an error since the daemon started.
     pub ax_failures: u64,
+    /// The most recent distinct calls that failed or timed out, the most recent last,
+    /// one line each: app, call, attribute, error, and ` xN` when repeated. Missing
+    /// from the answer of a daemon that does not report them.
+    #[serde(default)]
+    pub ax_recent_failures: Vec<String>,
 }

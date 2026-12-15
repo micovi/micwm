@@ -116,8 +116,14 @@ mod lifecycle {
                 left.push(entry.unwrap().file_name().to_string_lossy().into_owned());
             }
             left.sort();
-            left.retain(|name| name != "init.lua");
-            assert_eq!(left, vec!["daemon.log"], "no state file is left behind");
+            // The layout stays for the next start; a dry run keeps its own. Whether it
+            // was written depends on the permission: without it no window list comes.
+            left.retain(|name| name != "init.lua" && name != "layout.json.dry-run");
+            assert_eq!(
+                left,
+                vec!["daemon.log"],
+                "no state file and no real layout file is left behind"
+            );
             let log = self.log();
             assert!(log.contains("starting as a DRY RUN"), "{log}");
             assert!(log.trim_end().ends_with("stopped"), "{log}");

@@ -12,7 +12,8 @@ use micwm_core::{
 };
 
 use crate::seams::{
-    ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason, Swept,
+    ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure, SweepReason,
+    Swept,
 };
 
 /// A directory under the system temp dir, deleted on drop. The path is short so a Unix
@@ -93,6 +94,8 @@ pub struct FakeState {
     pub missing: BTreeSet<u32>,
     /// What `Desktop::status` reports.
     pub status: DesktopStatus,
+    /// What `Desktop::failures` reports.
+    pub failures: Vec<PlatformFailure>,
     /// When set, `Desktop::list_windows` answers `Queued` instead of sweeping.
     pub background_sweeps: bool,
     /// The reasons `Desktop::list_windows` was called with.
@@ -123,6 +126,7 @@ impl FakePlatform {
             hung: BTreeSet::new(),
             missing: BTreeSet::new(),
             status: DesktopStatus::default(),
+            failures: Vec::new(),
             background_sweeps: false,
             sweep_reasons: Vec::new(),
             flushes: 0,
@@ -198,6 +202,10 @@ impl Platform for FakePlatform {
 impl Desktop for FakePlatform {
     fn status(&self) -> DesktopStatus {
         self.state().status
+    }
+
+    fn failures(&self) -> Vec<PlatformFailure> {
+        self.state().failures.clone()
     }
 
     fn list_windows(&mut self, reason: SweepReason) -> Result<Swept, PlatformError> {

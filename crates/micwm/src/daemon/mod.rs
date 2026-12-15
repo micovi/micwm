@@ -10,21 +10,25 @@ mod describe;
 mod effects;
 mod hotkeys;
 mod indicator;
+mod layout;
 mod persist;
 mod requests;
 mod subscribers;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use micwm_core::{Error, Input, Rect, World};
+use micwm_core::{Effect, Error, Input, Rect, World};
 use micwm_ipc::{ErrorKind, Reply, Response};
 
 pub use self::hotkeys::HotkeyTable;
+use self::layout::Arrangement;
 pub use self::subscribers::Subscribers;
+use crate::layout_file::LayoutFile;
 use crate::log;
 use crate::queue::DaemonInput;
 use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason};
@@ -44,6 +48,8 @@ pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct DaemonOptions {
     /// Where parked frames are saved.
     pub state_path: PathBuf,
+    /// Where the arrangement of workspaces and windows is kept for a restart.
+    pub layout_path: PathBuf,
 }
 
 /// Whether the daemon keeps going after an input.
@@ -83,6 +89,11 @@ pub struct Daemon<P: Desktop> {
     phase: Phase,
     /// The text last given to [`Desktop::show_indicator`].
     indicator: Option<Indicator>,
+    /// Where the arrangement is kept, and whether it is restored or saved now.
+    layout: LayoutFile,
+    arrangement: Arrangement,
+    /// The platform failures already logged.
+    failures_logged: BTreeSet<String>,
 }
 
 impl<P: Desktop> Daemon<P> {
@@ -124,14 +135,20 @@ impl<P: Desktop> Daemon<P> {
             parents: Box::new(ProcParents),
             phase: Phase::Running,
             indicator: None,
+            layout: LayoutFile::new(options.layout_path),
+            arrangement: Arrangement::Waiting(None),
+            failures_logged: BTreeSet::new(),
         };
         daemon.hotkeys.sync(&daemon.world);
         daemon
     }
 
-    /// Takes over the desktop: first moves windows that a crashed run left parked back
-    /// on screen, using the state file, then asks the platform for every window.
+    /// Takes over the desktop: reads the arrangement a previous run saved, moves
+    /// windows that a crashed run left parked back on screen, using the state file,
+    /// then asks the platform for every window. The first list of all windows restores
+    /// the saved arrangement.
     pub fn start(&mut self) {
+        self.load_layout();
         self.recover();
         if let Err(error) = self.sweep(SweepReason::Start) {
             log::warn(&format!("the first sweep failed: {error}"));
@@ -171,6 +188,13 @@ impl<P: Desktop> Daemon<P> {
                 self.hotkey(id);
                 Flow::Continue
             }
+            DaemonInput::Command(command) => {
+                let text = command.to_string();
+                if let Err(error) = self.apply(Input::Command(command)) {
+                    log::warn(&format!("`{text}` failed: {error}"));
+                }
+                Flow::Continue
+            }
             DaemonInput::Request { request, reply } => {
                 let (response, flow) = self.answer(request);
                 // A client that hung up does not need its answer.
@@ -195,7 +219,8 @@ impl<P: Desktop> Daemon<P> {
     }
 
     /// Handles inputs from a queue until the daemon stops. Blocks the calling thread.
-    /// When every sender is gone the daemon shuts down as if asked to.
+    /// Whenever the queue runs empty the daemon [settles](Daemon::settle). When every
+    /// sender is gone the daemon shuts down as if asked to.
     pub fn run(&mut self, inputs: &Receiver<DaemonInput>) {
         loop {
             let Ok(input) = inputs.recv() else {
@@ -205,7 +230,21 @@ impl<P: Desktop> Daemon<P> {
             if self.handle(input) == Flow::Stop {
                 return;
             }
+            for input in inputs.try_iter() {
+                if self.handle(input) == Flow::Stop {
+                    return;
+                }
+            }
+            self.settle();
         }
+    }
+
+    /// What is done once per burst of inputs, when the queue ran empty: saves the
+    /// arrangement if it changed and logs failures of the window system not seen
+    /// before.
+    pub fn settle(&mut self) {
+        self.save_layout();
+        self.log_new_failures();
     }
 
     /// Stops the daemon: writes the on-screen frame of every parked window and waits
@@ -217,6 +256,7 @@ impl<P: Desktop> Daemon<P> {
             return;
         }
         self.phase = Phase::Stopped;
+        self.save_layout();
         log::info("stopping: putting parked windows back on screen");
         self.restore_parked();
         self.hotkeys.clear();
@@ -261,24 +301,37 @@ impl<P: Desktop> Daemon<P> {
     /// that are about to be parked before the first frame is written.
     fn apply(&mut self, input: Input) -> Result<(), Error> {
         let effects = self.world.apply(input)?;
+        self.carry_out(effects);
+        Ok(())
+    }
+
+    /// Carries out what the model decided, with the state file ahead of every write.
+    fn carry_out(&mut self, effects: Vec<Effect>) {
         self.persist_ahead();
         self.perform(effects);
         self.hotkeys.sync(&self.world);
         self.persist();
-        Ok(())
     }
 
     /// Handles what the window system reported. A list of all windows is also the
     /// moment to retry frames a crashed run left behind: the platform now knows its
     /// windows, which it may not have at start (no permission yet, or a slow app).
+    /// The first such list restores the saved arrangement, after the frames of a
+    /// crashed run were written back, so a window the arrangement keeps on a hidden
+    /// workspace is parked again and every other one is on screen.
     fn platform_input(&mut self, mut input: Input) {
         match &mut input {
             Input::Sweep(windows) => {
                 self.retry_recovery();
-                for window in windows {
+                for window in windows.iter_mut() {
                     self.describe_recovered(window);
                 }
                 self.recovering.clear();
+                if self.arrangement.is_waiting() {
+                    let saved = self.arrangement.take_saved();
+                    self.first_sweep(saved, std::mem::take(windows));
+                    return;
+                }
             }
             Input::WindowAppeared(window) => self.describe_recovered(window),
             Input::WindowGone(_)

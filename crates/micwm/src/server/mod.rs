@@ -41,14 +41,19 @@ use crate::queue::{DaemonInput, DaemonSender, queue};
 use crate::seams::{ConfigSource, Desktop, HotkeySink};
 use crate::{signals, state_file, sys};
 
-/// Where a server keeps its socket and its state file.
+/// Where a server keeps its socket, its state file, and its layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerPaths {
     /// The Unix socket clients connect to.
     pub socket: PathBuf,
     /// The file that holds the frames of parked windows.
     pub state: PathBuf,
+    /// The file that holds the arrangement of workspaces and windows, for a restart.
+    pub layout: PathBuf,
 }
+
+/// The name of the layout file, in the directory of the state file.
+pub const LAYOUT_FILE: &str = "layout.json";
 
 /// The environment variable that names the socket, for a second instance or a test.
 pub const SOCKET_ENV: &str = "MICWM_SOCKET";
@@ -74,8 +79,9 @@ impl ServerPaths {
     }
 
     /// The paths of the current user: the socket from
-    /// [`ServerPaths::socket_for_current_user`] and the state file from `MICWM_STATE`
-    /// when set, otherwise from [`state_file::default_path`].
+    /// [`ServerPaths::socket_for_current_user`], the state file from `MICWM_STATE`
+    /// when set, otherwise from [`state_file::default_path`], and the layout file
+    /// ([`LAYOUT_FILE`]) in the state file's directory.
     ///
     /// # Errors
     ///
@@ -84,10 +90,19 @@ impl ServerPaths {
         let xdg = std::env::var_os("XDG_STATE_HOME");
         let home = std::env::var_os("HOME");
         let state = Self::state_from(std::env::var_os(STATE_ENV), xdg.as_deref(), home.as_deref())?;
-        Ok(Self {
-            socket: Self::socket_for_current_user(),
+        Ok(Self::with_state(Self::socket_for_current_user(), state))
+    }
+
+    /// The paths for a socket and a state file, with the layout file next to the state
+    /// file.
+    #[must_use]
+    pub fn with_state(socket: PathBuf, state: PathBuf) -> Self {
+        let layout = state.with_file_name(LAYOUT_FILE);
+        Self {
+            socket,
             state,
-        })
+            layout,
+        }
     }
 
     fn state_from(
@@ -102,14 +117,16 @@ impl ServerPaths {
             .context("cannot place the state file: set HOME, XDG_STATE_HOME, or MICWM_STATE")
     }
 
-    /// The same socket with a state file of its own, so that a dry run, which only
-    /// pretends to move windows, can neither use up nor overwrite the frames a real run
-    /// saved for crash recovery.
+    /// The same socket with a state file and a layout file of its own, so that a dry
+    /// run, which only pretends to move windows, can neither use up nor overwrite the
+    /// frames and the arrangement a real run saved.
     #[must_use]
     pub fn for_dry_run(mut self) -> Self {
-        let mut name = self.state.file_name().unwrap_or_default().to_os_string();
-        name.push(".dry-run");
-        self.state.set_file_name(name);
+        for path in [&mut self.state, &mut self.layout] {
+            let mut name = path.file_name().unwrap_or_default().to_os_string();
+            name.push(".dry-run");
+            path.set_file_name(name);
+        }
         self
     }
 }
@@ -130,7 +147,7 @@ pub struct ServerSetup<P: Desktop> {
 pub struct Bound {
     socket: SocketServer,
     inputs: Receiver<DaemonInput>,
-    state: PathBuf,
+    paths: ServerPaths,
 }
 
 /// A running daemon with its socket.
@@ -141,8 +158,9 @@ pub struct Server<P: Desktop> {
 }
 
 impl<P: Desktop> Server<P> {
-    /// Handles everything that is queued and returns without waiting. Call it from the
-    /// thread that owns the server whenever the queue's waker fired.
+    /// Handles everything that is queued, then lets the daemon
+    /// [settle](Daemon::settle), and returns without waiting. Call it from the thread
+    /// that owns the server whenever the queue's waker fired.
     pub fn pump(&mut self) -> Flow {
         if self.daemon.is_stopped() {
             return Flow::Stop;
@@ -154,7 +172,10 @@ impl<P: Desktop> Server<P> {
                         return self.stop();
                     }
                 }
-                Err(TryRecvError::Empty) => return Flow::Continue,
+                Err(TryRecvError::Empty) => {
+                    self.daemon.settle();
+                    return Flow::Continue;
+                }
                 Err(TryRecvError::Disconnected) => return self.stop(),
             }
         }
@@ -205,15 +226,16 @@ impl Bound {
         Ok(Self {
             socket,
             inputs,
-            state: paths.state.clone(),
+            paths: paths.clone(),
         })
     }
 
-    /// Builds the daemon and lets it take over: crash recovery from the state file,
-    /// then the first sweep. Call it on the thread that will run or pump the server.
+    /// Builds the daemon and lets it take over: the saved layout is read, crash
+    /// recovery from the state file, then the first sweep. Call it on the thread that will run or pump the server.
     pub fn start<P: Desktop>(self, setup: ServerSetup<P>) -> Server<P> {
         let options = DaemonOptions {
-            state_path: self.state,
+            state_path: self.paths.state,
+            layout_path: self.paths.layout,
         };
         let mut daemon = Daemon::new(setup.platform, setup.config, setup.hotkeys, options);
         daemon.start();

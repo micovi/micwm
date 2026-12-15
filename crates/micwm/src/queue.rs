@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
 
-use micwm_core::Input;
+use micwm_core::{Command, Input};
 use micwm_ipc::{Event, Request, Response};
 
 /// Something the daemon must handle. Inputs are handled one at a time, in queue order.
@@ -17,6 +17,9 @@ pub enum DaemonInput {
     /// A registered hotkey was pressed; the ID is the one given to the
     /// [`HotkeySink`](crate::seams::HotkeySink).
     Hotkey(u32),
+    /// A command from the user that has no client to answer, such as a click on the
+    /// menu bar item. A failure is logged.
+    Command(Command),
     /// A client asked for something. The answer goes to `reply`.
     Request {
         /// The request.

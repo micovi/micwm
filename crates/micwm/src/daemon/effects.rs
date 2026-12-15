@@ -34,6 +34,16 @@ impl<P: Desktop> Daemon<P> {
         Ok(())
     }
 
+    /// Logs each failure the platform reports that was not logged before. A failure
+    /// that repeats is counted in `server status`, not logged again.
+    pub(super) fn log_new_failures(&mut self) {
+        for failure in self.platform.failures() {
+            if self.failures_logged.insert(failure.what.clone()) {
+                log::warn(&format!("window system call failed: {failure}"));
+            }
+        }
+    }
+
     /// Reads the usable screen area again, in case a change went unnoticed.
     pub(super) fn reread_screen(&mut self) {
         match self.platform.screen() {

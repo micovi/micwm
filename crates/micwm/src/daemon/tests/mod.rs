@@ -1,5 +1,7 @@
 //! The daemon against the fake platform.
 
+mod layout;
+
 use std::fs;
 use std::sync::mpsc::{self, sync_channel};
 
@@ -42,6 +44,7 @@ impl Rig {
             Box::new(hotkeys.clone()),
             DaemonOptions {
                 state_path: dir.path().join("state/state.json"),
+                layout_path: dir.path().join("state/layout.json"),
             },
         );
         Self {
@@ -781,6 +784,7 @@ fn an_invalid_config_at_start_means_defaults_and_a_status_error() {
             dry_run: false,
             ax_timeouts: 0,
             ax_failures: 0,
+            ax_recent_failures: vec![],
         }
     );
 }
@@ -807,6 +811,7 @@ fn a_source_can_supply_its_own_fallback_config() {
         Box::new(hotkeys.clone()),
         DaemonOptions {
             state_path: dir.path().join("state.json"),
+            layout_path: dir.path().join("layout.json"),
         },
     );
     assert_eq!(hotkeys.chords(), vec!["alt-q"]);

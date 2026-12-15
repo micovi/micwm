@@ -44,6 +44,7 @@ pub fn input(input: &DaemonInput) -> String {
     match input {
         DaemonInput::Platform(input) => platform(input),
         DaemonInput::Hotkey(id) => format!("hotkey {id} pressed"),
+        DaemonInput::Command(command) => format!("command from the menu bar: {command}"),
         DaemonInput::Request { request, .. } => format!("request: {request:?}"),
         DaemonInput::Rejected { message, .. } => format!("rejected line: {message}"),
         DaemonInput::Subscribe { .. } => "a client subscribed to events".to_owned(),

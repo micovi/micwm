@@ -51,6 +51,32 @@ pub fn default_path(xdg_state_home: Option<&OsStr>, home: Option<&OsStr>) -> Opt
     Some(base.join("micwm").join("state.json"))
 }
 
+/// Writes `bytes` and a line break to `path`: into `<path>.tmp` in the same directory
+/// first (creating the directory), then renamed over `path`, so a crash never leaves
+/// half a file behind.
+///
+/// # Errors
+///
+/// When the directory or the file cannot be written.
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let temp = temp_path(path);
+    let mut file = File::create(&temp)?;
+    file.write_all(bytes)?;
+    file.write_all(b"\n")?;
+    drop(file);
+    fs::rename(&temp, path)
+}
+
+/// Where [`write_atomically`] writes before the rename.
+fn temp_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    path.with_file_name(name)
+}
+
 /// The state file at one path.
 #[derive(Debug, Clone)]
 pub struct StateFile {
@@ -126,20 +152,8 @@ impl StateFile {
             });
         }
         let json = serde_json::to_string(&saved).context("encoding the state file")?;
-        self.write_atomically(json.as_bytes())
+        write_atomically(&self.path, json.as_bytes())
             .with_context(|| format!("writing {}", self.path.display()))
-    }
-
-    fn write_atomically(&self, bytes: &[u8]) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let temp = self.path.with_extension("json.tmp");
-        let mut file = File::create(&temp)?;
-        file.write_all(bytes)?;
-        file.write_all(b"\n")?;
-        drop(file);
-        fs::rename(&temp, &self.path)
     }
 
     /// Deletes the file. A missing file is fine.
@@ -190,7 +204,11 @@ mod tests {
         assert_eq!(file.load().unwrap(), None);
         file.save(&frames()).unwrap();
         assert_eq!(file.load().unwrap(), Some(frames()));
-        assert!(!file.path().with_extension("json.tmp").exists());
+        assert!(!temp_path(file.path()).exists());
+        assert_eq!(
+            temp_path(Path::new("/s/state.json.dry-run")),
+            PathBuf::from("/s/state.json.dry-run.tmp")
+        );
         let text = fs::read_to_string(file.path()).unwrap();
         assert!(text.starts_with("{\"version\":1,\"frames\":[{\"window\":7,\"x\":8,"));
     }
