@@ -64,8 +64,14 @@ fn default_keymap_single_keys() {
     assert_eq!(command(&config, DEFAULT_MODE, "alt-shift-space"), "float");
     assert_eq!(command(&config, DEFAULT_MODE, "alt-r"), "mode resize");
     assert_eq!(command(&config, "resize", "escape"), "mode default");
-    assert_eq!(config.bindings[DEFAULT_MODE].len(), 30);
+    assert_eq!(config.bindings[DEFAULT_MODE].len(), 31);
     assert_eq!(config.bindings["resize"].len(), 5);
+}
+
+#[test]
+fn default_keymap_retiles_with_alt_shift_r() {
+    let config = default_config();
+    assert_eq!(command(&config, DEFAULT_MODE, "alt-shift-r"), "retile");
 }
 
 #[test]
