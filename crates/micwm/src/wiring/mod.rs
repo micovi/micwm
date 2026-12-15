@@ -26,9 +26,9 @@
 //! # Threads
 //!
 //! - **Main:** the `AppKit` run loop. Hotkey presses, menu bar clicks, and workspace
-//!   notifications arrive
-//!   here. Each wake runs the closure, which pumps the server until the queue is
-//!   empty, so coalesced wakes lose nothing. The model is only ever touched here.
+//!   notifications arrive here. Each wake runs the closure, which pumps the server
+//!   until the queue is empty, so coalesced wakes lose nothing. The model is only
+//!   ever touched here.
 //! - **`micwm-socket`, `micwm-client`:** turn request lines into queue inputs.
 //! - **`micwm-signals`:** turns SIGINT and SIGTERM into a shutdown input.
 //! - **`micwm-inputs`:** forwards the backend's [`micwm_core::Input`]s into the queue.
