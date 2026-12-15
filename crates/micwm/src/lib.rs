@@ -16,6 +16,7 @@ pub mod onboarding;
 pub mod queue;
 pub mod seams;
 pub mod server;
+pub mod service;
 pub mod signals;
 pub mod state_file;
 mod sys;

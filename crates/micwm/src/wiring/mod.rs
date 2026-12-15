@@ -53,6 +53,7 @@ mod desktop;
 mod hotkeys;
 mod menu;
 mod restart;
+mod service;
 mod start;
 
 use std::cell::Cell;
@@ -87,6 +88,7 @@ pub fn seams() -> Seams<'static> {
         list_windows: &debug::list_windows,
         dump_window: &debug::dump_window,
         onboarding: &crate::onboarding::run_command,
+        service: &service::run_service,
     }
 }
 
@@ -224,7 +226,9 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
             MenuContext {
                 daemon: sender.clone(),
                 config: config.path().to_owned(),
-                log: start::log_file(std::env::var_os("HOME").map(PathBuf::from).as_deref()),
+                log: crate::service::log_file(
+                    std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+                ),
                 after_stop: Rc::clone(&after_stop),
             },
         )),

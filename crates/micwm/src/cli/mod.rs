@@ -17,9 +17,10 @@ use std::process::ExitCode;
 
 use micwm_ipc::{Reply, Request, Response, encode};
 
-use self::args::{Action, Detail, Format, Invocation, Place, RunOptions, Scope};
+use self::args::{Action, Detail, Format, Invocation, Place, RunOptions, Scope, ServiceCommand};
 use self::client::Client;
 use crate::server::ServerPaths;
+use crate::service::Report;
 
 /// The exit code for a failed request or a daemon that is not running.
 pub const EXIT_FAILURE: u8 = 1;
@@ -42,6 +43,9 @@ pub type StartServer<'a> = &'a dyn Fn(&Path) -> Result<String, String>;
 /// to print, or why it could not.
 pub type ShowOnboarding<'a> = &'a dyn Fn(Place) -> Result<String, String>;
 
+/// Runs `micwm service <command>`: the report, or why it failed.
+pub type RunService<'a> = &'a dyn Fn(ServiceCommand) -> Result<Report, String>;
+
 /// What the client cannot do by itself; filled in by [`crate::wiring`].
 #[derive(Clone, Copy)]
 pub struct Seams<'a> {
@@ -55,6 +59,8 @@ pub struct Seams<'a> {
     pub dump_window: DumpWindow<'a>,
     /// Runs `micwm onboarding`.
     pub onboarding: ShowOnboarding<'a>,
+    /// Runs `micwm service`.
+    pub service: RunService<'a>,
 }
 
 /// The bundle identifier of `micwm.app`, as `scripts/bundle.sh` writes it.
@@ -133,9 +139,15 @@ pub fn run(args: &[String], context: &Context<'_>, out: &mut dyn Write, err: &mu
             return EXIT_USAGE;
         }
     };
-    match execute(&invocation, context, out) {
+    finish(execute(&invocation, context, out), err)
+}
+
+/// The exit code of a run, after saying why it failed.
+fn finish(result: Result<(), Failure>, err: &mut dyn Write) -> u8 {
+    match result {
         Ok(()) => 0,
         Err(failure) => {
+            // Nothing can be done when stderr is closed.
             let _ = writeln!(err, "micwm: {}", failure.message);
             failure.code
         }
@@ -169,6 +181,9 @@ fn execute(
             return print_lines(out, dump.map_err(Failure::new)?);
         }
         Action::Onboarding(place) => return onboarding(*place, context, out),
+        Action::Service(command) => {
+            return service(*command, invocation.format, context, out);
+        }
         Action::Events => return events(invocation.format, context, out),
         Action::Command(text) => Request::Command { text: text.clone() },
         Action::Ls(_) => Request::Ls,
@@ -203,7 +218,8 @@ fn execute(
         | Action::ServerStop
         | Action::DebugWindows
         | Action::DumpWindow(_)
-        | Action::Onboarding(_) => Shape {
+        | Action::Onboarding(_)
+        | Action::Service(_) => Shape {
             scope: Scope::All,
             detail: Detail::Summary,
         },
@@ -216,10 +232,29 @@ fn execute(
 /// Runs `micwm onboarding`; prints nothing when there is nothing to say.
 fn onboarding(place: Place, context: &Context<'_>, out: &mut dyn Write) -> Result<(), Failure> {
     let message = (context.seams.onboarding)(place).map_err(Failure::new)?;
-    if message.is_empty() {
+    print_unless_empty(out, message)
+}
+
+/// Runs `micwm service`: the report for people, or the state as one line of JSON.
+fn service(
+    command: ServiceCommand,
+    format: Format,
+    context: &Context<'_>,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    let report = (context.seams.service)(command).map_err(Failure::new)?;
+    match format {
+        Format::Human => print_lines(out, report.message),
+        Format::Json => print(out, &encode(&report.state).map_err(Failure::new)?),
+    }
+}
+
+/// Prints text as lines, or nothing when it is empty.
+fn print_unless_empty(out: &mut dyn Write, text: String) -> Result<(), Failure> {
+    if text.is_empty() {
         return Ok(());
     }
-    print_lines(out, message)
+    print_lines(out, text)
 }
 
 /// How much of an answer is printed for people.

@@ -11,6 +11,7 @@ use std::os::unix::process::CommandExt;
 
 use crate::cli::BUNDLE_ID;
 use crate::cli::client::Client;
+use crate::service::{self, log_file};
 use crate::sys;
 
 /// How often the daemon's socket is tried after the start.
@@ -28,16 +29,6 @@ pub enum Plan {
     Launchd(PathBuf),
     /// As a detached child of this command, logging to this file.
     Detached(PathBuf),
-}
-
-/// The log file of a daemon in the background, for a user whose home is `home`: the
-/// launch agent and `server start` both write there.
-#[must_use]
-pub fn log_file(home: Option<&Path>) -> PathBuf {
-    home.map_or_else(
-        || PathBuf::from("/tmp/micwm.log"),
-        |home| home.join("Library/Logs/micwm/micwm.log"),
-    )
 }
 
 /// Chooses how to start the daemon.
@@ -89,8 +80,8 @@ pub fn started_message(plan: &Plan) -> String {
 pub fn start_server(socket: &Path) -> Result<String, String> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let agent = home
-        .as_ref()
-        .map(|home| home.join(format!("Library/LaunchAgents/{BUNDLE_ID}.plist")))
+        .as_deref()
+        .map(service::plist_path)
         .filter(|plist| plist.is_file());
     let log = log_file(home.as_deref());
     let answers = || Client::connect(socket).is_ok();
@@ -192,15 +183,6 @@ mod tests {
             plan(false, None, PathBuf::from("/l")),
             Plan::Detached(PathBuf::from("/l"))
         );
-    }
-
-    #[test]
-    fn the_log_file_is_in_the_user_library() {
-        assert_eq!(
-            log_file(Some(Path::new("/Users/a"))),
-            PathBuf::from("/Users/a/Library/Logs/micwm/micwm.log")
-        );
-        assert_eq!(log_file(None), PathBuf::from("/tmp/micwm.log"));
     }
 
     #[test]
