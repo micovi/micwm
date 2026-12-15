@@ -385,6 +385,27 @@ fn capitalized(name: &str) -> String {
     })
 }
 
+/// Up to three workspace names bound in the `default` mode, digits first; `1 2 3` when
+/// fewer than two are bound.
+#[must_use]
+pub fn menu_bar_names(config: &Config) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(bindings) = config.bindings.get(DEFAULT_MODE) {
+        for command in bindings.values() {
+            if let Some(name) = workspace_name(command) {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    names.sort_by_key(|name| rank(name));
+    names.dedup();
+    if names.len() < 2 {
+        return ["1", "2", "3"].map(str::to_owned).to_vec();
+    }
+    names.truncate(3);
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use micwm_core::{Command, Config, DEFAULT_MODE, KeyChord};
@@ -564,5 +585,17 @@ mod tests {
                 .unwrap_or_default();
             proptest::prop_assert_eq!(seen, expected);
         }
+    }
+
+    #[test]
+    fn menu_bar_names_come_from_workspace_bindings() {
+        assert_eq!(
+            menu_bar_names(&config(micwm_config::DEFAULT_INIT_LUA)),
+            ["1", "2", "3"]
+        );
+        let lua = r#"require("micwm").bind("alt-c", "workspace C")
+            require("micwm").bind("alt-1", "workspace 1")"#;
+        assert_eq!(menu_bar_names(&config(lua)), ["1", "C"]);
+        assert_eq!(menu_bar_names(&Config::default()), ["1", "2", "3"]);
     }
 }
