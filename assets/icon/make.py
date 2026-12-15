@@ -5,10 +5,13 @@
 """Draw the micwm app icon as pixel art and write the .iconset PNGs.
 
 The icon is the three blocks of the landing page logo (site/tile.svg) in paper,
-floating in a sky-blue tile over a grassy hill with a dark ledge. It is drawn on
-a pixel grid and scaled up by whole numbers, so every size stays crisp. The two
-smallest sizes get their own grids, because the large one cannot shrink without
-blurring.
+floating in a blue sky over a grassy hill. It is drawn on a pixel grid and
+scaled up by whole numbers, so every size stays crisp. The two smallest sizes
+get their own grids, because the large one cannot shrink without blurring.
+
+The artwork fills the whole square. macOS 26 and later mask such icons to the
+system's rounded shape; an icon with its own transparent corners would instead
+be shrunk onto a gray plate.
 
 `assets/icon/build.sh` runs this and then packs the PNGs into micwm.icns.
 """
@@ -23,8 +26,6 @@ type Rgba = tuple[int, int, int, int]
 type Canvas = list[list[Rgba]]
 type Pixels = set[tuple[int, int]]
 
-CLEAR: Rgba = (0, 0, 0, 0)
-
 
 def hex_rgba(value: str) -> Rgba:
     """Turn "#rrggbb" into an opaque RGBA tuple."""
@@ -35,16 +36,11 @@ PAPER = hex_rgba("#fffdf1")
 SKY = hex_rgba("#008aff")
 GLOW = hex_rgba("#badfff")
 SHADOW = hex_rgba("#165eb9")
-LEDGE = hex_rgba("#13569e")
-LEDGE_DARK = hex_rgba("#0d3f78")
 GRASS = hex_rgba("#4fb83a")
 GRASS_TOP = hex_rgba("#8fdc4a")
 SOIL = hex_rgba("#2f7d2e")
 SOIL_DARK = hex_rgba("#1d5424")
 SUN = hex_rgba("#ffdf58")
-INK = hex_rgba("#102946")
-
-NEIGHBORS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 @dataclass(frozen=True)
@@ -88,7 +84,7 @@ class Logo:
 
 @dataclass(frozen=True)
 class Ridge:
-    """A hill along the bottom of the tile.
+    """A hill along the bottom of the icon.
 
     Attributes:
         fill: Color of the hill.
@@ -109,39 +105,22 @@ class Grid:
 
     Attributes:
         size: Width and height of the grid.
-        inset: Gap between the grid edge and the tile's ink outline.
-        radius: Tile corner radius.
-        ledge: Height of the ledge under the tile face.
+        ledge: Rows of dark soil under the grass.
         logo: The logo's proportions.
         glow: Whether the logo gets a light line above its dark shadow.
         sparkles: (x, y, arm, color) of each twinkle.
         ridges: Hills, drawn back to front.
-        ground: Rows at the bottom of the face the logo is centered above.
+        ground: Rows at the bottom the logo is centered above.
 
     """
 
     size: int
-    inset: int
-    radius: int
     ledge: int
     logo: Logo
     glow: bool = False
     sparkles: tuple[tuple[int, int, int, Rgba], ...] = ()
     ridges: tuple[Ridge, ...] = ()
     ground: int = 0
-
-
-def rounded(size: int, inset: int, radius: int) -> Pixels:
-    """Return a square with stepped, circular corners, `inset` from each edge."""
-    lo, hi = inset, size - inset
-    pixels: Pixels = set()
-    for y in range(lo, hi):
-        for x in range(lo, hi):
-            cx = min(max(x + 0.5, lo + radius), hi - radius)
-            cy = min(max(y + 0.5, lo + radius), hi - radius)
-            if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= radius**2:
-                pixels.add((x, y))
-    return pixels
 
 
 def shifted(pixels: Pixels, dx: int, dy: int) -> Pixels:
@@ -170,32 +149,25 @@ def ridge_pixels(ridge: Ridge, size: int, bottom: int) -> Pixels:
 def draw(grid: Grid) -> Canvas:
     """Draw one icon grid."""
     n = grid.size
-    canvas: Canvas = [[CLEAR] * n for _ in range(n)]
+    canvas: Canvas = [[SKY] * n for _ in range(n)]
 
     def fill(pixels: Pixels, color: Rgba) -> None:
         for x, y in pixels:
             if 0 <= x < n and 0 <= y < n:
                 canvas[y][x] = color
 
-    outline = rounded(n, grid.inset + 1, grid.radius - 1)
-    rim = set().union(*(shifted(outline, dx, dy) for dx, dy in NEIGHBORS))
-    fill(rim - outline, INK)
-    face = outline & shifted(outline, 0, -grid.ledge)
-    ledge, ledge_dark = (SOIL, SOIL_DARK) if grid.ridges else (LEDGE, LEDGE_DARK)
-    fill(outline, ledge)
-    fill(outline - shifted(outline, 0, -1), ledge_dark)
-
-    face_top = min(y for _, y in face)
-    face_bottom = max(y for _, y in face)
-    fill(face, SKY)
+    face_bottom = n - grid.ledge - 1
+    face = {(x, y) for x in range(n) for y in range(face_bottom + 1)}
+    fill({(x, y) for x in range(n) for y in range(face_bottom + 1, n)}, SOIL)
+    fill({(x, n - 1) for x in range(n)}, SOIL_DARK)
     for ridge in grid.ridges:
         hill = ridge_pixels(ridge, n, face_bottom)
-        fill(hill & face, ridge.fill)
-        fill((hill - shifted(hill, 0, 1)) & face, ridge.crest)
+        fill(hill, ridge.fill)
+        fill(hill - shifted(hill, 0, 1), ridge.crest)
 
     sky_bottom = face_bottom - grid.ground
     left = (n - grid.logo.width) // 2
-    top = face_top + (sky_bottom - face_top + 1 - grid.logo.height) // 2
+    top = (sky_bottom + 1 - grid.logo.height) // 2
     logo = shifted(grid.logo.pixels(), left, top)
     depth = 3 if grid.glow else 1
     fill(shifted(logo, 0, depth) & face, SHADOW)
@@ -235,33 +207,27 @@ def png(canvas: Canvas, scale: int) -> bytes:
 
 GRID_16 = Grid(
     size=16,
-    inset=1,
-    radius=3,
     ledge=1,
     logo=Logo(10, 9, 1, 1, 4),
-    ridges=(Ridge(GRASS, GRASS_TOP, ((0, 1, 99),)),),
-    ground=1,
+    ridges=(Ridge(GRASS, GRASS_TOP, ((0, 2, 99),)),),
+    ground=2,
 )
 GRID_32 = Grid(
     size=32,
-    inset=3,
-    radius=6,
     ledge=1,
     logo=Logo(16, 13, 2, 1, 6),
     sparkles=((26, 6, 1, SUN),),
-    ridges=(Ridge(GRASS, GRASS_TOP, ((0, 3, 9), (10, 4, 4), (26, 3, 4))),),
-    ground=2,
+    ridges=(Ridge(GRASS, GRASS_TOP, ((0, 4, 99), (10, 6, 4), (26, 5, 4))),),
+    ground=4,
 )
 GRID_64 = Grid(
     size=64,
-    inset=6,
-    radius=12,
     ledge=3,
     logo=Logo(30, 26, 3, 3, 12),
     glow=True,
     sparkles=((50, 13, 2, SUN), (12, 18, 1, PAPER)),
-    ridges=(Ridge(GRASS, GRASS_TOP, ((0, 5, 99), (16, 9, 4), (49, 8, 4))),),
-    ground=4,
+    ridges=(Ridge(GRASS, GRASS_TOP, ((0, 8, 99), (16, 12, 4), (49, 11, 4))),),
+    ground=7,
 )
 
 # iconset file name -> (grid, scale)
