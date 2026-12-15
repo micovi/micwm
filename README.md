@@ -54,6 +54,26 @@ permission the daemon starts, says how to grant it, touches no window, and begin
 work once the permission is there. If nothing happens after the grant, stop it with
 Ctrl-C and start it again.
 
+## Setup window
+
+A small window in five steps: what micwm does, workspaces and the menu bar item, the
+Accessibility permission, your keys (read from `init.lua`), and where the config is.
+The permission row checks once every half second and turns green by itself once the
+permission is there; "Open System Settings" asks macOS once (so micwm appears in the
+list) and opens the pane.
+
+- `micwm onboarding` opens it in `micwm.app` (the bundle the binary is in, else
+  `~/Applications/micwm.app`), so the permission it shows is the app's.
+  `micwm onboarding --here` opens it in the current process instead; the permission
+  shown is then your terminal's.
+- `micwm server run` opens it once by itself when the permission or `init.lua` is
+  missing, instead of the system prompt. Closing it writes
+  `~/.local/state/micwm/onboarded` (next to the state file); delete that file to see it
+  at the next start again. A dry run never opens it.
+
+To look at it without a daemon: `cargo run -p micwm-macos --example onboarding`, or
+`-- --snapshot <dir>` to render every step to PNG in light and dark.
+
 ## First run
 
 Do these in order. Each step risks a little more than the one before.
@@ -165,6 +185,7 @@ micwm server status -v              # also lists the recent failed AX calls
 micwm sync                          # read the screen and all windows again
 micwm reload                        # load init.lua again
 micwm server stop
+micwm onboarding                    # the setup window (see below)
 micwm --help
 ```
 
