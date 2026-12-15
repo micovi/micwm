@@ -5,6 +5,7 @@ mod command;
 mod focus;
 mod park;
 mod query;
+mod restore;
 mod workspace;
 
 use std::collections::BTreeMap;
@@ -14,7 +15,7 @@ use self::workspace::Workspace;
 use crate::config::{Config, DEFAULT_MODE};
 use crate::error::Error;
 use crate::event::{Effect, Event, EventKind, Input, LockState};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::ids::{Revision, WindowId, WorkspaceId};
 use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 
@@ -48,7 +49,21 @@ struct Window {
     /// hidden) while it was parked. It still sits at the parking corner and must be
     /// put back at quit like every parked window.
     home: Option<Rect>,
+    /// The smallest size the layout gives the window, learned from frames it refused
+    /// to shrink to. Zero on an axis without a known minimum.
+    minimum: Size,
+    /// The latest minimum learned. A larger one takes effect at once; a smaller one
+    /// only at the next input that is not a frame report, so that frame reports alone
+    /// can never lead back and forth between two layouts.
+    learned: Size,
+    /// The frames written before the last one, oldest first, at most
+    /// [`EARLIER_REQUESTS`]. A report of one of them is a late answer to an old
+    /// request, not a refusal of the current one.
+    earlier: Vec<Rect>,
 }
+
+/// How many earlier frame requests a window remembers.
+const EARLIER_REQUESTS: usize = 4;
 
 impl Window {
     const fn state(&self) -> WindowState {
@@ -93,9 +108,10 @@ pub struct World {
     lock: LockState,
     /// The window the system last reported as focused, known to the model or not.
     native_focus: Option<WindowId>,
-    /// The window of the last `Focus` effect, until the next focus report. `None` when
-    /// that window had the native focus already.
-    awaited_focus: Option<WindowId>,
+    /// What the next focus report is expected to be an answer to.
+    echo: Echo,
+    /// The workspace that was visible before the current one, for `workspace back`.
+    previous: Option<WorkspaceId>,
 }
 
 impl World {
@@ -122,7 +138,8 @@ impl World {
             revision: Revision::default(),
             lock: LockState::Unlocked,
             native_focus: None,
-            awaited_focus: None,
+            echo: Echo::Nothing,
+            previous: None,
         }
     }
 
@@ -139,6 +156,19 @@ impl World {
     /// world as it was. Inputs about unknown windows are dropped without error.
     pub fn apply(&mut self, input: Input) -> Result<Vec<Effect>, Error> {
         let mut out = Out::default();
+        // Minimums that went down take effect with anything but a frame report.
+        let settle = match &input {
+            Input::FrameObserved { .. } => false,
+            Input::WindowAppeared(_)
+            | Input::WindowGone(_)
+            | Input::WindowFocused(_)
+            | Input::NativeStateChanged { .. }
+            | Input::ScreenChanged(_)
+            | Input::Sweep(_)
+            | Input::LockChanged(_)
+            | Input::Command(_)
+            | Input::ConfigLoaded(_) => true,
+        };
         match input {
             Input::WindowAppeared(info) => self.new_window(info, &mut out),
             Input::WindowGone(id) => self.window_gone(id, &mut out),
@@ -150,6 +180,9 @@ impl World {
             Input::LockChanged(lock) => self.lock_changed(lock, &mut out),
             Input::Command(command) => self.run(command, &mut out)?,
             Input::ConfigLoaded(config) => self.config_loaded(config, &mut out),
+        }
+        if settle {
+            self.settle_minimums(&mut out);
         }
         self.sync_frames(&mut out);
         Ok(self.finish(out))
@@ -168,7 +201,11 @@ impl World {
             FocusRequest::Focused => {
                 if let Some(window) = self.focused_window() {
                     // A window that has the native focus already sends no new report.
-                    self.awaited_focus = (self.native_focus != Some(window)).then_some(window);
+                    self.echo = if self.native_focus == Some(window) {
+                        Echo::Nothing
+                    } else {
+                        Echo::Request(window)
+                    };
                     effects.push(Effect::Focus(window));
                 }
             }
@@ -262,7 +299,12 @@ impl World {
             return;
         };
         let name = workspace.name.clone();
+        self.previous = Some(self.monitor.visible);
         self.monitor.visible = id;
+        if self.echo == Echo::Emptied {
+            // The emptied workspace is no longer on screen.
+            self.echo = Echo::Nothing;
+        }
         out.publish(EventKind::WorkspaceChanged {
             workspace: id,
             name,
@@ -277,6 +319,19 @@ enum FocusRequest {
     None,
     /// Focus whichever window is focused once the input is fully applied.
     Focused,
+}
+
+/// What the next focus report answers. It is taken by the first report that follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Echo {
+    /// Nothing in particular: the report is the user's doing.
+    #[default]
+    Nothing,
+    /// The `Focus` effect for this window, which did not have the native focus.
+    Request(WindowId),
+    /// The focused window of the visible workspace went away and left it empty. The
+    /// system focuses a window of its own choosing.
+    Emptied,
 }
 
 /// Who moved the focus.

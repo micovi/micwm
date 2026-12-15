@@ -181,3 +181,107 @@ fn a_layout_without_an_engine_falls_back_to_bsp() {
     );
     assert_eq!(world.workspaces()[0].layout, LayoutKind::Bsp);
 }
+
+fn visible_after(world: &mut World, text: &str) -> u32 {
+    run(world, text);
+    world.monitor().visible.0
+}
+
+#[test]
+fn workspace_back_toggles_between_the_last_two() {
+    let mut world = world_with(1);
+    run(&mut world, "workspace 2");
+    run(&mut world, "workspace 3");
+    let effects = run(&mut world, "workspace back");
+    assert_eq!(events(&effects), vec![changed(2, "2")]);
+    assert_eq!(visible_after(&mut world, "workspace back"), 3);
+    assert_eq!(visible_after(&mut world, "workspace 1"), 1);
+    assert_eq!(visible_after(&mut world, "workspace back"), 3);
+}
+
+#[test]
+fn workspace_back_focuses_and_brings_back_windows() {
+    let mut world = world_with(1);
+    run(&mut world, "workspace 2");
+    let effects = run(&mut world, "workspace back");
+    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    assert_eq!(focus_effect(&effects), Some(1));
+    assert_eq!(set_frames(&effects), vec![(1, SCREEN)]);
+}
+
+#[test]
+fn workspace_back_without_a_previous_one_does_nothing() {
+    let mut world = world_with(1);
+    let revision = world.revision();
+    assert_eq!(run(&mut world, "workspace back"), vec![]);
+    assert_eq!(world.revision(), revision);
+    assert_eq!(world.monitor().visible, WorkspaceId(1));
+}
+
+#[test]
+fn workspace_back_follows_a_switch_made_by_native_focus() {
+    let mut world = world_with(1);
+    run(&mut world, "workspace 2");
+    world.apply(appear(2, WindowKind::Tiled)).unwrap();
+    run(&mut world, "workspace 1");
+    world.apply(Input::WindowFocused(id(1))).unwrap();
+    world.apply(Input::WindowFocused(id(2))).unwrap();
+    assert_eq!(world.monitor().visible, WorkspaceId(2));
+    run(&mut world, "workspace back");
+    assert_eq!(world.monitor().visible, WorkspaceId(1));
+}
+
+#[test]
+fn a_workspace_named_back_is_not_reached_by_workspace_back() {
+    let mut world = world_with(1);
+    world
+        .apply(Input::ConfigLoaded(Config {
+            rules: vec![crate::config::Rule {
+                app: "com.example.app2".to_owned(),
+                float: None,
+                workspace: Some("back".to_owned()),
+            }],
+            ..config()
+        }))
+        .unwrap();
+    world.apply(appear(2, WindowKind::Tiled)).unwrap();
+    assert_eq!(world.window(id(2)).unwrap().workspace, WorkspaceId(2));
+    assert_eq!(run(&mut world, "workspace back"), vec![]);
+    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    run(&mut world, "focus window:2");
+    assert_eq!(world.monitor().visible, WorkspaceId(2));
+}
+
+#[test]
+fn move_to_workspace_with_follow_shows_it_and_keeps_the_focus() {
+    let mut world = world_with(2);
+    let effects = run(&mut world, "move-to-workspace web --follow");
+    assert_eq!(world.monitor().visible, WorkspaceId(2));
+    assert_eq!(world.focused_window(), Some(id(2)));
+    assert_eq!(world.window(id(2)).unwrap().workspace, WorkspaceId(2));
+    assert_eq!(set_frames(&effects), vec![(2, SCREEN), (1, parked(SCREEN))]);
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(events(&effects), vec![changed(2, "web"), focused(2, 2)]);
+}
+
+#[test]
+fn after_a_move_with_follow_the_old_workspace_keeps_its_focus() {
+    let mut world = world_with(2);
+    run(&mut world, "move-to-workspace web --follow");
+    let one = world.workspace_by_id(WorkspaceId(1)).unwrap();
+    assert_eq!(one.focused, Some(id(1)));
+    assert_eq!(visible_after(&mut world, "workspace back"), 1);
+}
+
+#[test]
+fn move_to_the_same_workspace_with_follow_changes_nothing() {
+    let mut world = world_with(1);
+    assert_eq!(run(&mut world, "move-to-workspace --follow 1"), vec![]);
+    assert_eq!(
+        fail(
+            &mut World::new(config(), SCREEN),
+            "move-to-workspace 2 --follow"
+        ),
+        Error::NoFocusedWindow
+    );
+}

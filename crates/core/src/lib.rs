@@ -34,12 +34,12 @@
 //! | [`Input`] | Meaning |
 //! |---|---|
 //! | `WindowAppeared(WindowInfo)` | A window exists. New windows get the rules applied, join a workspace next to its focused window, and take that workspace's focus. For a known window the description is updated; an ignored window whose kind changed joins the layout. |
-//! | `WindowGone(WindowId)` | The window is gone for certain (never send this for a timeout). Dropped while locked. Focus goes to a neighbor. |
-//! | `WindowFocused(WindowId)` | The system focused a window. A window on a hidden workspace makes that workspace visible, unless the report repeats the previous one or is the first after a `Focus` effect for another window. |
-//! | `NativeStateChanged { id, state }` | Fullscreen and minimized windows leave the layout and are inserted again, next to the focused window, when they return to `Normal`. |
-//! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window that did not take its frame is not asked again; a visible floating window keeps the observed frame. |
+//! | `WindowGone(WindowId)` | The window is gone for certain (never send this for a timeout). Dropped while locked. Focus goes to the window of the workspace that had it before, else a neighbor in layout order. |
+//! | `WindowFocused(WindowId)` | The system focused a window. A window on a hidden workspace makes that workspace visible, unless the report repeats the previous one, is the first after a `Focus` effect for another window, or is the first after the visible workspace lost its last window (see [Focus](#focus)). |
+//! | `NativeStateChanged { id, state }` | Fullscreen and minimized windows leave the layout and are inserted again, next to the focused window, when they return to `Normal`. A minimized window hands the focus on like a closed one. |
+//! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window on screen that is larger than requested gets that size as its minimum and the layout makes room (see [Minimum sizes](#minimum-sizes)); one that is smaller is not asked again; a visible floating window keeps the observed frame. |
 //! | `ScreenChanged(Rect)` | The usable area (visible frame) of the monitor changed. |
-//! | `Sweep(Vec<WindowInfo>)` | Full reconcile: unknown windows appear, missing ones are removed (not while locked), and every frame that is off is written again. Send `WindowFocused` for the frontmost window afterwards. |
+//! | `Sweep(Vec<WindowInfo>)` | Full reconcile: unknown windows appear, missing ones are removed (not while locked), and every frame that is off is written again. Each window gets at most one `SetFrame`, its final one, however many windows the sweep adds. Frames in a sweep teach no minimum sizes. Send `WindowFocused` for the frontmost window afterwards. |
 //! | `LockChanged(LockState)` | While locked, `WindowGone` and `Sweep` remove nothing. |
 //! | `Command(Command)` | A parsed command; see the grammar below. |
 //! | `ConfigLoaded(Config)` | Replaces the config. Gaps apply at once; rules apply to new windows; a mode that no longer exists falls back to `default`. |
@@ -62,6 +62,40 @@
 //!
 //! [`World::revision`] grows by one for every `apply` that changed anything. Each
 //! [`Event`] carries the revision after the change.
+//!
+//! # Focus
+//!
+//! When the focused window of the visible workspace goes away (`WindowGone`, or
+//! minimized, which includes its app being hidden), the window of that workspace
+//! that had the focus most recently gets it, else its neighbor in layout order, and a
+//! `Focus` effect follows. When no window is left the workspace stays visible and
+//! empty, and the next `WindowFocused` naming a window on a hidden workspace is the
+//! system's own pick (often another window of the same app): it is dropped and
+//! recorded, so its repeats are dropped too. Any other report, a later one, or one
+//! after a workspace switch is followed as usual, so Cmd-Tab to an app on another
+//! workspace still shows it.
+//!
+//! # Minimum sizes
+//!
+//! A tiled window of the visible workspace (not zoomed) that reports a frame larger
+//! than requested on an axis has that length as its minimum. Within a split, a child
+//! then gets at least the minimum of its windows (summed with the gaps along the
+//! split, the largest across it) and its sibling the rest; the stored ratio does not
+//! change, so the user's split returns when the constraint goes away. When the
+//! minimums of both children do not fit, the ratio decides and windows overlap. A
+//! report at most the requested length and below the minimum clears it on that axis.
+//! A report whose length an earlier request of the window asked for is a late answer
+//! and teaches nothing. A minimum that grows lays out again at once, which writes only
+//! frames that changed; one that shrinks takes effect with the next input that is not
+//! a `FrameObserved`, so frame reports alone never go back and forth. Minimums go
+//! with the window when it leaves the model.
+//!
+//! # Snapshots
+//!
+//! [`World::snapshot`] returns a serde-serialisable [`Snapshot`] of workspaces, layout
+//! trees, floating windows, focus, zoom, the visible and previous workspace, and per
+//! window its workspace, kind, floating frame, and minimum. [`World::restore`] rebuilds
+//! that arrangement for the windows present now; see its docs for the rules.
 //!
 //! # Workspaces and parking
 //!
@@ -92,8 +126,8 @@
 //!           | "resize" direction percent
 //!           | "zoom" | "float" | "close"
 //!           | "split" direction
-//!           | "workspace" name
-//!           | "move-to-workspace" name
+//!           | "workspace" (name | "back")
+//!           | "move-to-workspace" ("--follow" name | name ["--follow"])
 //!           | "layout" ("bsp" | "niri")
 //!           | "mode" name
 //! direction = "left" | "right" | "up" | "down"
@@ -114,7 +148,9 @@
 //! | `float` | Toggles the focused window between tiled and floating. |
 //! | `split <direction>` | The next window inserted goes on that side of its anchor. |
 //! | `workspace <name>` | Shows the workspace, creating it when needed. |
+//! | `workspace back` | Shows the workspace that was visible before the current one; repeated, it toggles between the two. Without one it does nothing. `back` is reserved here: a workspace named `back` (a rule can create one) is not shown by `workspace back`; focusing one of its windows shows it, and `move-to-workspace back` still sends windows there. |
 //! | `move-to-workspace <name>` | Sends the focused window there without following it. |
+//! | `move-to-workspace <name> --follow` | Sends the focused window there, shows that workspace, and keeps the window focused. The flag may come before the name. |
 //! | `layout bsp` / `niri` | Sets the layout of the visible workspace. `niri` fails with [`Error::UnsupportedLayout`] in v1. |
 //! | `close` | Emits [`Effect::Close`]; the window leaves the model on `WindowGone`. |
 //! | `mode <name>` | Switches the binding mode; unknown names fail with [`Error::UnknownMode`]. |
@@ -145,6 +181,7 @@ pub mod ids;
 pub mod key;
 pub mod layout;
 pub mod platform;
+pub mod snapshot;
 pub mod target;
 #[cfg(test)]
 mod testing;
@@ -155,11 +192,14 @@ pub use crate::command::{Command, FocusTarget, Percent};
 pub use crate::config::{Config, DEFAULT_MODE, Rule, Settings};
 pub use crate::error::{Error, ParseError};
 pub use crate::event::{Effect, Event, EventKind, Input, LockState};
-pub use crate::geometry::{Direction, Orientation, Ratio, Rect};
+pub use crate::geometry::{Direction, Orientation, Ratio, RatioOutOfRange, Rect, Size};
 pub use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 pub use crate::key::{Key, KeyChord, Modifier, Modifiers};
-pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind};
+pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind, LayoutTree};
 pub use crate::platform::{Platform, PlatformError};
+pub use crate::snapshot::{
+    SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
+};
 pub use crate::target::{ObjectId, Resolved, Target};
 pub use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 pub use crate::world::{FIRST_WORKSPACE, Monitor, WindowView, WorkspaceView, World};

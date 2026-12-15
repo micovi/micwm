@@ -182,10 +182,10 @@ fn a_floating_window_found_at_the_parking_corner_comes_on_screen() {
 #[test]
 fn a_frame_report_never_leads_to_another_frame_request() {
     let mut world = world_with(2);
-    // A terminal snaps to character cells; another window has a minimum size.
+    // A terminal snaps to character cells; another window has a maximum height.
     for (window, frame) in [
         (1, Rect::new(0, 0, 497, 595)),
-        (2, Rect::new(500, 0, 640, 600)),
+        (2, Rect::new(500, 0, 500, 420)),
     ] {
         let input = Input::FrameObserved {
             id: id(window),

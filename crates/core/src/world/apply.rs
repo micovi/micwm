@@ -1,9 +1,9 @@
 //! Inputs from the platform: windows appearing, leaving, and changing.
 
-use super::{FocusRequest, Out, Request, Window, World};
+use super::{Echo, FocusRequest, Out, Request, Window, World};
 use crate::config::{Config, DEFAULT_MODE};
 use crate::event::{EventKind, LockState};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::ids::{WindowId, WorkspaceId};
 use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 
@@ -66,6 +66,9 @@ impl World {
             requested: Some(frame),
             floating_frame: self.floating_frame_for(frame),
             home: None,
+            minimum: Size::default(),
+            learned: Size::default(),
+            earlier: Vec::new(),
         };
         self.windows.insert(id, window);
         out.touch();
@@ -167,12 +170,26 @@ impl World {
             workspace,
         });
         if had_focus {
-            self.focus_moved(workspace, Request::Ours, out);
+            self.focus_lost(workspace, out);
         }
     }
 
+    /// The focused window of a workspace left it, and the workspace picked the next one.
+    /// On the visible workspace that window is focused; when none is left the system
+    /// focuses a window of its own choosing, and that report must not show another
+    /// workspace.
+    fn focus_lost(&mut self, workspace: WorkspaceId, out: &mut Out) {
+        let empty = self
+            .workspace(workspace)
+            .is_some_and(|ws| ws.focused.is_none());
+        if empty && workspace == self.monitor.visible {
+            self.echo = Echo::Emptied;
+        }
+        self.focus_moved(workspace, Request::Ours, out);
+    }
+
     /// The system reports the focused window. The model follows, and shows the
-    /// window's workspace, with two exceptions for a window on a hidden workspace:
+    /// window's workspace, with three exceptions for a window on a hidden workspace:
     ///
     /// - The same window as in the last report. After a switch to an empty workspace
     ///   the system keeps the focus on a window that is now parked and reports it
@@ -180,8 +197,11 @@ impl World {
     /// - Another window than the one the model just asked the system to focus. That
     ///   report was on its way before the request; the answer to the request follows.
     ///   Only the first such report is dropped, in case the request never took effect.
+    /// - The first report after the focused window of the visible workspace went away
+    ///   and left it empty. The system picked that window itself (often another window
+    ///   of the same app). It is recorded, so its repeats are dropped as well.
     pub(super) fn window_focused(&mut self, id: WindowId, out: &mut Out) {
-        let awaited = self.awaited_focus.take();
+        let echo = std::mem::take(&mut self.echo);
         let repeated = self.native_focus.replace(id) == Some(id);
         let Some(window) = self.windows.get(&id) else {
             return;
@@ -195,10 +215,15 @@ impl World {
             if repeated {
                 return;
             }
-            if awaited.is_some_and(|awaited| awaited != id) {
-                // Not recorded, so that the same report is followed when it comes again.
-                self.native_focus = None;
-                return;
+            match echo {
+                Echo::Request(awaited) if awaited != id => {
+                    // Not recorded, so that the same report is followed when it comes
+                    // again.
+                    self.native_focus = None;
+                    return;
+                }
+                Echo::Emptied => return,
+                Echo::Nothing | Echo::Request(_) => {}
             }
         }
         let Some(ws) = self.workspaces.get_mut(&workspace) else {
@@ -270,12 +295,69 @@ impl World {
         }
         match after {
             WindowState::Fullscreen => ws.set_focus(Some(id)),
-            WindowState::Minimized => self.focus_moved(workspace, Request::Ours, out),
+            WindowState::Minimized => self.focus_lost(workspace, out),
             WindowState::Tiled | WindowState::Floating | WindowState::Ignored => {}
         }
     }
 
+    /// A frame report. A tiled window on screen that is larger than requested has
+    /// that size as its minimum.
     pub(super) fn frame_observed(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
+        self.learn_minimum(id, frame, out);
+        self.record_frame(id, frame, out);
+    }
+
+    /// Learns the minimum size of a tiled window of the visible workspace from its
+    /// answer to the last frame requested for it, one axis at a time. Larger than
+    /// requested: that length is its minimum. At most the requested length and less
+    /// than the minimum: the minimum is gone. A length that an earlier request asked
+    /// for is a late answer to that request and teaches nothing: frame reports for a
+    /// batch of requests arrive after the model has made the next batch.
+    fn learn_minimum(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
+        let corner = self.park_corner();
+        let visible = self.monitor.visible;
+        let zoomed = self.workspace(visible).and_then(|ws| ws.zoomed);
+        let Some(window) = self.windows.get_mut(&id) else {
+            return;
+        };
+        let on_screen = window.state() == WindowState::Tiled
+            && window.workspace == visible
+            && zoomed != Some(id)
+            && (frame.x, frame.y) != corner;
+        let Some(requested) = window.requested.filter(|_| on_screen) else {
+            return;
+        };
+        let mut late = (false, false);
+        for earlier in &window.earlier {
+            late.0 = late.0 || (earlier.w == frame.w && frame.w != requested.w);
+            late.1 = late.1 || (earlier.h == frame.h && frame.h != requested.h);
+        }
+        let learned = Size::new(
+            learn(frame.w, requested.w, window.learned.w, late.0),
+            learn(frame.h, requested.h, window.learned.h, late.1),
+        );
+        let minimum = Size::new(
+            window.minimum.w.max(learned.w),
+            window.minimum.h.max(learned.h),
+        );
+        if learned != window.learned || minimum != window.minimum {
+            window.learned = learned;
+            window.minimum = minimum;
+            out.touch();
+        }
+    }
+
+    /// Lets minimums that went down take effect.
+    pub(super) fn settle_minimums(&mut self, out: &mut Out) {
+        for window in self.windows.values_mut() {
+            if window.minimum != window.learned {
+                window.minimum = window.learned;
+                out.touch();
+            }
+        }
+    }
+
+    fn record_frame(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
         let corner = self.park_corner();
         let visible = self.monitor.visible;
         let Some(window) = self.windows.get_mut(&id) else {
@@ -307,7 +389,7 @@ impl World {
             let (id, frame) = (info.id, info.frame);
             present.push(id);
             self.window_appeared(info, out);
-            self.frame_observed(id, frame, out);
+            self.record_frame(id, frame, out);
             // The swept frame is the truth; a window found elsewhere is put back.
             if let Some(window) = self.windows.get_mut(&id) {
                 window.requested = Some(frame);
@@ -341,5 +423,19 @@ impl World {
                 mode: self.mode.clone(),
             });
         }
+    }
+}
+
+/// The minimum length on one axis after a frame report: `observed` against the
+/// `asked` length and the `known` minimum.
+const fn learn(observed: i32, asked: i32, known: i32, late: bool) -> i32 {
+    if late {
+        known
+    } else if observed > asked {
+        observed
+    } else if observed < known {
+        0
+    } else {
+        known
     }
 }

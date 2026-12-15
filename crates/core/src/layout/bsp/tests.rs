@@ -214,6 +214,81 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
+fn minimums(list: &[(u32, i32, i32)]) -> BTreeMap<WindowId, Size> {
+    let mut map = BTreeMap::new();
+    for (n, w, h) in list {
+        map.insert(id(*n), Size::new(*w, *h));
+    }
+    map
+}
+
+#[test]
+fn a_minimum_width_takes_room_from_the_sibling() {
+    // The real case: 1800 points, Slack (668 wide at least) next to Chrome (500).
+    let screen = Rect::new(0, 0, 1800, 1129);
+    let mut engine = BspEngine::default();
+    engine.insert(id(1), None, screen, 8);
+    engine.insert(id(2), Some(id(1)), screen, 8);
+    engine.insert(id(3), Some(id(2)), Rect::new(0, 0, 1800, 1129), 8);
+    let frames = engine.frames_with_minimums(screen, 8, &minimums(&[(2, 668, 0)]));
+    let (one, two, three) = (frames[&id(1)], frames[&id(2)], frames[&id(3)]);
+    assert!(two.w >= 668, "{two}");
+    assert_eq!(three.w, two.w);
+    assert_eq!(one.w, 1800 - 8 * 3 - two.w);
+    assert_eq!(check_tiling(&frames, screen, 8), Ok(()));
+}
+
+#[test]
+fn minimums_of_a_subtree_add_up_along_its_split() {
+    // 1 | (2 | 3): the right half needs 300 + 300.
+    let mut engine = engine(&[1, 2]);
+    engine.apply(id(2), LayoutCommand::Split(Direction::Right));
+    engine.insert(id(3), Some(id(2)), SCREEN, 0);
+    let frames = engine.frames_with_minimums(SCREEN, 0, &minimums(&[(2, 300, 0), (3, 300, 0)]));
+    assert_eq!(frames[&id(1)], Rect::new(0, 0, 400, 600));
+    assert_eq!(frames[&id(2)], Rect::new(400, 0, 300, 600));
+    assert_eq!(frames[&id(3)], Rect::new(700, 0, 300, 600));
+}
+
+#[test]
+fn minimums_across_a_split_take_the_larger_one() {
+    // 1 | (2 over 3): the right side must be as wide as its widest window.
+    let engine = engine(&[1, 2, 3]);
+    let frames = engine.frames_with_minimums(SCREEN, 0, &minimums(&[(2, 600, 0), (3, 700, 0)]));
+    assert_eq!(frames[&id(1)].w, 300);
+    assert_eq!(frames[&id(3)].w, 700);
+}
+
+#[test]
+fn minimums_that_cannot_both_fit_keep_the_ratio() {
+    let engine = engine(&[1, 2]);
+    let frames = engine.frames_with_minimums(SCREEN, 0, &minimums(&[(1, 600, 0), (2, 600, 0)]));
+    assert_eq!(frames, engine.frames(SCREEN, 0));
+}
+
+#[test]
+fn minimums_leave_the_stored_ratio_alone() {
+    let engine = engine(&[1, 2]);
+    let constrained = engine.frames_with_minimums(SCREEN, 0, &minimums(&[(2, 700, 0)]));
+    assert_eq!(constrained[&id(2)], Rect::new(300, 0, 700, 600));
+    // Without the constraint the user's split comes back.
+    assert_eq!(
+        engine.frames_with_minimums(SCREEN, 0, &BTreeMap::new()),
+        engine.frames(SCREEN, 0)
+    );
+}
+
+fn subtree_minimum(frames: &BTreeMap<WindowId, Rect>, minimums: &BTreeMap<WindowId, Size>) -> bool {
+    for (window, frame) in frames {
+        if let Some(minimum) = minimums.get(window)
+            && (frame.w < minimum.w || frame.h < minimum.h)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 proptest! {
     #[test]
     fn frames_always_tile_the_area(
@@ -256,4 +331,69 @@ proptest! {
             prop_assert_eq!(check_tiling(&frames, available, gaps), Ok(()));
         }
     }
+
+    #[test]
+    fn minimums_that_fit_are_met_and_frames_still_tile(
+        ops in prop::collection::vec(op(), 0..40),
+        sizes in prop::collection::vec((0i32..400, 0i32..300), 8),
+        gaps in 0u32..16,
+    ) {
+        let available = Rect::new(0, 0, 1800, 1129);
+        let mut engine = BspEngine::default();
+        for op in ops {
+            match op {
+                Op::Insert(window, anchor) => {
+                    engine.insert(id(window), Some(id(anchor)), available, gaps);
+                }
+                Op::Remove(window) => {
+                    engine.remove(id(window));
+                }
+                Op::Replace(old, new) => {
+                    engine.replace(id(old), id(new));
+                }
+                Op::Apply(window, command) => {
+                    engine.apply(id(window), command);
+                }
+            }
+        }
+        let mut minimums = BTreeMap::new();
+        for (n, (w, h)) in (0u32..).zip(sizes) {
+            minimums.insert(id(n), Size::new(w, h));
+        }
+        let frames = engine.frames_with_minimums(available, gaps, &minimums);
+        prop_assert_eq!(check_tiling(&frames, available, gaps), Ok(()));
+        let gap = i32::try_from(gaps).unwrap();
+        let needed = engine
+            .root
+            .as_ref()
+            .map_or_else(Size::default, |root| root.minimum(&minimums, gap));
+        let inner = available.inset(gap);
+        if needed.w <= inner.w && needed.h <= inner.h {
+            prop_assert!(subtree_minimum(&frames, &minimums), "{:?}", frames);
+        }
+    }
+}
+
+#[test]
+fn the_tree_round_trips() {
+    let mut engine = engine(&[1, 2, 3]);
+    engine.apply(id(3), resize(Direction::Left, 10));
+    let tree = engine.tree().unwrap();
+    assert_eq!(tree.windows(), vec![id(1), id(2), id(3)]);
+    let mut copy = BspEngine::default();
+    copy.set_tree(Some(&tree), SCREEN, 0);
+    assert_eq!(copy.frames(SCREEN, 0), engine.frames(SCREEN, 0));
+    copy.set_tree(None, SCREEN, 0);
+    assert!(copy.windows().is_empty());
+    assert_eq!(BspEngine::default().tree(), None);
+}
+
+#[test]
+fn retain_collapses_splits_that_lose_a_side() {
+    let tree = engine(&[1, 2, 3]).tree().unwrap();
+    let kept = tree.retain(&|window| window != id(2)).unwrap();
+    let mut pruned = BspEngine::default();
+    pruned.set_tree(Some(&kept), SCREEN, 0);
+    assert_eq!(pruned.frames(SCREEN, 0), engine(&[1, 3]).frames(SCREEN, 0));
+    assert_eq!(tree.retain(&|_| false), None);
 }

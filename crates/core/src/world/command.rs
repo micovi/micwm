@@ -25,20 +25,34 @@ impl World {
             Command::Split(direction) => self.layout(LayoutCommand::Split(direction), out),
             Command::Workspace(name) => {
                 let id = self.ensure_workspace(&name, out);
-                if id != self.monitor.visible {
-                    self.assume_native_focus();
-                    self.show(id, out);
-                    self.focus_moved(id, Request::Ours, out);
+                self.switch_to(id, out);
+                Ok(())
+            }
+            Command::WorkspaceBack => {
+                if let Some(id) = self.previous {
+                    self.switch_to(id, out);
                 }
                 Ok(())
             }
-            Command::MoveToWorkspace(name) => self.move_to_workspace(&name, out),
+            Command::MoveToWorkspace(name) => self.move_to_workspace(&name, Follow::Stay, out),
+            Command::MoveToWorkspaceFollow(name) => {
+                self.move_to_workspace(&name, Follow::Follow, out)
+            }
             Command::Layout(kind) => self.set_layout(kind, out),
             Command::Close => {
                 out.close = Some(self.focused_window().ok_or(Error::NoFocusedWindow)?);
                 Ok(())
             }
             Command::Mode(name) => self.set_mode(name, out),
+        }
+    }
+
+    /// Shows a workspace at the user's request and focuses its window.
+    fn switch_to(&mut self, id: WorkspaceId, out: &mut Out) {
+        if id != self.monitor.visible && self.workspaces.contains_key(&id) {
+            self.assume_native_focus();
+            self.show(id, out);
+            self.focus_moved(id, Request::Ours, out);
         }
     }
 
@@ -95,7 +109,8 @@ impl World {
         let Some(workspace) = self.workspace(self.monitor.visible) else {
             return Ok(None);
         };
-        let frames = workspace.tree_frames(self.monitor.screen, self.gaps());
+        let minimums = self.minimums();
+        let frames = workspace.tree_frames(self.monitor.screen, self.gaps(), &minimums);
         let own = self.windows.get(&focused).map(|window| {
             if workspace.floating.contains(&focused) {
                 window.floating_frame
@@ -231,7 +246,12 @@ impl World {
         Ok(())
     }
 
-    fn move_to_workspace(&mut self, name: &str, out: &mut Out) -> Result<(), Error> {
+    fn move_to_workspace(
+        &mut self,
+        name: &str,
+        follow: Follow,
+        out: &mut Out,
+    ) -> Result<(), Error> {
         let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
         let from = self.monitor.visible;
         let to = self.ensure_workspace(name, out);
@@ -250,7 +270,13 @@ impl World {
             workspace.set_focus(Some(id));
         }
         out.touch();
-        self.focus_moved(from, Request::Ours, out);
+        match follow {
+            Follow::Stay => self.focus_moved(from, Request::Ours, out),
+            Follow::Follow => {
+                self.show(to, out);
+                self.focus_moved(to, Request::Ours, out);
+            }
+        }
         Ok(())
     }
 
@@ -286,6 +312,13 @@ impl World {
         }
         Ok(())
     }
+}
+
+/// Whether `move-to-workspace` also shows the workspace.
+#[derive(Debug, Clone, Copy)]
+enum Follow {
+    Stay,
+    Follow,
 }
 
 #[derive(Debug, Clone, Copy)]

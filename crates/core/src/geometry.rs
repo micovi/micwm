@@ -3,10 +3,12 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::ParseError;
 
 /// A rectangle in screen points with a top-left origin (the AX coordinate space).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Rect {
     /// Left edge.
     pub x: i32,
@@ -88,9 +90,23 @@ impl Rect {
     /// the gap yields two empty parts.
     #[must_use]
     pub fn split(self, orientation: Orientation, ratio: Ratio, gap: i32) -> (Self, Self) {
+        self.split_at_least(orientation, ratio, gap, (0, 0))
+    }
+
+    /// Like [`split`](Self::split), with a minimum length along `orientation` for each
+    /// part. When both minimums fit in the usable length the divider moves just as far
+    /// as needed to meet them; when they do not, the ratio decides alone.
+    #[must_use]
+    pub fn split_at_least(
+        self,
+        orientation: Orientation,
+        ratio: Ratio,
+        gap: i32,
+        minimums: (i32, i32),
+    ) -> (Self, Self) {
         match orientation {
             Orientation::Horizontal => {
-                let (first, offset, second) = split_length(self.w, ratio, gap);
+                let (first, offset, second) = split_length(self.w, ratio, gap, minimums);
                 (
                     Self { w: first, ..self },
                     Self {
@@ -101,7 +117,7 @@ impl Rect {
                 )
             }
             Orientation::Vertical => {
-                let (first, offset, second) = split_length(self.h, ratio, gap);
+                let (first, offset, second) = split_length(self.h, ratio, gap, minimums);
                 (
                     Self { h: first, ..self },
                     Self {
@@ -116,12 +132,49 @@ impl Rect {
 }
 
 /// Returns the first length, the offset of the second part, and the second length.
-fn split_length(length: i32, ratio: Ratio, gap: i32) -> (i32, i32, i32) {
+fn split_length(length: i32, ratio: Ratio, gap: i32, minimums: (i32, i32)) -> (i32, i32, i32) {
     let length = length.max(0);
     let gap = gap.clamp(0, length);
     let usable = length - gap;
-    let first = ratio.of(usable);
+    let mut first = ratio.of(usable);
+    let (least_first, least_second) = (minimums.0.max(0), minimums.1.max(0));
+    if least_first.saturating_add(least_second) <= usable {
+        first = first.clamp(least_first, usable - least_second);
+    }
     (first, first + gap, usable - first)
+}
+
+/// A width and a height in screen points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct Size {
+    /// Width.
+    pub w: i32,
+    /// Height.
+    pub h: i32,
+}
+
+impl Size {
+    /// Builds a size.
+    #[must_use]
+    pub const fn new(w: i32, h: i32) -> Self {
+        Self { w, h }
+    }
+
+    /// The length along `orientation`: the width for horizontal, the height for
+    /// vertical.
+    #[must_use]
+    pub const fn along(self, orientation: Orientation) -> i32 {
+        match orientation {
+            Orientation::Horizontal => self.w,
+            Orientation::Vertical => self.h,
+        }
+    }
+
+    /// Whether both sides are zero or less, so the size constrains nothing.
+    #[must_use]
+    pub const fn is_zero(self) -> bool {
+        self.w <= 0 && self.h <= 0
+    }
 }
 
 impl fmt::Display for Rect {
@@ -131,7 +184,8 @@ impl fmt::Display for Rect {
 }
 
 /// How the two children of a split are arranged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Orientation {
     /// Side by side: first child on the left, second on the right.
     Horizontal,
@@ -203,9 +257,34 @@ impl FromStr for Direction {
     }
 }
 
-/// The share of a split that goes to its first child, in thousandths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// The share of a split that goes to its first child, in thousandths. Serialized as
+/// that number; one outside [`Ratio::MIN`]..=[`Ratio::MAX`] does not deserialize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
 pub struct Ratio(u16);
+
+/// A ratio outside [`Ratio::MIN`]..=[`Ratio::MAX`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("ratio {0} is outside 100..=900 thousandths")]
+pub struct RatioOutOfRange(pub u16);
+
+impl TryFrom<u16> for Ratio {
+    type Error = RatioOutOfRange;
+
+    fn try_from(permille: u16) -> Result<Self, Self::Error> {
+        if (Self::MIN.0..=Self::MAX.0).contains(&permille) {
+            Ok(Self(permille))
+        } else {
+            Err(RatioOutOfRange(permille))
+        }
+    }
+}
+
+impl From<Ratio> for u16 {
+    fn from(ratio: Ratio) -> Self {
+        ratio.0
+    }
+}
 
 impl Ratio {
     /// The smallest share a child can have (10%).
@@ -264,6 +343,21 @@ mod tests {
     }
 
     #[test]
+    fn split_at_least_moves_the_divider_only_as_far_as_needed() {
+        let rect = Rect::new(0, 0, 100, 50);
+        let (a, b) = rect.split_at_least(Orientation::Horizontal, Ratio::HALF, 0, (0, 70));
+        assert_eq!((a.w, b.x, b.w), (30, 30, 70));
+        let (a, b) = rect.split_at_least(Orientation::Horizontal, Ratio::HALF, 10, (60, 0));
+        assert_eq!((a.w, b.x, b.w), (60, 70, 30));
+        // Both cannot fit: the ratio decides.
+        let (a, b) = rect.split_at_least(Orientation::Horizontal, Ratio::HALF, 0, (60, 60));
+        assert_eq!((a.w, b.w), (50, 50));
+        // Already met: nothing moves.
+        let (a, _) = rect.split_at_least(Orientation::Vertical, Ratio::HALF, 0, (10, 10));
+        assert_eq!(a.h, 25);
+    }
+
+    #[test]
     fn inset_never_inverts() {
         assert_eq!(
             Rect::new(0, 0, 100, 60).inset(10),
@@ -298,6 +392,14 @@ mod tests {
         assert_eq!(Ratio::HALF.adjusted(-80), Ratio::MIN);
         assert_eq!(Ratio::HALF.adjusted(i32::MAX), Ratio::MAX);
         assert_eq!(Ratio::from_permille(250).of(200), 50);
+    }
+
+    #[test]
+    fn ratio_converts_only_within_its_range() {
+        assert_eq!(Ratio::try_from(250).map(Ratio::permille), Ok(250));
+        assert_eq!(Ratio::try_from(99), Err(RatioOutOfRange(99)));
+        assert_eq!(Ratio::try_from(901), Err(RatioOutOfRange(901)));
+        assert_eq!(u16::from(Ratio::HALF), 500);
     }
 
     #[test]

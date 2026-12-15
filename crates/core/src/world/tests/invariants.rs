@@ -29,7 +29,7 @@ fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
     if floating != windows_in(world, workspace.id, WindowState::Floating) {
         return Err(format!("{}: floating list is {floating:?}", workspace.id));
     }
-    let frames = workspace.tree_frames(screen, gaps);
+    let frames = workspace.tree_frames(screen, gaps, &world.minimums());
     if frames.len() != tiled.len() {
         return Err(format!(
             "{}: a window appears twice in the tree",
@@ -62,7 +62,7 @@ fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
-fn check(world: &World) -> Result<(), String> {
+pub(super) fn check(world: &World) -> Result<(), String> {
     if !world.workspaces.contains_key(&world.monitor.visible) {
         return Err("the visible workspace does not exist".to_owned());
     }
@@ -151,7 +151,9 @@ fn command_text() -> impl Strategy<Value = String> {
         2 => Just("float".to_owned()),
         1 => direction.prop_map(|d| format!("split {d}")),
         3 => name.clone().prop_map(|n| format!("workspace {n}")),
-        3 => name.prop_map(|n| format!("move-to-workspace {n}")),
+        1 => Just("workspace back".to_owned()),
+        3 => name.clone().prop_map(|n| format!("move-to-workspace {n}")),
+        1 => name.prop_map(|n| format!("move-to-workspace {n} --follow")),
         1 => Just("layout bsp".to_owned()),
         1 => Just("layout niri".to_owned()),
         1 => Just("close".to_owned()),
@@ -188,7 +190,7 @@ fn config_input() -> impl Strategy<Value = Config> {
     })
 }
 
-fn input() -> impl Strategy<Value = Input> {
+pub(super) fn input() -> impl Strategy<Value = Input> {
     let native = prop::sample::select(vec![
         NativeState::Normal,
         NativeState::Fullscreen,

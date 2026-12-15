@@ -2,8 +2,12 @@
 
 use std::fmt;
 
-/// A window, identified by its `CGWindowID`. Printed as `window:<id>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+use serde::{Deserialize, Serialize};
+
+/// A window, identified by its `CGWindowID`. Printed as `window:<id>`; serialized as
+/// the bare number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct WindowId(pub u32);
 
 /// A workspace. Printed as `workspace:<id>`. The name of a workspace is separate.
@@ -11,7 +15,8 @@ pub struct WindowId(pub u32);
 pub struct WorkspaceId(pub u32);
 
 /// A Unix process ID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Pid(pub i32);
 
 /// Counts state changes of a [`World`](crate::World). It only grows.

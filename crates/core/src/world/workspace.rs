@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::ids::{WindowId, WorkspaceId};
 use crate::layout::{BspEngine, LayoutEngine, LayoutKind};
 
@@ -16,6 +16,9 @@ pub(super) struct Workspace {
     pub(super) focused: Option<WindowId>,
     /// The tiled window shown over the whole area. Always the focused window.
     pub(super) zoomed: Option<WindowId>,
+    /// Windows that had the focus before the current one, most recent first. May hold
+    /// windows that left; they are skipped.
+    recent: Vec<WindowId>,
 }
 
 impl Workspace {
@@ -30,6 +33,7 @@ impl Workspace {
             floating: Vec::new(),
             focused: None,
             zoomed: None,
+            recent: Vec::new(),
         }
     }
 
@@ -50,28 +54,48 @@ impl Workspace {
     }
 
     /// Takes a window out of the layout and the floating list. When it had focus, focus
-    /// goes to the window before it in layout order, else the one after, else none.
-    /// Returns whether it had focus.
+    /// goes to the window that had it most recently, else to the window before it in
+    /// layout order, else the one after, else none. Returns whether it had focus.
     pub(super) fn detach(&mut self, id: WindowId) -> bool {
         let order = self.order();
         self.engine.remove(id);
         self.floating.retain(|other| *other != id);
+        self.recent.retain(|other| *other != id);
         if self.zoomed == Some(id) {
             self.zoomed = None;
         }
         if self.focused != Some(id) {
             return false;
         }
-        self.focused = match order.iter().position(|other| *other == id) {
+        let mut next = None;
+        for candidate in &self.recent {
+            if order.contains(candidate) {
+                next = Some(*candidate);
+                break;
+            }
+        }
+        self.focused = next.or_else(|| match order.iter().position(|other| *other == id) {
             Some(0) => order.get(1).copied(),
             Some(index) => order.get(index - 1).copied(),
             None => order.last().copied(),
-        };
+        });
+        if let Some(next) = self.focused {
+            self.recent.retain(|other| *other != next);
+        }
         true
     }
 
     /// Sets the focus. Zoom ends when focus leaves the zoomed window.
     pub(super) fn set_focus(&mut self, id: Option<WindowId>) {
+        if self.focused != id
+            && let Some(old) = self.focused
+        {
+            self.recent.retain(|other| *other != old);
+            self.recent.insert(0, old);
+        }
+        if let Some(id) = id {
+            self.recent.retain(|other| *other != id);
+        }
         self.focused = id;
         if self.zoomed != id {
             self.zoomed = None;
@@ -85,15 +109,25 @@ impl Workspace {
         order
     }
 
-    /// Frames of the tiled windows without zoom.
-    pub(super) fn tree_frames(&self, screen: Rect, gaps: u32) -> BTreeMap<WindowId, Rect> {
-        self.engine.frames(screen, gaps)
+    /// Frames of the tiled windows without zoom, honouring minimum sizes.
+    pub(super) fn tree_frames(
+        &self,
+        screen: Rect,
+        gaps: u32,
+        minimums: &BTreeMap<WindowId, Size>,
+    ) -> BTreeMap<WindowId, Rect> {
+        self.engine.frames_with_minimums(screen, gaps, minimums)
     }
 
     /// Frames of the tiled windows as shown: the zoomed window covers the whole area
     /// inside the gaps and the others keep their tiled frames underneath.
-    pub(super) fn frames(&self, screen: Rect, gaps: u32) -> BTreeMap<WindowId, Rect> {
-        let mut frames = self.tree_frames(screen, gaps);
+    pub(super) fn frames(
+        &self,
+        screen: Rect,
+        gaps: u32,
+        minimums: &BTreeMap<WindowId, Size>,
+    ) -> BTreeMap<WindowId, Rect> {
+        let mut frames = self.tree_frames(screen, gaps, minimums);
         if let Some(frame) = self.zoomed.and_then(|id| frames.get_mut(&id)) {
             *frame = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
         }

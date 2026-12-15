@@ -348,7 +348,8 @@ fn fullscreen_window_that_is_minimized_hands_focus_on() {
 #[test]
 fn refused_frame_is_recorded_and_not_retried() {
     let mut world = world_with(2);
-    let refused = Rect::new(0, 0, 640, 600);
+    // A window that stays shorter than asked (larger ones are covered in `minimums`).
+    let refused = Rect::new(0, 0, 500, 580);
     let revision = world.revision();
     let effects = world
         .apply(Input::FrameObserved {
@@ -445,6 +446,34 @@ fn sweep_adds_removes_and_corrects() {
     assert_eq!(set_frames(&effects), vec![(1, LEFT), (3, RIGHT)]);
     assert_eq!(tiled(&world, 1), vec![1, 3]);
     assert_eq!(world.window(id(2)), None);
+}
+
+#[test]
+fn a_startup_sweep_writes_each_window_once_with_its_final_frame() {
+    let mut world = world();
+    let mut infos = Vec::new();
+    for n in 1..=5 {
+        infos.push(info(n, &format!("com.example.app{n}"), WindowKind::Tiled));
+    }
+    infos.push(info(6, "com.example.app6", WindowKind::Floating));
+    let effects = world.apply(Input::Sweep(infos)).unwrap();
+    let frames = set_frames(&effects);
+    let mut written: Vec<u32> = frames.iter().map(|(window, _)| *window).collect();
+    written.sort_unstable();
+    written.dedup();
+    assert_eq!(written.len(), frames.len(), "a window was written twice");
+    // Every tiled window gets its final frame; the floating one stays where it is.
+    let expected: Vec<(u32, Rect)> = world
+        .layout_frames(WorkspaceId(1))
+        .into_iter()
+        .filter(|(window, frame)| window.0 != 6 && *frame != INITIAL)
+        .map(|(window, frame)| (window.0, frame))
+        .collect();
+    let mut sorted = frames.clone();
+    sorted.sort_unstable_by_key(|(window, _)| *window);
+    assert_eq!(sorted, expected);
+    assert_eq!(tiled(&world, 1), vec![1, 2, 3, 4, 5]);
+    assert_eq!(focus_effect(&effects), None);
 }
 
 #[test]

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::workspace::Workspace;
-use super::{Out, World};
-use crate::geometry::Rect;
+use super::{EARLIER_REQUESTS, Out, World};
+use crate::geometry::{Rect, Size};
 use crate::ids::WindowId;
 
 impl World {
@@ -18,9 +18,21 @@ impl World {
         )
     }
 
+    /// The minimum size of every window that has one.
+    pub(super) fn minimums(&self) -> BTreeMap<WindowId, Size> {
+        let mut minimums = BTreeMap::new();
+        for (id, window) in &self.windows {
+            if !window.minimum.is_zero() {
+                minimums.insert(*id, window.minimum);
+            }
+        }
+        minimums
+    }
+
     /// Where the arranged windows of a workspace sit when it is visible.
     pub(super) fn on_screen_frames(&self, workspace: &Workspace) -> BTreeMap<WindowId, Rect> {
-        let mut frames = workspace.frames(self.monitor.screen, self.gaps());
+        let minimums = self.minimums();
+        let mut frames = workspace.frames(self.monitor.screen, self.gaps(), &minimums);
         for id in &workspace.floating {
             if let Some(window) = self.windows.get(id) {
                 frames.insert(*id, window.floating_frame);
@@ -60,6 +72,12 @@ impl World {
                 continue;
             };
             if window.requested != Some(frame) {
+                if let Some(before) = window.requested {
+                    window.earlier.push(before);
+                    if window.earlier.len() > EARLIER_REQUESTS {
+                        window.earlier.remove(0);
+                    }
+                }
                 window.requested = Some(frame);
                 out.frames.push((id, frame));
                 out.touch();

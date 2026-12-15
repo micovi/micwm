@@ -80,10 +80,16 @@ pub enum Command {
     Float,
     /// `split <direction>`: put the next new window on that side of the focused one.
     Split(Direction),
-    /// `workspace <name>`: show a workspace, creating it when needed.
+    /// `workspace <name>`: show a workspace, creating it when needed. Never `back`.
     Workspace(String),
+    /// `workspace back`: show the workspace that was visible before the current one.
+    WorkspaceBack,
     /// `move-to-workspace <name>`: send the focused window to a workspace.
     MoveToWorkspace(String),
+    /// `move-to-workspace <name> --follow`: send the focused window to a workspace,
+    /// show that workspace, and keep the window focused. The flag may also come
+    /// before the name.
+    MoveToWorkspaceFollow(String),
     /// `layout bsp|niri`: choose the layout of the visible workspace.
     Layout(LayoutKind),
     /// `close`: ask the focused window to close.
@@ -114,7 +120,11 @@ impl fmt::Display for Command {
             Self::Float => f.write_str("float"),
             Self::Split(direction) => write!(f, "split {direction}"),
             Self::Workspace(name) => write!(f, "workspace {name}"),
+            Self::WorkspaceBack => write!(f, "workspace {BACK}"),
             Self::MoveToWorkspace(name) => write!(f, "move-to-workspace {name}"),
+            Self::MoveToWorkspaceFollow(name) => {
+                write!(f, "move-to-workspace {name} {FOLLOW}")
+            }
             Self::Layout(kind) => write!(f, "layout {kind}"),
             Self::Close => f.write_str("close"),
             Self::Mode(name) => write!(f, "mode {name}"),
@@ -161,12 +171,57 @@ impl<'a> Arguments<'a> {
         }
     }
 
+    /// `workspace <name>` or `workspace back`.
+    fn workspace(&mut self) -> Result<Command, ParseError> {
+        let name = self.name()?;
+        if name == BACK {
+            Ok(Command::WorkspaceBack)
+        } else {
+            Ok(Command::Workspace(name))
+        }
+    }
+
+    /// A name and an optional `--follow` before or after it. Any other word that
+    /// starts with `--` is not a name.
+    fn move_to_workspace(&mut self) -> Result<Command, ParseError> {
+        let mut follow = false;
+        let mut name = None;
+        for _ in 0..2 {
+            let Some(word) = self.words.next() else {
+                break;
+            };
+            if word == FOLLOW && !follow {
+                follow = true;
+            } else if word.starts_with("--") || name.is_some() {
+                return Err(ParseError::UnexpectedArgument(word.to_owned()));
+            } else if is_name(word) {
+                name = Some(word.to_owned());
+            } else {
+                return Err(ParseError::InvalidName(word.to_owned()));
+            }
+        }
+        let name = name.ok_or(ParseError::MissingArgument {
+            command: self.command,
+            argument: "a name",
+        })?;
+        if follow {
+            Ok(Command::MoveToWorkspaceFollow(name))
+        } else {
+            Ok(Command::MoveToWorkspace(name))
+        }
+    }
+
     fn resize(&mut self) -> Result<Command, ParseError> {
         let direction = self.direction()?;
         let percent = self.next("a percent")?.parse()?;
         Ok(Command::Resize { direction, percent })
     }
 }
+
+/// The word that makes `workspace` go back to the previous workspace.
+const BACK: &str = "back";
+/// The flag of `move-to-workspace` that also shows the workspace.
+const FOLLOW: &str = "--follow";
 
 /// The command names, in the order of the grammar.
 const NAMES: [&str; 12] = [
@@ -194,8 +249,8 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "zoom" => Command::Zoom,
         "float" => Command::Float,
         "split" => Command::Split(arguments.direction()?),
-        "workspace" => Command::Workspace(arguments.name()?),
-        "move-to-workspace" => Command::MoveToWorkspace(arguments.name()?),
+        "workspace" => arguments.workspace()?,
+        "move-to-workspace" => arguments.move_to_workspace()?,
         "layout" => Command::Layout(arguments.next("`bsp` or `niri`")?.parse()?),
         "close" => Command::Close,
         "mode" => Command::Mode(arguments.name()?),
