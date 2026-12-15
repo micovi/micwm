@@ -35,11 +35,16 @@ fn no_start(_socket: &std::path::Path) -> Result<String, String> {
     Err("not wired in tests".to_owned())
 }
 
+fn no_onboarding(_: cli::args::Place) -> Result<String, String> {
+    Err("not in tests".to_owned())
+}
+
 const SEAMS: Seams<'static> = Seams {
     server: &no_server,
     start: &no_start,
     list_windows: &no_windows,
     dump_window: &no_dump,
+    onboarding: &no_onboarding,
 };
 
 struct Running {

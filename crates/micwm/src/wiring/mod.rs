@@ -86,6 +86,7 @@ pub fn seams() -> Seams<'static> {
         start: &start::start_server,
         list_windows: &debug::list_windows,
         dump_window: &debug::dump_window,
+        onboarding: &crate::onboarding::run_command,
     }
 }
 

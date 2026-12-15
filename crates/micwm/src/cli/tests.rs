@@ -4,6 +4,7 @@
 use anyhow::bail;
 
 use super::*;
+use crate::cli::args::Place;
 use crate::testing::TempDir;
 
 fn fail_to_serve(_: RunOptions) -> anyhow::Result<()> {
@@ -47,11 +48,20 @@ fn no_start(_socket: &std::path::Path) -> Result<String, String> {
     Err("not wired in tests".to_owned())
 }
 
+#[expect(clippy::unnecessary_wraps, reason = "the signature of the seam")]
+fn onboarding(place: Place) -> Result<String, String> {
+    match place {
+        Place::Auto => Ok("shown".to_owned()),
+        Place::Here => Ok("shown here".to_owned()),
+    }
+}
+
 const UNWIRED: Seams<'static> = Seams {
     server: &fail_to_serve,
     start: &no_start,
     list_windows: &windows,
     dump_window: &dump,
+    onboarding: &onboarding,
 };
 
 #[test]
@@ -192,4 +202,35 @@ fn a_reader_that_went_away_is_not_an_error_and_other_write_failures_are() {
     assert_eq!(run(&args, &context, &mut FullDisk, &mut err), EXIT_FAILURE);
     let err = String::from_utf8(err).unwrap();
     assert!(err.starts_with("micwm: cannot write the answer:"), "{err}");
+}
+
+#[test]
+fn onboarding_prints_what_the_seam_says() {
+    let (code, out, err) = run_offline("onboarding", UNWIRED);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "shown\n", ""));
+    let (code, out, err) = run_offline("onboarding --here", UNWIRED);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "shown here\n", ""));
+}
+
+#[test]
+fn onboarding_with_nothing_to_say_prints_nothing() {
+    let quiet = Seams {
+        onboarding: &|_| Ok(String::new()),
+        ..UNWIRED
+    };
+    let (code, out, err) = run_offline("onboarding", quiet);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+}
+
+#[test]
+fn onboarding_failure_exits_one() {
+    let failing = Seams {
+        onboarding: &|_| Err("no window".to_owned()),
+        ..UNWIRED
+    };
+    let (code, out, err) = run_offline("onboarding", failing);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "micwm: no window\n")
+    );
 }

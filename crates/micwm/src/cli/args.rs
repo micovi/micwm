@@ -29,6 +29,7 @@ Daemon:
   reload                           load init.lua again
   server run|start|status|stop     run here, start in the background, query,
                                    or stop the daemon
+  onboarding [--here]              the setup window; --here: in this process
   debug windows                    list every window and how it classifies;
                                    needs no daemon and changes nothing
   debug dump-window [--pid <pid>]  dump the focused window of the frontmost app,
@@ -62,6 +63,15 @@ Environment:
                  to it
   MICWM_CONFIG   the config file, instead of ~/.config/micwm/init.lua
 ";
+
+/// Where `onboarding` shows the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// In `micwm.app` when it can, otherwise in this process.
+    Auto,
+    /// In this process.
+    Here,
+}
 
 /// What `ls` shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +185,8 @@ pub enum Action {
     DebugWindows,
     /// Dump a window's attributes; the arguments go to the integrator's seam.
     DumpWindow(Vec<String>),
+    /// Show the setup window.
+    Onboarding(Place),
 }
 
 /// A parsed command line.
@@ -234,6 +246,7 @@ fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
     match words.split_first() {
         Some((&"server", rest)) => parse_server(rest),
         Some((&"debug", rest)) => parse_debug(rest),
+        Some((&"onboarding", rest)) => parse_onboarding(rest),
         // Its `--follow` belongs to the command text; the daemon rejects other words
         // that start with `--` there.
         Some((&"move-to-workspace", _)) => Ok(Action::Command(words.join(" "))),
@@ -271,6 +284,17 @@ fn reject_options(words: &[&str]) -> Result<(), UsageError> {
         }
     }
     Ok(())
+}
+
+fn parse_onboarding(rest: &[&str]) -> Result<Action, UsageError> {
+    match rest {
+        [] => Ok(Action::Onboarding(Place::Auto)),
+        ["--here"] => Ok(Action::Onboarding(Place::Here)),
+        _ => {
+            reject_options(rest)?;
+            Err(usage("`onboarding` takes no arguments"))
+        }
+    }
 }
 
 fn bare(name: &str, rest: &[&str], action: Action) -> Result<Action, UsageError> {
@@ -373,6 +397,14 @@ mod tests {
 
     fn error(line: &str) -> String {
         parse_line(line).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn onboarding_takes_only_here() {
+        assert_eq!(action("onboarding"), Action::Onboarding(Place::Auto));
+        assert_eq!(action("onboarding --here"), Action::Onboarding(Place::Here));
+        assert_eq!(error("onboarding --x"), "unknown option `--x`");
+        assert_eq!(error("onboarding x"), "`onboarding` takes no arguments");
     }
 
     #[test]

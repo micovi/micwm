@@ -12,7 +12,7 @@ use micwm_core::Config;
 use micwm_macos::MainLoop;
 use micwm_macos::onboarding::{self as window, Actions, Autostart, ConfigFile, Content, KeyRow};
 
-use crate::cli::args::Writes;
+use crate::cli::args::{Place, Writes};
 use crate::log;
 use crate::server::ServerPaths;
 use crate::wiring::config::FileConfig;
@@ -134,16 +134,21 @@ pub fn first_run(paths: &ServerPaths, config_path: &Path, writes: Writes, truste
     }
 }
 
-/// `micwm onboarding`: in `micwm.app` when possible, else here. Returns what to print.
+/// `micwm onboarding`: in `micwm.app` when possible (unless `place` says here), else
+/// here. Returns what to print.
 ///
 /// # Errors
 ///
 /// When the window cannot be shown here either.
-pub fn run_command() -> Result<String, String> {
+pub fn run_command(place: Place) -> Result<String, String> {
     let exe = std::env::current_exe().unwrap_or_default();
     let launched = std::env::var_os("__CFBundleIdentifier");
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let note = match launch::plan(&exe, launched.as_deref(), home.as_deref(), Path::exists) {
+    let launch = match place {
+        Place::Auto => launch::plan(&exe, launched.as_deref(), home.as_deref(), Path::exists),
+        Place::Here => launch::Launch::Here,
+    };
+    let note = match launch {
         launch::Launch::Open(app) => match open_app(&app) {
             Ok(done) => return Ok(done),
             Err(fallback) => fallback,

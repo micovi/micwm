@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use micwm_ipc::{Reply, Request, Response, encode};
 
-use self::args::{Action, Detail, Format, Invocation, RunOptions, Scope};
+use self::args::{Action, Detail, Format, Invocation, Place, RunOptions, Scope};
 use self::client::Client;
 use crate::server::ServerPaths;
 
@@ -38,6 +38,10 @@ pub type ListWindows<'a> = &'a dyn Fn(Format) -> Result<String, String>;
 /// user, or why it did not start.
 pub type StartServer<'a> = &'a dyn Fn(&Path) -> Result<String, String>;
 
+/// Runs `micwm onboarding`: shows the setup window where the place says and returns what
+/// to print, or why it could not.
+pub type ShowOnboarding<'a> = &'a dyn Fn(Place) -> Result<String, String>;
+
 /// What the client cannot do by itself; filled in by [`crate::wiring`].
 #[derive(Clone, Copy)]
 pub struct Seams<'a> {
@@ -49,6 +53,8 @@ pub struct Seams<'a> {
     pub list_windows: ListWindows<'a>,
     /// Runs `micwm debug dump-window`.
     pub dump_window: DumpWindow<'a>,
+    /// Runs `micwm onboarding`.
+    pub onboarding: ShowOnboarding<'a>,
 }
 
 /// The bundle identifier of `micwm.app`, as `scripts/bundle.sh` writes it.
@@ -162,6 +168,7 @@ fn execute(
             let dump = (context.seams.dump_window)(args);
             return print_lines(out, dump.map_err(Failure::new)?);
         }
+        Action::Onboarding(place) => return onboarding(*place, context, out),
         Action::Events => return events(invocation.format, context, out),
         Action::Command(text) => Request::Command { text: text.clone() },
         Action::Ls(_) => Request::Ls,
@@ -195,7 +202,8 @@ fn execute(
         | Action::ServerStart
         | Action::ServerStop
         | Action::DebugWindows
-        | Action::DumpWindow(_) => Shape {
+        | Action::DumpWindow(_)
+        | Action::Onboarding(_) => Shape {
             scope: Scope::All,
             detail: Detail::Summary,
         },
@@ -203,6 +211,15 @@ fn execute(
     let mut client = Client::connect(&context.socket).map_err(Failure::new)?;
     let response = client.request(&request).map_err(Failure::new)?;
     report(&response, invocation.format, shape, out)
+}
+
+/// Runs `micwm onboarding`; prints nothing when there is nothing to say.
+fn onboarding(place: Place, context: &Context<'_>, out: &mut dyn Write) -> Result<(), Failure> {
+    let message = (context.seams.onboarding)(place).map_err(Failure::new)?;
+    if message.is_empty() {
+        return Ok(());
+    }
+    print_lines(out, message)
 }
 
 /// How much of an answer is printed for people.
