@@ -96,6 +96,8 @@ pub struct World {
     /// The window of the last `Focus` effect, until the next focus report. `None` when
     /// that window had the native focus already.
     awaited_focus: Option<WindowId>,
+    /// The workspace that was visible before the current one, for `workspace back`.
+    previous: Option<WorkspaceId>,
 }
 
 impl World {
@@ -123,6 +125,7 @@ impl World {
             lock: LockState::Unlocked,
             native_focus: None,
             awaited_focus: None,
+            previous: None,
         }
     }
 
@@ -262,6 +265,7 @@ impl World {
             return;
         };
         let name = workspace.name.clone();
+        self.previous = Some(self.monitor.visible);
         self.monitor.visible = id;
         out.publish(EventKind::WorkspaceChanged {
             workspace: id,

@@ -55,7 +55,12 @@ fn parses_every_spec_command() {
         ("split down", Command::Split(Direction::Down)),
         ("workspace 1", Command::Workspace(name("1"))),
         ("workspace web", Command::Workspace(name("web"))),
+        ("workspace back", Command::WorkspaceBack),
         ("move-to-workspace 9", Command::MoveToWorkspace(name("9"))),
+        (
+            "move-to-workspace 9 --follow",
+            Command::MoveToWorkspaceFollow(name("9")),
+        ),
         ("layout bsp", Command::Layout(LayoutKind::Bsp)),
         ("layout niri", Command::Layout(LayoutKind::Niri)),
         ("close", Command::Close),
@@ -106,6 +111,27 @@ fn errors_carry_the_offending_text() {
         ),
         ("workspace a:b", ParseError::InvalidName(name("a:b"))),
         ("move-to-workspace #1", ParseError::InvalidName(name("#1"))),
+        (
+            "move-to-workspace --follow",
+            missing("move-to-workspace", "a name"),
+        ),
+        (
+            "move-to-workspace 2 --follow --follow",
+            ParseError::UnexpectedArgument(name("--follow")),
+        ),
+        (
+            "move-to-workspace --follow --follow 2",
+            ParseError::UnexpectedArgument(name("--follow")),
+        ),
+        (
+            "move-to-workspace 2 --stay",
+            ParseError::UnexpectedArgument(name("--stay")),
+        ),
+        (
+            "move-to-workspace --stay 2",
+            ParseError::UnexpectedArgument(name("--stay")),
+        ),
+        ("workspace back 2", ParseError::UnexpectedArgument(name("2"))),
         ("layout", missing("layout", "`bsp` or `niri`")),
         ("layout grid", ParseError::InvalidLayout(name("grid"))),
         ("mode", missing("mode", "a name")),
@@ -122,6 +148,13 @@ fn errors_carry_the_offending_text() {
 }
 
 #[test]
+fn follow_flag_goes_before_or_after_the_name() {
+    let follow = Command::MoveToWorkspaceFollow(name("web"));
+    assert_eq!(parse("move-to-workspace --follow web"), Ok(follow.clone()));
+    assert_eq!(parse("move-to-workspace web --follow"), Ok(follow));
+}
+
+#[test]
 fn percent_bounds() {
     assert_eq!(Percent::new(0), None);
     assert_eq!(Percent::new(101), None);
@@ -134,7 +167,7 @@ fn direction() -> impl Strategy<Value = Direction> {
 }
 
 fn word() -> impl Strategy<Value = String> {
-    "[a-z0-9._-]{1,8}".prop_filter("a name", |text| is_name(text))
+    "[a-z0-9._-]{1,8}".prop_filter("a name", |text| is_name(text) && !text.starts_with("--"))
 }
 
 fn target() -> impl Strategy<Value = Target> {
@@ -174,8 +207,12 @@ fn command() -> impl Strategy<Value = Command> {
         Just(Command::Zoom),
         Just(Command::Float),
         direction().prop_map(Command::Split),
-        word().prop_map(Command::Workspace),
+        word()
+            .prop_filter("not `back`", |word| word != "back")
+            .prop_map(Command::Workspace),
+        Just(Command::WorkspaceBack),
         word().prop_map(Command::MoveToWorkspace),
+        word().prop_map(Command::MoveToWorkspaceFollow),
         prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
         Just(Command::Close),
         word().prop_map(Command::Mode),
