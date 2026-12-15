@@ -47,7 +47,7 @@
 //! "Restart micwm" in the menu bar takes the same way out and then starts the daemon
 //! again ([`restart`]).
 
-mod config;
+pub(crate) mod config;
 mod debug;
 mod desktop;
 mod hotkeys;
