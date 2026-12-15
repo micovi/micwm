@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_config_groups_into_eight_rows() {
+    fn the_default_config_groups_into_nine_rows() {
         let rows = key_rows(&config(micwm_config::DEFAULT_INIT_LUA));
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(
@@ -492,7 +492,8 @@ mod tests {
                 "Previous workspace",
                 "Zoom",
                 "Float",
-                "Resize"
+                "Resize",
+                "Retile"
             ]
         );
         assert_eq!(rows[0].parts, caps(&["⌥", "~+", "H", "J", "K", "L"]));
