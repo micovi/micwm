@@ -29,7 +29,7 @@ fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
     if floating != windows_in(world, workspace.id, WindowState::Floating) {
         return Err(format!("{}: floating list is {floating:?}", workspace.id));
     }
-    let frames = workspace.tree_frames(screen, gaps);
+    let frames = workspace.tree_frames(screen, gaps, &world.minimums());
     if frames.len() != tiled.len() {
         return Err(format!(
             "{}: a window appears twice in the tree",

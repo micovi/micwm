@@ -109,7 +109,8 @@ impl World {
         let Some(workspace) = self.workspace(self.monitor.visible) else {
             return Ok(None);
         };
-        let frames = workspace.tree_frames(self.monitor.screen, self.gaps());
+        let minimums = self.minimums();
+        let frames = workspace.tree_frames(self.monitor.screen, self.gaps(), &minimums);
         let own = self.windows.get(&focused).map(|window| {
             if workspace.floating.contains(&focused) {
                 window.floating_frame

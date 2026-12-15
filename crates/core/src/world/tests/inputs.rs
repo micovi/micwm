@@ -348,7 +348,8 @@ fn fullscreen_window_that_is_minimized_hands_focus_on() {
 #[test]
 fn refused_frame_is_recorded_and_not_retried() {
     let mut world = world_with(2);
-    let refused = Rect::new(0, 0, 640, 600);
+    // A window that stays shorter than asked (larger ones are covered in `minimums`).
+    let refused = Rect::new(0, 0, 500, 580);
     let revision = world.revision();
     let effects = world
         .apply(Input::FrameObserved {

@@ -14,7 +14,7 @@ use self::workspace::Workspace;
 use crate::config::{Config, DEFAULT_MODE};
 use crate::error::Error;
 use crate::event::{Effect, Event, EventKind, Input, LockState};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::ids::{Revision, WindowId, WorkspaceId};
 use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 
@@ -48,7 +48,21 @@ struct Window {
     /// hidden) while it was parked. It still sits at the parking corner and must be
     /// put back at quit like every parked window.
     home: Option<Rect>,
+    /// The smallest size the layout gives the window, learned from frames it refused
+    /// to shrink to. Zero on an axis without a known minimum.
+    minimum: Size,
+    /// The latest minimum learned. A larger one takes effect at once; a smaller one
+    /// only at the next input that is not a frame report, so that frame reports alone
+    /// can never lead back and forth between two layouts.
+    learned: Size,
+    /// The frames written before the last one, oldest first, at most
+    /// [`EARLIER_REQUESTS`]. A report of one of them is a late answer to an old
+    /// request, not a refusal of the current one.
+    earlier: Vec<Rect>,
 }
+
+/// How many earlier frame requests a window remembers.
+const EARLIER_REQUESTS: usize = 4;
 
 impl Window {
     const fn state(&self) -> WindowState {
@@ -141,6 +155,19 @@ impl World {
     /// world as it was. Inputs about unknown windows are dropped without error.
     pub fn apply(&mut self, input: Input) -> Result<Vec<Effect>, Error> {
         let mut out = Out::default();
+        // Minimums that went down take effect with anything but a frame report.
+        let settle = match &input {
+            Input::FrameObserved { .. } => false,
+            Input::WindowAppeared(_)
+            | Input::WindowGone(_)
+            | Input::WindowFocused(_)
+            | Input::NativeStateChanged { .. }
+            | Input::ScreenChanged(_)
+            | Input::Sweep(_)
+            | Input::LockChanged(_)
+            | Input::Command(_)
+            | Input::ConfigLoaded(_) => true,
+        };
         match input {
             Input::WindowAppeared(info) => self.new_window(info, &mut out),
             Input::WindowGone(id) => self.window_gone(id, &mut out),
@@ -152,6 +179,9 @@ impl World {
             Input::LockChanged(lock) => self.lock_changed(lock, &mut out),
             Input::Command(command) => self.run(command, &mut out)?,
             Input::ConfigLoaded(config) => self.config_loaded(config, &mut out),
+        }
+        if settle {
+            self.settle_minimums(&mut out);
         }
         self.sync_frames(&mut out);
         Ok(self.finish(out))

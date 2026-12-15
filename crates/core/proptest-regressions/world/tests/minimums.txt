@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5934dc062c261f53ec35c9e628ca11ce2a06dd05fdd4a5f172e3dfee181d5d51 # shrinks to apps = [Minimum(Size { w: 0, h: 0 }), Minimum(Size { w: 0, h: 0 }), Minimum(Size { w: 0, h: 301 })]
+cc 099c7879243ddae1f7e8e14983ca155f83f40443b96b2ab9058ed4f3edb6534a # shrinks to apps = [Minimum(Size { w: 0, h: 0 }), Minimum(Size { w: 0, h: 301 }), Minimum(Size { w: 501, h: 0 })]

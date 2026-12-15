@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::ids::{WindowId, WorkspaceId};
 use crate::layout::{BspEngine, LayoutEngine, LayoutKind};
 
@@ -109,15 +109,25 @@ impl Workspace {
         order
     }
 
-    /// Frames of the tiled windows without zoom.
-    pub(super) fn tree_frames(&self, screen: Rect, gaps: u32) -> BTreeMap<WindowId, Rect> {
-        self.engine.frames(screen, gaps)
+    /// Frames of the tiled windows without zoom, honouring minimum sizes.
+    pub(super) fn tree_frames(
+        &self,
+        screen: Rect,
+        gaps: u32,
+        minimums: &BTreeMap<WindowId, Size>,
+    ) -> BTreeMap<WindowId, Rect> {
+        self.engine.frames_with_minimums(screen, gaps, minimums)
     }
 
     /// Frames of the tiled windows as shown: the zoomed window covers the whole area
     /// inside the gaps and the others keep their tiled frames underneath.
-    pub(super) fn frames(&self, screen: Rect, gaps: u32) -> BTreeMap<WindowId, Rect> {
-        let mut frames = self.tree_frames(screen, gaps);
+    pub(super) fn frames(
+        &self,
+        screen: Rect,
+        gaps: u32,
+        minimums: &BTreeMap<WindowId, Size>,
+    ) -> BTreeMap<WindowId, Rect> {
+        let mut frames = self.tree_frames(screen, gaps, minimums);
         if let Some(frame) = self.zoomed.and_then(|id| frames.get_mut(&id)) {
             *frame = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
         }

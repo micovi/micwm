@@ -2,6 +2,7 @@ mod commands;
 mod focus_loss;
 mod inputs;
 mod invariants;
+mod minimums;
 mod queries;
 mod races;
 mod workspaces;
