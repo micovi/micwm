@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use micwm_core::{NativeState, Pid, PlatformError, WindowKind};
 use micwm_macos::AxAttributes;
-use micwm_macos::probe::{self, ProbeReport, ProbedWindow};
+use micwm_macos::probe::{self, ExplainedReport, ProbedWindow};
 use serde::Serialize;
 
 use crate::cli::args::Format;
@@ -68,6 +68,8 @@ struct ReportJson<'a> {
     apps: usize,
     timeouts: usize,
     failures: usize,
+    /// One line per distinct call that failed or timed out.
+    failed: Vec<String>,
     windows: Vec<WindowJson<'a>>,
 }
 
@@ -117,8 +119,9 @@ fn table(rows: &[Vec<String>]) -> String {
     text
 }
 
-/// The listing for people: one row per window, then what could not be read.
-fn render_human(report: &ProbeReport, screen: Option<micwm_core::Rect>) -> String {
+/// The listing for people: one row per window, then what could not be read and why.
+fn render_human(explained: &ExplainedReport, screen: Option<micwm_core::Rect>) -> String {
+    let report = &explained.report;
     let mut rows = vec![
         ["ID", "PID", "KIND", "NATIVE", "FRAME", "APP"]
             .map(str::to_owned)
@@ -144,6 +147,9 @@ fn render_human(report: &ProbeReport, screen: Option<micwm_core::Rect>) -> Strin
         report.timeouts,
         report.failures,
     );
+    for record in &explained.failed {
+        let _ = writeln!(text, "  failed: {record}");
+    }
     text.push_str(
         "tiled windows get a place in the layout, floating ones are left where they are,\n\
          ignored ones are never touched. `micwm debug dump-window --pid <PID>` shows why.\n",
@@ -152,12 +158,13 @@ fn render_human(report: &ProbeReport, screen: Option<micwm_core::Rect>) -> Strin
 }
 
 fn render(
-    report: &ProbeReport,
+    explained: &ExplainedReport,
     screen: Option<micwm_core::Rect>,
     format: Format,
 ) -> Result<String, String> {
+    let report = &explained.report;
     match format {
-        Format::Human => Ok(render_human(report, screen)),
+        Format::Human => Ok(render_human(explained, screen)),
         Format::Json => {
             let mut windows = Vec::new();
             for window in &report.windows {
@@ -168,6 +175,7 @@ fn render(
                 apps: report.apps,
                 timeouts: report.timeouts,
                 failures: report.failures,
+                failed: explained.failed.iter().map(ToString::to_string).collect(),
                 windows,
             };
             serde_json::to_string(&json).map_err(|error| error.to_string())
@@ -176,14 +184,14 @@ fn render(
 }
 
 /// `micwm debug windows`: every window of every app the daemon would manage, with its
-/// classification. Reads only.
+/// classification, and the reason for each call that failed. Reads only.
 ///
 /// # Errors
 ///
 /// What to do about a missing Accessibility permission.
 pub fn list_windows(format: Format) -> Result<String, String> {
-    let report = probe::list_windows().map_err(|error| explain(&error))?;
-    render(&report, probe::screen().ok(), format)
+    let explained = probe::list_windows_explained().map_err(|error| explain(&error))?;
+    render(&explained, probe::screen().ok(), format)
 }
 
 /// Which process `debug dump-window` looks at.
@@ -226,11 +234,12 @@ pub fn dump_window(args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use micwm_core::{Rect, WindowId};
-    use micwm_macos::Button;
+    use micwm_macos::probe::ProbeReport;
+    use micwm_macos::{AxCall, Button, FailureRecord};
 
     use super::*;
 
-    fn report() -> ProbeReport {
+    fn report() -> ExplainedReport {
         let safari = ProbedWindow {
             pid: Pid(412),
             id: WindowId(77),
@@ -257,11 +266,20 @@ mod tests {
             frame: Rect::new(10, 10, 200, 100),
             native: NativeState::Minimized,
         };
-        ProbeReport {
-            windows: vec![safari, panel],
-            apps: 5,
-            timeouts: 1,
-            failures: 2,
+        ExplainedReport {
+            report: ProbeReport {
+                windows: vec![safari, panel],
+                apps: 5,
+                timeouts: 1,
+                failures: 2,
+            },
+            failed: vec![FailureRecord {
+                bundle_id: "com.example.tool".to_owned(),
+                call: AxCall::Read,
+                name: "AXWindows",
+                code: -25204,
+                count: 2,
+            }],
         }
     }
 
@@ -290,8 +308,24 @@ mod tests {
             lines[4],
             format!("2 windows in 5 apps; 1 timeouts, 2 failures; usable screen {screen}")
         );
+
         let unknown = render(&report(), None, Format::Human).unwrap();
         assert!(unknown.contains("usable screen unknown\n"), "{unknown}");
+    }
+
+    #[test]
+    fn the_human_listing_gives_a_reason_line_per_failure() {
+        let text = render(&report(), None, Format::Human).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[5],
+            "  failed: com.example.tool: read AXWindows: kAXErrorCannotComplete (-25204) x2"
+        );
+        assert!(lines[6].starts_with("tiled windows get"), "{text}");
+        let mut clean = report();
+        clean.failed.clear();
+        let text = render(&clean, None, Format::Human).unwrap();
+        assert!(!text.contains("failed:"), "{text}");
     }
 
     #[test]
@@ -304,6 +338,9 @@ mod tests {
             "apps": 5,
             "timeouts": 1,
             "failures": 2,
+            "failed": [
+                "com.example.tool: read AXWindows: kAXErrorCannotComplete (-25204) x2"
+            ],
             "windows": [
                 {
                     "id": 77,
