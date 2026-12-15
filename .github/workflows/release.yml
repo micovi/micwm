@@ -36,8 +36,8 @@ jobs:
             exit 1
           fi
 
-      - name: Update the toolchain
-        run: rustup update stable && rustup default stable
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
 
       - run: cargo test --workspace
 
