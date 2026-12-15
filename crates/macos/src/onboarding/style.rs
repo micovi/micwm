@@ -1,6 +1,7 @@
 //! Sizes and fonts of the onboarding window, in points.
 
 use crate::ffi::onboarding::{Font, Weight};
+use crate::onboarding::art::Box2;
 
 /// The window's content width.
 pub const WIDTH: f64 = 560.0;
@@ -9,7 +10,7 @@ pub const HEIGHT: f64 = 420.0;
 /// The left and right margin of the content.
 pub const INSET: f64 = 28.0;
 /// The width body text wraps at.
-pub const BODY_WIDTH: f64 = 480.0;
+pub const BODY_WIDTH: f64 = WIDTH - 2.0 * INSET;
 /// The width two-line body text wraps at.
 pub const BODY_NARROW: f64 = 440.0;
 /// Between a title and its body.
@@ -85,3 +86,92 @@ pub const MONO: Font = Font {
     weight: Weight::Regular,
     mono: true,
 };
+
+/// A workspace name in the menu bar picture.
+pub const CHIP_FONT: Font = font(13.0, Weight::Medium);
+
+// --- Layout of the pages, top to bottom ---
+
+/// Step 1: the monitor's top.
+pub const MONITOR_TOP: f64 = 62.0;
+/// Step 1: the title's top.
+pub const TILING_TITLE_TOP: f64 = 238.0;
+
+/// Step 2: the menu bar picture, bar and desktop below it.
+pub const BAR: Box2 = Box2 {
+    x: 113.0,
+    y: 72.0,
+    w: 334.0,
+    h: 76.0,
+};
+/// Step 2: the bar's height.
+pub const BAR_HEIGHT: f64 = 46.0;
+/// Step 2: room at the bar's right for the status icons.
+pub const BAR_ICONS: f64 = 110.0;
+/// Step 2: a workspace name's chip.
+pub const CHIP_HEIGHT: f64 = 22.0;
+/// Step 2: a chip's narrowest width.
+pub const CHIP_MIN_WIDTH: f64 = 30.0;
+/// Step 2: a chip's width beyond its name.
+pub const CHIP_PAD: f64 = 18.0;
+/// Step 2: between chips.
+pub const CHIP_GAP: f64 = 6.0;
+/// Step 2: between the picture and its caption.
+pub const CAPTION_GAP: f64 = 7.0;
+/// Step 2: the title's top.
+pub const WORKSPACES_TITLE_TOP: f64 = 204.0;
+
+/// Step 3: the lock picture's top.
+pub const LOCK_TOP: f64 = 50.0;
+/// Step 3: the title's top.
+pub const PERMISSION_TITLE_TOP: f64 = 160.0;
+/// Step 3: the permission row's top.
+pub const PERMISSION_CARD_TOP: f64 = 226.0;
+/// Step 3: the permission row's height.
+pub const PERMISSION_CARD_HEIGHT: f64 = 60.0;
+/// Step 3: the help line's top.
+pub const HELP_TOP: f64 = 298.0;
+/// Step 3: from the help line to the hint under it.
+pub const HINT_GAP: f64 = 20.0;
+/// A row's status icon center, from the card's left.
+pub const ROW_ICON_X: f64 = 30.0;
+/// A row's texts, from the card's left.
+pub const ROW_TEXT_X: f64 = 58.0;
+/// The permission row's name, from the card's top.
+pub const ROW_NAME_Y: f64 = 12.0;
+/// The permission row's status, from the card's top.
+pub const ROW_STATUS_Y: f64 = 31.0;
+
+/// Step 4: the title's top.
+pub const KEYS_TITLE_TOP: f64 = 34.0;
+/// Step 4: the keys list's top.
+pub const KEYS_TOP: f64 = 78.0;
+/// Step 4: inside a key row, left and right.
+pub const ROW_PAD: f64 = 16.0;
+/// Step 4: the least room between the widest label and the keys.
+pub const LABEL_GAP: f64 = 24.0;
+/// Step 4: between the list and the note under it.
+pub const NOTE_GAP: f64 = 10.0;
+
+/// Step 5: the editor picture's top.
+pub const EDITOR_TOP: f64 = 42.0;
+/// Step 5: the title's top.
+pub const CONFIG_TITLE_TOP: f64 = 134.0;
+/// Step 5: the first card's top.
+pub const CONFIG_TOP: f64 = 178.0;
+/// Step 5: a card's height.
+pub const CONFIG_CARD_HEIGHT: f64 = 50.0;
+/// A card's title, from the card's top.
+pub const CARD_TITLE_Y: f64 = 8.0;
+/// A card's second line, from the card's top.
+pub const CARD_LINE_Y: f64 = 27.0;
+/// The autostart check's center, from the card's left.
+pub const CHECK_X: f64 = 26.0;
+/// The autostart texts after the check, from the card's left.
+pub const CHECK_TEXT_X: f64 = 48.0;
+/// The least room between a card's texts and its button.
+pub const TEXT_GAP: f64 = 12.0;
+/// A button's width beyond its label.
+pub const BUTTON_PAD: f64 = 28.0;
+/// Between "Later" and the primary button.
+pub const LATER_GAP: f64 = 4.0;

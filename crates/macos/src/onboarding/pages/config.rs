@@ -1,0 +1,179 @@
+//! Step 5: the config file, reloading, and autostart.
+
+use std::rc::Rc;
+
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+
+use super::button::{Face, Look, button, button_width, card_button};
+use super::draw::{card, check, ellipsize, heading, window_glyph};
+use super::{Dispatch, INSTALL, RELOAD, count, page_frame, rect};
+use crate::ffi::onboarding::{Align, Canvas, Painter, Role, text_size};
+use crate::onboarding::art::Box2;
+use crate::onboarding::content::{Autostart, ConfigFile};
+use crate::onboarding::flow::{Copied, Event, State};
+use crate::onboarding::style;
+
+const STARTS_AT_LOGIN: &str = "Starts at login";
+
+fn card_frame(index: u32) -> Box2 {
+    let y = style::CONFIG_TOP + f64::from(index) * (style::CONFIG_CARD_HEIGHT + style::CARD_GAP);
+    let width = style::WIDTH - 2.0 * style::INSET;
+    rect(style::INSET, y, width, style::CONFIG_CARD_HEIGHT)
+}
+
+fn config_label(config: ConfigFile) -> &'static str {
+    match config {
+        ConfigFile::Present => "Reveal",
+        ConfigFile::Missing => "Create from defaults",
+    }
+}
+
+/// The frames of the buttons of the three cards; the third only without autostart.
+fn button_frames(state: &State) -> [Option<Box2>; 3] {
+    let config = button_width(config_label(state.config.get()), Look::Bordered);
+    let copy = button_width("Copied", Look::Bordered);
+    let install = match state.content.autostart {
+        Autostart::Installed => None,
+        Autostart::Missing => Some(card_button(card_frame(2), copy)),
+    };
+    [
+        Some(card_button(card_frame(0), config)),
+        Some(card_button(card_frame(1), copy)),
+        install,
+    ]
+}
+
+/// Step 5's page.
+pub fn page(mtm: MainThreadMarker, state: &Rc<State>, dispatch: &Dispatch) -> Retained<Canvas> {
+    let page = Canvas::new(mtm, page_frame());
+    let frames = button_frames(state);
+    let drawn = Rc::clone(state);
+    page.on_draw(move |p| {
+        editor_art(p);
+        heading(p, style::CONFIG_TITLE_TOP, "Make it yours", None);
+        cards(p, &drawn, &frames);
+    });
+    let [config, reload, install] = frames;
+    if let Some(frame) = config {
+        let label = config_label(state.config.get());
+        let send = Rc::clone(dispatch);
+        let reveal = button(
+            mtm,
+            frame,
+            Look::Bordered,
+            move || Face::new(label),
+            move || {
+                send(Event::ConfigButton);
+            },
+        );
+        page.addSubview(&reveal);
+    }
+    for (frame, which) in [(reload, Copied::Reload), (install, Copied::Install)] {
+        if let Some(frame) = frame {
+            page.addSubview(&copy_button(mtm, frame, state, dispatch, which));
+        }
+    }
+    page
+}
+
+fn copy_button(
+    mtm: MainThreadMarker,
+    frame: Box2,
+    state: &Rc<State>,
+    dispatch: &Dispatch,
+    which: Copied,
+) -> Retained<Canvas> {
+    let state = Rc::clone(state);
+    let send = Rc::clone(dispatch);
+    let face = move || {
+        Face::new(if state.copied(which) {
+            "Copied"
+        } else {
+            "Copy"
+        })
+    };
+    button(mtm, frame, Look::Bordered, face, move || {
+        send(Event::Copy(which));
+    })
+}
+
+/// A card's title and its second line in the mono font, cut to end before `right`.
+fn two_lines(p: &Painter, top: f64, (x, right): (f64, f64), title: &str, line: (&str, Role)) {
+    p.text(
+        title,
+        (x, top + style::CARD_TITLE_Y),
+        (style::STRONG, Role::Label),
+        Align::Left,
+    );
+    let fitted = ellipsize(line.0, right - x, |text| text_size(text, style::MONO).0);
+    let at = (x, top + style::CARD_LINE_Y);
+    p.text(&fitted, at, (style::MONO, line.1), Align::Left);
+}
+
+/// Where a card's texts must end: before its button, or at its padding.
+fn text_right(card: Box2, button: Option<Box2>) -> f64 {
+    button.map_or(card.x + card.w - style::CARD_PAD, |frame| {
+        frame.x - style::TEXT_GAP
+    })
+}
+
+fn cards(p: &Painter, state: &State, frames: &[Option<Box2>; 3]) {
+    let x = style::INSET + style::CARD_PAD;
+    let [config, reload, install] = *frames;
+    let first = card_frame(0);
+    card(p, first);
+    let error = state.config_error.borrow();
+    let line = match error.as_deref() {
+        Some(error) => (error, Role::Red),
+        None => (state.content.config_display.as_str(), Role::Secondary),
+    };
+    two_lines(p, first.y, (x, text_right(first, config)), "Config", line);
+    let second = card_frame(1);
+    card(p, second);
+    let line = (RELOAD, Role::Secondary);
+    two_lines(
+        p,
+        second.y,
+        (x, text_right(second, reload)),
+        "After editing",
+        line,
+    );
+    let third = card_frame(2);
+    card(p, third);
+    let right = text_right(third, install);
+    match state.content.autostart {
+        Autostart::Installed => {
+            check(p, (third.x + style::CHECK_X, third.y + third.h / 2.0), 11.0);
+            let line = ("LaunchAgent dev.micovi.micwm", Role::Secondary);
+            two_lines(
+                p,
+                third.y,
+                (third.x + style::CHECK_TEXT_X, right),
+                STARTS_AT_LOGIN,
+                line,
+            );
+        }
+        Autostart::Missing => {
+            two_lines(
+                p,
+                third.y,
+                (x, right),
+                STARTS_AT_LOGIN,
+                (INSTALL, Role::Secondary),
+            );
+            let after = x + text_size(STARTS_AT_LOGIN, style::STRONG).0 + 8.0;
+            let at = (after, third.y + style::CARD_TITLE_Y);
+            p.text("Not set up", at, (style::BODY, Role::Tertiary), Align::Left);
+        }
+    }
+}
+
+fn editor_art(p: &Painter) {
+    let frame = rect(style::WIDTH / 2.0 - 68.0, style::EDITOR_TOP, 136.0, 78.0);
+    window_glyph(p, frame);
+    for (i, width) in [76.0, 34.0, 52.0].into_iter().enumerate() {
+        let y = frame.y + 32.0 + count(i) * 13.0;
+        p.fill(rect(frame.x + 14.0, y, width, 5.0), 2.5, Role::Tertiary);
+    }
+}

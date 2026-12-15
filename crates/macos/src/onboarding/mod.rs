@@ -3,6 +3,7 @@
 
 pub mod art;
 mod content;
+mod flow;
 mod pages;
 mod style;
 mod window;
