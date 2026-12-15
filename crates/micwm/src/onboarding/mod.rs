@@ -5,8 +5,11 @@ pub mod files;
 pub mod keys;
 pub mod launch;
 
+use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
+use std::process::ExitStatus;
 
 use micwm_core::Config;
 use micwm_macos::MainLoop;
@@ -148,24 +151,28 @@ pub fn run_command(place: Place) -> Result<String, String> {
         Place::Auto => launch::plan(&exe, launched.as_deref(), home.as_deref(), Path::exists),
         Place::Here => launch::Launch::Here,
     };
-    let note = match launch {
-        launch::Launch::Open(app) => match open_app(&app) {
+    if let launch::Launch::Open(app) = launch {
+        match open_app(&app, run_open) {
             Ok(done) => return Ok(done),
-            Err(fallback) => fallback,
-        },
-        launch::Launch::Here => String::new(),
-    };
+            Err(reason) => log::warn(&reason),
+        }
+    }
     run_here()?;
-    Ok(note)
+    Ok(String::new())
+}
+
+/// Runs `/usr/bin/open` with the arguments.
+fn run_open(args: &[OsString]) -> io::Result<ExitStatus> {
+    Process::new("/usr/bin/open").args(args).status()
 }
 
 /// Opens a new instance of the app with the window: what to print when it worked, or
-/// the line that says why it will be shown here instead.
-fn open_app(app: &Path) -> Result<String, String> {
-    match Process::new("/usr/bin/open")
-        .args(launch::open_args(app))
-        .status()
-    {
+/// the reason it did not, after which the window is shown here instead.
+fn open_app(
+    app: &Path,
+    run: impl Fn(&[OsString]) -> io::Result<ExitStatus>,
+) -> Result<String, String> {
+    match run(&launch::open_args(app)) {
         Ok(status) if status.success() => {
             Ok(format!("opened the setup window in {}", app.display()))
         }
@@ -215,6 +222,20 @@ mod tests {
         let missing = micwm_config::load(Path::new("/nonexistent/micwm/init.lua")).unwrap_err();
         let (_, note) = keys_from(Err(missing), "~/x");
         assert_eq!(note, "Built-in defaults; no init.lua yet");
+    }
+
+    #[test]
+    fn open_reports_success_a_bad_status_and_a_spawn_error() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let app = Path::new("/A/micwm.app");
+        let ok = open_app(app, |_| Ok(ExitStatus::from_raw(0)));
+        assert_eq!(ok.unwrap(), "opened the setup window in /A/micwm.app");
+        let bad = open_app(app, |_| Ok(ExitStatus::from_raw(256))).unwrap_err();
+        assert!(bad.starts_with("`open /A/micwm.app` failed"), "{bad}");
+        assert!(bad.ends_with("showing it here"), "{bad}");
+        let spawn = open_app(app, |_| Err(io::Error::other("nope"))).unwrap_err();
+        assert_eq!(spawn, "cannot run open: nope; showing it here");
     }
 
     #[test]
