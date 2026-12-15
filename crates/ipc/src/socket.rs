@@ -45,7 +45,10 @@ mod tests {
             runtime_dir(system.clone(), Some(OsString::from("/elsewhere"))),
             PathBuf::from("/var/folders/ab/T/")
         );
-        assert_eq!(runtime_dir(system, None), PathBuf::from("/var/folders/ab/T/"));
+        assert_eq!(
+            runtime_dir(system, None),
+            PathBuf::from("/var/folders/ab/T/")
+        );
     }
 
     #[test]

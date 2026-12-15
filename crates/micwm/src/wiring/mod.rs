@@ -25,7 +25,8 @@
 //!
 //! # Threads
 //!
-//! - **Main:** the `AppKit` run loop. Hotkey presses and workspace notifications arrive
+//! - **Main:** the `AppKit` run loop. Hotkey presses, menu bar clicks, and workspace
+//!   notifications arrive
 //!   here. Each wake runs the closure, which pumps the server until the queue is
 //!   empty, so coalesced wakes lose nothing. The model is only ever touched here.
 //! - **`micwm-socket`, `micwm-client`:** turn request lines into queue inputs.
@@ -56,7 +57,7 @@ use anyhow::Context;
 use micwm_macos::{Backend, MainLoop, MenuBarItem, Waker};
 
 use self::config::FileConfig;
-use self::desktop::MacDesktop;
+use self::desktop::{MacDesktop, WorkspaceMenu};
 use self::hotkeys::{CarbonSink, Disabled};
 use crate::cli::Seams;
 use crate::cli::args::{HotkeyMode, RunOptions, Verbosity, Writes};
@@ -200,15 +201,15 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     let backend = Backend::start(platform_inputs, waker).context("starting the backend")?;
     report_permission(backend.trusted(), options.writes);
     let hotkeys = hotkey_sink(options, &sender);
-    drop(sender);
-
     let menu_bar = match MenuBarItem::new() {
-        Ok(item) => Some(item),
+        Ok(item) => Some(WorkspaceMenu::new(item, sender.clone())),
         Err(error) => {
             log::warn(&format!("no menu bar item: {error}"));
             None
         }
     };
+    drop(sender);
+
     let desktop = MacDesktop::new(backend, menu_bar);
     let config = Box::new(config);
     match options.writes {

@@ -80,9 +80,16 @@ fn a_restart_restores_workspaces_and_parks_the_hidden_ones_again() {
     let calls = rig.platform.take_calls();
     assert_eq!(calls.first(), Some(&Call::Sweep));
     for frame in [(1, LEFT), (2, RIGHT), (3, parked(FULL))] {
-        assert!(calls.contains(&Call::SetFrame(frame.0, frame.1)), "{calls:?}");
+        assert!(
+            calls.contains(&Call::SetFrame(frame.0, frame.1)),
+            "{calls:?}"
+        );
     }
-    assert_eq!(rig.saved(), Some(vec![(3, FULL)]), "the parked one is on disk");
+    assert_eq!(
+        rig.saved(),
+        Some(vec![(3, FULL)]),
+        "the parked one is on disk"
+    );
 }
 
 #[test]
@@ -101,7 +108,10 @@ fn a_window_id_reused_by_another_app_is_not_restored() {
     let rig = rig.restart(vec![app(1), app(2), info(3, "com.example.other")]);
     assert_eq!(
         arrangement(&rig),
-        vec![workspace("1", true, &[1, 2, 3]), workspace("web", false, &[])]
+        vec![
+            workspace("1", true, &[1, 2, 3]),
+            workspace("web", false, &[])
+        ]
     );
 }
 
@@ -124,7 +134,11 @@ fn a_corrupt_layout_file_falls_back_to_tiling_every_window() {
     );
     rig.daemon.settle();
     let saved = rig.layout_file().load().unwrap().unwrap();
-    assert_eq!(saved, rig.daemon.world().snapshot(), "the next save replaces it");
+    assert_eq!(
+        saved,
+        rig.daemon.world().snapshot(),
+        "the next save replaces it"
+    );
 }
 
 #[test]
@@ -156,7 +170,11 @@ fn nothing_is_saved_before_the_first_window_list() {
     rig.daemon.start();
     rig.ok("workspace 5");
     rig.daemon.settle();
-    assert_eq!(rig.layout_file().load().unwrap(), saved, "the old layout is kept");
+    assert_eq!(
+        rig.layout_file().load().unwrap(),
+        saved,
+        "the old layout is kept"
+    );
 
     rig.input(Input::Sweep(vec![app(1), app(2), app(3)]));
     assert_eq!(

@@ -47,7 +47,10 @@ struct Running {
 }
 
 fn paths(dir: &TempDir) -> ServerPaths {
-    ServerPaths::with_state(dir.path().join("d.sock"), dir.path().join("state/state.json"))
+    ServerPaths::with_state(
+        dir.path().join("d.sock"),
+        dir.path().join("state/state.json"),
+    )
 }
 
 fn setup(platform: &FakePlatform, hotkeys: &FakeHotkeys) -> ServerSetup<FakePlatform> {
