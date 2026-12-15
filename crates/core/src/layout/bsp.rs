@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::command::Percent;
-use crate::geometry::{Direction, Orientation, Ratio, Rect};
+use crate::geometry::{Direction, Orientation, Ratio, Rect, Size};
 use crate::ids::WindowId;
 use crate::layout::{LayoutCommand, LayoutEngine, LayoutKind};
 
@@ -112,15 +112,51 @@ impl Node {
         }
     }
 
-    fn layout(&self, rect: Rect, gap: i32, out: &mut BTreeMap<WindowId, Rect>) {
+    /// The smallest size the subtree's windows need: along a split the children's
+    /// minimums and the gap add up, across it the larger one counts.
+    fn minimum(&self, minimums: &BTreeMap<WindowId, Size>, gap: i32) -> Size {
+        match self {
+            Self::Leaf(id) => minimums.get(id).copied().unwrap_or_default(),
+            Self::Split(split) => {
+                let first = split.first.minimum(minimums, gap);
+                let second = split.second.minimum(minimums, gap);
+                let sum = |a: i32, b: i32| a.max(0).saturating_add(gap).saturating_add(b.max(0));
+                match split.orientation {
+                    Orientation::Horizontal => {
+                        Size::new(sum(first.w, second.w), first.h.max(second.h))
+                    }
+                    Orientation::Vertical => {
+                        Size::new(first.w.max(second.w), sum(first.h, second.h))
+                    }
+                }
+            }
+        }
+    }
+
+    fn layout(
+        &self,
+        rect: Rect,
+        gap: i32,
+        minimums: &BTreeMap<WindowId, Size>,
+        out: &mut BTreeMap<WindowId, Rect>,
+    ) {
         match self {
             Self::Leaf(id) => {
                 out.insert(*id, rect);
             }
             Self::Split(split) => {
-                let (first, second) = rect.split(split.orientation, split.ratio, gap);
-                split.first.layout(first, gap, out);
-                split.second.layout(second, gap, out);
+                let orientation = split.orientation;
+                let least = if minimums.is_empty() {
+                    (0, 0)
+                } else {
+                    (
+                        split.first.minimum(minimums, gap).along(orientation),
+                        split.second.minimum(minimums, gap).along(orientation),
+                    )
+                };
+                let (first, second) = rect.split_at_least(orientation, split.ratio, gap, least);
+                split.first.layout(first, gap, minimums, out);
+                split.second.layout(second, gap, minimums, out);
             }
         }
     }
@@ -349,10 +385,19 @@ impl LayoutEngine for BspEngine {
     }
 
     fn frames(&self, available: Rect, gaps: u32) -> BTreeMap<WindowId, Rect> {
+        self.frames_with_minimums(available, gaps, &BTreeMap::new())
+    }
+
+    fn frames_with_minimums(
+        &self,
+        available: Rect,
+        gaps: u32,
+        minimums: &BTreeMap<WindowId, Size>,
+    ) -> BTreeMap<WindowId, Rect> {
         let mut frames = BTreeMap::new();
         if let Some(root) = &self.root {
             let gap = i32::try_from(gaps).unwrap_or(i32::MAX);
-            root.layout(available.inset(gap), gap, &mut frames);
+            root.layout(available.inset(gap), gap, minimums, &mut frames);
         }
         frames
     }

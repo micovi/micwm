@@ -9,7 +9,7 @@ use std::str::FromStr;
 pub use self::bsp::BspEngine;
 use crate::command::Percent;
 use crate::error::{Error, ParseError};
-use crate::geometry::{Direction, Rect};
+use crate::geometry::{Direction, Rect, Size};
 use crate::ids::WindowId;
 
 /// Which engine arranges a workspace.
@@ -104,6 +104,21 @@ pub trait LayoutEngine: fmt::Debug + Send {
     /// The frame of every window for the given available rectangle. `gaps` is kept free
     /// around the rectangle and between neighbors.
     fn frames(&self, available: Rect, gaps: u32) -> BTreeMap<WindowId, Rect>;
+
+    /// Like [`frames`](Self::frames), honouring a minimum size per window where the
+    /// room allows it: within a split, a child gets at least what its windows need and
+    /// its sibling the rest; stored ratios do not change. Where both children's
+    /// minimums cannot fit, the ratio decides and windows that refuse their frame
+    /// overlap. The default ignores the minimums.
+    fn frames_with_minimums(
+        &self,
+        available: Rect,
+        gaps: u32,
+        minimums: &BTreeMap<WindowId, Size>,
+    ) -> BTreeMap<WindowId, Rect> {
+        let _ = minimums;
+        self.frames(available, gaps)
+    }
 
     /// The windows in layout order.
     fn windows(&self) -> Vec<WindowId>;

@@ -155,7 +155,7 @@ pub use crate::command::{Command, FocusTarget, Percent};
 pub use crate::config::{Config, DEFAULT_MODE, Rule, Settings};
 pub use crate::error::{Error, ParseError};
 pub use crate::event::{Effect, Event, EventKind, Input, LockState};
-pub use crate::geometry::{Direction, Orientation, Ratio, Rect};
+pub use crate::geometry::{Direction, Orientation, Ratio, Rect, Size};
 pub use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 pub use crate::key::{Key, KeyChord, Modifier, Modifiers};
 pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind};
