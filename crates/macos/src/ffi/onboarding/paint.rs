@@ -8,14 +8,14 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSString;
 
-use super::{Align, Font, Role, attributes, ns_color, ns_rect, point};
+use super::{Align, Font, Role, Scene, attributes, ns_color, ns_rect, point, scene};
 use crate::onboarding::art::Box2;
 
 /// Draws inside a [`Canvas`]: top-left origin, colors by [`Role`].
 pub struct Painter {
     width: f64,
     height: f64,
-    dark: bool,
+    dark: Cell<bool>,
     pressed: bool,
     alpha: Cell<f64>,
 }
@@ -26,10 +26,15 @@ impl Painter {
         Self {
             width: size.0,
             height: size.1,
-            dark,
+            dark: Cell::new(dark),
             pressed,
             alpha: Cell::new(1.0),
         }
+    }
+
+    /// Appearance of the view being drawn.
+    pub fn is_dark(&self) -> bool {
+        self.dark.get()
     }
 
     /// The canvas's width.
@@ -56,7 +61,7 @@ impl Painter {
     }
 
     fn color(&self, role: Role) -> Retained<NSColor> {
-        let color = ns_color(role, self.dark);
+        let color = ns_color(role, self.dark.get());
         let alpha = self.alpha.get();
         if alpha < 1.0 {
             let base = color.alphaComponent();
@@ -169,11 +174,58 @@ impl Painter {
 
     /// Draws text wrapped and centered in `rect`.
     pub fn text_in(&self, text: &str, rect: Box2, font: Font, role: Role) {
-        let attributes = attributes(font, &self.color(role), true);
+        self.paragraph(text, rect, (font, role), Align::Center);
+    }
+
+    /// Plain wrapped text. Its contents cannot create links or controls.
+    pub fn paragraph(&self, text: &str, rect: Box2, ink: (Font, Role), align: Align) {
+        let (font, role) = ink;
+        let attributes = attributes(font, &self.color(role), align == Align::Center);
         // SAFETY: as in `text`.
         unsafe {
             NSString::from_str(text).drawInRect_withAttributes(ns_rect(rect), Some(&attributes));
         };
+    }
+
+    /// Runs `draw` in the light palette whatever the appearance: pictures that sit on
+    /// a daylight scene stay in daylight.
+    pub fn daylight(&self, draw: impl FnOnce()) {
+        let dark = self.dark.replace(false);
+        draw();
+        self.dark.set(dark);
+    }
+
+    /// Draws a scene filling `rect`.
+    pub fn scene(&self, which: Scene, rect: Box2) {
+        scene::draw(which, rect, self.alpha.get());
+    }
+
+    /// Pixel art: each character of `rows` is one `size`-point square, colored by
+    /// `ink`; characters `ink` maps to `None` stay clear.
+    pub fn pixels(
+        &self,
+        origin: (f64, f64),
+        size: f64,
+        rows: &[&str],
+        ink: impl Fn(char) -> Option<Role>,
+    ) {
+        let mut y = origin.1;
+        for row in rows {
+            let mut x = origin.0;
+            for cell in row.chars() {
+                if let Some(role) = ink(cell) {
+                    self.color(role).setFill();
+                    NSBezierPath::fillRect(ns_rect(Box2 {
+                        x,
+                        y,
+                        w: size,
+                        h: size,
+                    }));
+                }
+                x += size;
+            }
+            y += size;
+        }
     }
 
     /// Runs `draw` with drawing limited to a rounded rectangle. An opacity `draw` sets

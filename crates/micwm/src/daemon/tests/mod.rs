@@ -261,6 +261,7 @@ fn frames_that_were_not_confirmed_at_stop_stay_in_the_state_file() {
     rig.daemon.shutdown();
     assert_eq!(rig.frames_set(), vec![(1, LEFT), (2, RIGHT)]);
     assert_eq!(rig.saved(), Some(vec![(1, LEFT), (2, RIGHT)]));
+    assert!(!rig.daemon.shutdown_saved);
 }
 
 #[test]
@@ -794,10 +795,12 @@ fn an_invalid_config_at_start_means_defaults_and_a_status_error() {
     let mut rig = Rig::build(source, FakePlatform::new(), TempDir::new());
     rig.daemon.start();
     assert_eq!(rig.hotkeys.sets(), vec![vec![]]);
+    assert_eq!(rig.daemon.update_policy(), micwm_core::UpdateCheck::Manual);
     assert_eq!(rig.daemon.world().config(), &Config::default());
     assert_eq!(
         rig.status(),
         micwm_ipc::StatusView {
+            update_boot: None,
             pid: std::process::id(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             mode: "default".to_owned(),

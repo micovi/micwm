@@ -2,6 +2,7 @@
 //! permission granted. [`show`] opens it on the main thread.
 
 pub mod art;
+pub use self::pages::update;
 mod content;
 mod flow;
 mod pages;

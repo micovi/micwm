@@ -206,6 +206,18 @@ fn the_layout_is_saved_once_per_change_not_per_settle() {
 }
 
 #[test]
+fn update_handoff_requires_a_saved_layout() -> anyhow::Result<()> {
+    let mut rig = spread();
+    let path = rig.layout_file().path().to_path_buf();
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    rig.ok("focus window:1");
+    rig.daemon.shutdown();
+    anyhow::ensure!(!rig.daemon.shutdown_saved);
+    Ok(())
+}
+
+#[test]
 fn a_layout_that_cannot_be_written_is_tried_again_after_the_next_change() {
     let mut rig = spread();
     let path = rig.layout_file().path().to_path_buf();

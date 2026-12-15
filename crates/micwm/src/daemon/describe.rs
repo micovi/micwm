@@ -42,6 +42,9 @@ fn platform(input: &Input) -> String {
 /// What arrived on the daemon's queue.
 pub fn input(input: &DaemonInput) -> String {
     match input {
+        DaemonInput::Update(_) => "update worker".to_owned(),
+        DaemonInput::CheckUpdates => "check for updates".into(),
+        DaemonInput::Install(version) => format!("install micwm {version}"),
         DaemonInput::Platform(input) => platform(input),
         DaemonInput::Hotkey(id) => format!("hotkey {id} pressed"),
         DaemonInput::Command(command) => format!("command from the menu bar: {command}"),

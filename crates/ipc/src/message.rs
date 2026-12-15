@@ -8,6 +8,12 @@ use crate::view::{StatusView, WindowView, WorkspaceView};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
+    /// Start a release check or a user-requested installation.
+    Update {
+        action: crate::UpdateAction,
+        #[serde(skip)]
+        caller: Option<u32>,
+    },
     /// Run a command given as text, for example `focus left`. Answered with
     /// [`Reply::Done`].
     Command {
@@ -100,6 +106,10 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
+    /// The caller can follow this operation across restart.
+    UpdatePending { id: u64 },
+    /// The terminal result of a successful operation.
+    Update(crate::UpdateView),
     /// The request was carried out and has nothing to report.
     Done,
     /// Windows and workspaces.

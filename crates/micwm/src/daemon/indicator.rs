@@ -31,6 +31,7 @@ pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
     let mode = (world.mode() != DEFAULT_MODE).then(|| world.mode().to_owned());
     Indicator {
         workspaces,
+        update: crate::seams::UpdateDisplay::Idle,
         mode,
         config_error: config_error.map(str::to_owned),
     }

@@ -74,6 +74,26 @@ pub struct IndicatorApp {
     pub app_id: String,
 }
 
+/// Presentation of the last release check or active installation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateDisplay {
+    #[default]
+    Idle,
+    Busy(String),
+    Installing(Option<micwm_ipc::UpdateView>, String),
+    Result(micwm_ipc::UpdateView),
+    Failed(micwm_ipc::UpdateAction, String),
+}
+
+impl UpdateDisplay {
+    pub(crate) fn available(&self) -> bool {
+        if let Self::Result(view) = self {
+            return view.outcome == micwm_ipc::UpdateOutcome::Available;
+        }
+        false
+    }
+}
+
 /// The workspaces in use, the active mode, and a config that failed to load, for a
 /// menu bar item.
 ///
@@ -81,6 +101,8 @@ pub struct IndicatorApp {
 /// parentheses. The config error is not part of the text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Indicator {
+    /// Updated independently from the layout revision.
+    pub update: UpdateDisplay,
     /// The visible workspace and every other one that holds a window, in display order.
     pub workspaces: Vec<IndicatorWorkspace>,
     /// The mode, when it is not the default one.

@@ -86,6 +86,9 @@ pub struct WorkspaceView {
 /// The state of the daemon, for `server status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusView {
+    /// Update transaction under which this daemon booted, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_boot: Option<u64>,
     /// The process ID of the daemon.
     pub pid: u32,
     /// The version of the daemon.

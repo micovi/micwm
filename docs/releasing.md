@@ -52,3 +52,30 @@ repository is public. Then create the public `micovi/homebrew-tap` repository an
 ```sh
 brew install --cask micovi/tap/micwm
 ```
+
+The cask places a hidden `.micwm.homebrew` symlink beside the app and removes
+it on uninstall. This lets micwm recognize a cask under a custom prefix even
+when launchd supplies a minimal environment. Keep the link outside the signed app.
+
+## Testing the updater
+
+Keep one uploaded `micwm-X.Y.Z-arm64.zip` and a matching `.zip.sha256` for the
+stable `vX.Y.Z` release. Other assets, including a DMG, are ignored. The ZIP must
+contain the stapled `micwm.app` produced by the release script. If the bundle
+layout changes, update the extraction rules and fixtures before publishing.
+
+On a disposable Mac or test account, use an older official build that includes
+the updater, then make a newer signed and notarized release publicly available.
+Check the following before relying on automatic recovery in production.
+
+1. Check from the menu and with `micwm update check --json`. Verify the version
+   and notes link. A second check after installation should report no upgrade.
+2. Install directly in a writable custom folder. Check the version, windows,
+   hotkeys and existing Accessibility grant across an update. Repeat with the
+   matching LaunchAgent and confirm launchd owns the new process.
+3. With the daemon stopped, update using the CLI inside the app. Confirm that
+   nothing stays running. Test rollback with a deliberately failing test build
+   in an isolated distribution test environment.
+4. Install the cask into a custom app directory, verify the sibling link, then
+   confirm the menu and CLI direct users to Homebrew. Check that uninstall
+   removes the link. Verify a separate direct installation is still recognized.

@@ -5,6 +5,8 @@
 //! that action. A new item is one more [`MenuAction`], one line in [`Menu::build`], and
 //! one arm in [`MenuContext::perform`].
 
+pub(super) mod updates;
+
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -28,6 +30,8 @@ use crate::seams::{Indicator, IndicatorApp};
 pub enum MenuAction {
     /// `workspace <name>`.
     Workspace(String),
+    Check,
+    Review(crate::seams::UpdateDisplay),
     /// Opens the config file in the default editor, after writing the default config
     /// to it when it does not exist.
     OpenConfig,
@@ -91,10 +95,28 @@ impl Menu {
         }
         let logs = logs == Logs::Present;
         menu.push("Show Logs", MenuAction::ShowLogs, false, logs);
+        menu.updates(&indicator.update);
         menu.separator();
         menu.push("Restart micwm", MenuAction::Restart, false, true);
         menu.push("Quit micwm", MenuAction::Quit, false, true);
         menu
+    }
+
+    fn updates(&mut self, display: &crate::seams::UpdateDisplay) {
+        use crate::seams::UpdateDisplay;
+        let review = || MenuAction::Review(display.clone());
+        match display {
+            UpdateDisplay::Busy(text) | UpdateDisplay::Installing(_, text) => {
+                self.push(text, review(), false, true);
+                return;
+            }
+            UpdateDisplay::Result(view) if display.available() => {
+                let title = format!("Update to micwm {}…", view.latest);
+                self.push(&title, review(), false, true);
+            }
+            UpdateDisplay::Result(_) | UpdateDisplay::Idle | UpdateDisplay::Failed(..) => {}
+        }
+        self.push("Check for Updates…", MenuAction::Check, false, true);
     }
 
     /// The lines, in order.
@@ -207,6 +229,14 @@ impl MenuContext {
     /// opening files happens on a helper thread, so the main thread never waits.
     pub fn perform(&self, action: MenuAction) {
         let sent = match action {
+            MenuAction::Check => {
+                updates::check(&self.daemon);
+                Ok(())
+            }
+            MenuAction::Review(display) => {
+                updates::review(&self.daemon, &display);
+                Ok(())
+            }
             MenuAction::Workspace(name) => self
                 .daemon
                 .send(DaemonInput::Command(micwm_core::Command::Workspace(name))),
@@ -403,6 +433,7 @@ mod tests {
         }
         Indicator {
             workspaces,
+            update: crate::seams::UpdateDisplay::Idle,
             mode: None,
             config_error: None,
         }
@@ -450,6 +481,7 @@ mod tests {
             "Open Config",
             "Reload Config",
             "Show Logs",
+            "Check for Updates…",
             "-",
             "Restart micwm",
             "Quit micwm",
@@ -509,6 +541,7 @@ mod tests {
                 MenuAction::OpenConfig,
                 MenuAction::ReloadConfig,
                 MenuAction::ShowLogs,
+                MenuAction::Check,
                 MenuAction::Restart,
                 MenuAction::Quit,
             ]
@@ -617,5 +650,34 @@ mod tests {
             after_stop: Rc::new(Cell::new(AfterStop::Exit)),
         };
         context.perform(MenuAction::Quit);
+    }
+
+    #[test]
+    fn the_menu_opens_the_exact_offer_for_review() -> anyhow::Result<()> {
+        use crate::seams::UpdateDisplay;
+        use micwm_ipc::Distribution;
+        let version: crate::update::Version = "0.2.0".parse()?;
+        let mut shown = Indicator::default();
+        for method in [
+            Distribution::Direct,
+            Distribution::Homebrew,
+            Distribution::Manual,
+        ] {
+            shown.update = UpdateDisplay::Result(version.view("0.1.0".parse()?, method));
+            anyhow::ensure!(shown.update.available());
+            let menu = Menu::build(&shown, Logs::Present, &by_id);
+            anyhow::ensure!(
+                menu.actions
+                    .contains(&MenuAction::Review(shown.update.clone()))
+            );
+            anyhow::ensure!(menu.actions.contains(&MenuAction::Check));
+        }
+        shown.update = UpdateDisplay::Busy("Verifying…".into());
+        let menu = Menu::build(&shown, Logs::Present, &by_id);
+        anyhow::ensure!(!menu.actions.contains(&MenuAction::Check));
+        shown.update = UpdateDisplay::Failed(micwm_ipc::UpdateAction::Check, "offline".into());
+        let menu = Menu::build(&shown, Logs::Present, &by_id);
+        anyhow::ensure!(menu.actions.contains(&MenuAction::Check));
+        Ok(())
     }
 }

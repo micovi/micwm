@@ -27,7 +27,9 @@ mod message;
 mod socket;
 #[cfg(test)]
 mod tests;
+mod update;
 mod view;
+pub use update::{Distribution, UpdateAction, UpdateOutcome, UpdateView};
 
 pub use crate::codec::{
     CodecError, MAX_MESSAGE_BYTES, decode, encode, read_message, write_message,

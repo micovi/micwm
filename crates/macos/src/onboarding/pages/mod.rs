@@ -8,6 +8,7 @@ mod footer;
 mod intro;
 mod keys;
 mod permission;
+pub mod update;
 
 use std::rc::Rc;
 

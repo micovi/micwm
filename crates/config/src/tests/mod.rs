@@ -12,6 +12,25 @@ use crate::{ConfigError, ErrorKind, load_str};
 /// The chunk name used by the tests.
 const CHUNK: &str = "test.lua";
 
+#[test]
+fn background_check_policy() {
+    use micwm_core::UpdateCheck;
+    for (name, policy) in [
+        ("daily", UpdateCheck::Daily),
+        ("manual", UpdateCheck::Manual),
+    ] {
+        let config = ok(&format!(
+            "require('micwm').set {{ update_check = '{name}' }}"
+        ));
+        assert_eq!(config.settings.update_check, policy);
+    }
+    assert_eq!(ok("").settings.update_check, UpdateCheck::Daily);
+    for value in ["true", "'hourly'"] {
+        let error = err_m(&format!("m.set {{ update_check = {value} }}"));
+        assert!(error.to_string().contains("update_check"));
+    }
+}
+
 /// Loads `source`, which must be valid.
 fn ok(source: &str) -> Config {
     load_str(source, CHUNK).unwrap()

@@ -52,7 +52,7 @@ mod debug;
 mod desktop;
 mod hotkeys;
 mod menu;
-mod restart;
+pub(crate) mod restart;
 mod start;
 
 use std::cell::Cell;
@@ -156,10 +156,31 @@ fn watch_for_grant(waker: Waker) {
     }
 }
 
+/// State shared between startup, the daemon and the restart handoff.
+struct Updates {
+    trial: Option<u64>,
+    sender: DaemonSender,
+    cache: PathBuf,
+    handoff: crate::update::Handoff,
+    writes: Writes,
+}
+
 /// Runs the main loop until the server stops. Takes the server, and with it the
 /// backend and the hotkeys, into the loop's closure; they are dropped on the main
 /// thread when the loop ends.
-fn drive<P: Desktop + 'static>(main_loop: MainLoop, mut server: Server<P>) {
+fn drive<P: Desktop + 'static>(main_loop: MainLoop, mut server: Server<P>, updates: Updates) {
+    server.daemon_mut().update_boot = updates.trial;
+    let policy = server.daemon().update_policy();
+    match crate::update::Controller::start(
+        updates.sender,
+        updates.cache,
+        updates.handoff,
+        updates.writes,
+        policy,
+    ) {
+        Ok(worker) => server.daemon_mut().updates = Some(worker),
+        Err(error) => log::warn(&format!("cannot start update worker: {error:#}")),
+    }
     let waker = main_loop.waker();
     let mut trusted = server.daemon().desktop_status().accessibility;
     if !trusted {
@@ -176,12 +197,28 @@ fn drive<P: Desktop + 'static>(main_loop: MainLoop, mut server: Server<P>) {
     });
 }
 
+fn prepare_start(writes: Writes) -> anyhow::Result<Option<u64>> {
+    if writes == Writes::DryRun {
+        return Ok(None);
+    }
+    let exe = std::env::current_exe()?;
+    match crate::update::startup()? {
+        crate::update::Startup::Trial(id) => Ok(Some(id)),
+        crate::update::Startup::Normal => Ok(None),
+        crate::update::Startup::Restored => {
+            restart::at(&exe)?;
+            Ok(None)
+        }
+    }
+}
+
 /// `micwm server run`.
 fn run_server(options: RunOptions) -> anyhow::Result<()> {
     log::set_verbose(match options.verbosity {
         Verbosity::Verbose => true,
         Verbosity::Quiet => false,
     });
+    let trial = prepare_start(options.writes)?;
     let paths = ServerPaths::for_current_user()?;
     let paths = match options.writes {
         Writes::Real => paths,
@@ -213,7 +250,9 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     let backend = Backend::start(platform_inputs, waker).context("starting the backend")?;
     let trusted = backend.trusted();
     // The setup window asks for the permission itself, on its button.
-    if !crate::onboarding::first_run(&paths, config.path(), options.writes, trusted) {
+    if trial.is_none()
+        && !crate::onboarding::first_run(&paths, config.path(), options.writes, trusted)
+    {
         report_permission(trusted, options.writes);
     }
     let hotkeys = hotkey_sink(options, &sender);
@@ -233,7 +272,14 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
             None
         }
     };
-    drop(sender);
+    let handoff = crate::update::Handoff::default();
+    let updates = Updates {
+        trial,
+        sender,
+        cache: paths.state.with_file_name("updates.json"),
+        handoff: Rc::clone(&handoff),
+        writes: options.writes,
+    };
 
     let desktop = MacDesktop::new(backend, menu_bar);
     let config = Box::new(config);
@@ -245,6 +291,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
                 config,
                 hotkeys,
             }),
+            updates,
         ),
         Writes::DryRun => drive(
             main_loop,
@@ -253,9 +300,13 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
                 config,
                 hotkeys,
             }),
+            updates,
         ),
     }
     log::info("stopped");
+    if let Some((session, saved)) = handoff.borrow_mut().take() {
+        return session.restart(saved);
+    }
     match after_stop.get() {
         AfterStop::Exit => Ok(()),
         AfterStop::Restart => restart::restart(),

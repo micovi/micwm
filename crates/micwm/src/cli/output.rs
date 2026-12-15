@@ -405,6 +405,7 @@ zoomed    window:7
     #[test]
     fn status_in_good_and_bad_shape() {
         let mut view = StatusView {
+            update_boot: None,
             pid: 812,
             version: "0.1.0".to_owned(),
             mode: "default".to_owned(),
@@ -447,6 +448,7 @@ ax errors      0 timeouts, 3 failures
     #[test]
     fn status_counts_recent_failures_and_lists_them_on_request() {
         let view = StatusView {
+            update_boot: None,
             pid: 812,
             version: "0.1.0".to_owned(),
             mode: "default".to_owned(),

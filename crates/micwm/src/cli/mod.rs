@@ -111,6 +111,15 @@ pub fn main(seams: Seams<'_>) -> ExitCode {
     for arg in std::env::args_os().skip(1) {
         args.push(arg.to_string_lossy().into_owned());
     }
+    if args == [crate::update::INTERNAL] {
+        return match crate::update::helper() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                crate::log::warn(&format!("installer failed: {error:#}"));
+                ExitCode::FAILURE
+            }
+        };
+    }
     let launched_bundle = std::env::var_os("__CFBundleIdentifier");
     let args = effective_args(args, launched_bundle.as_deref());
     let context = Context {
@@ -119,7 +128,9 @@ pub fn main(seams: Seams<'_>) -> ExitCode {
         seams,
     };
     let mut out = io::stdout().lock();
-    let mut err = io::stderr().lock();
+    // Do not hold the process-wide stderr lock while the daemon runs. Background
+    // workers also log errors and must be able to finish their requests.
+    let mut err = io::stderr();
     ExitCode::from(run(&args, &context, &mut out, &mut err))
 }
 
@@ -148,6 +159,18 @@ fn execute(
     out: &mut dyn Write,
 ) -> Result<(), Failure> {
     let request = match &invocation.action {
+        Action::Update(action) => {
+            let response = crate::update::execute(&context.socket, *action);
+            return report(&response, invocation.format, Shape::default(), out);
+        }
+        Action::Recover => {
+            return report(
+                &crate::update::recovery_response(),
+                invocation.format,
+                Shape::default(),
+                out,
+            );
+        }
         Action::Help => return print(out, args::USAGE),
         Action::Version => {
             return print(out, &format!("micwm {}\n", env!("CARGO_PKG_VERSION")));
@@ -191,6 +214,8 @@ fn execute(
             detail: *detail,
         },
         Action::Help
+        | Action::Update(_)
+        | Action::Recover
         | Action::Version
         | Action::Command(_)
         | Action::Inspect(_)
@@ -231,6 +256,15 @@ struct Shape {
     detail: Detail,
 }
 
+impl Default for Shape {
+    fn default() -> Self {
+        Self {
+            scope: Scope::All,
+            detail: Detail::Summary,
+        }
+    }
+}
+
 /// Prints a response and turns an error response into a failure.
 fn report(
     response: &Response,
@@ -253,6 +287,8 @@ fn report(
 fn render(reply: &Reply, revision: u64, shape: Shape) -> String {
     match reply {
         Reply::Done => String::new(),
+        Reply::UpdatePending { id } => format!("update {id} pending\n"),
+        Reply::Update(view) => crate::update::render(view),
         Reply::Listing(listing) => output::listing(listing, shape.scope),
         Reply::Window(view) => output::window(view),
         Reply::Workspace(view) => output::workspace(view),

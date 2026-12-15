@@ -85,6 +85,14 @@ pub fn serve(stream: UnixStream, daemon: &DaemonSender, in_flight: &Arc<InFlight
                 stream_events(&mut writer, daemon, ticket);
                 true
             }
+            Ok(Request::Update { action, .. }) => {
+                let caller = sys::peer_pid(&writer).ok();
+                let request = Request::Update { action, caller };
+                !round_trip(&mut writer, daemon, |reply| DaemonInput::Request {
+                    request,
+                    reply,
+                })
+            }
             Ok(request) => !round_trip(&mut writer, daemon, |reply| DaemonInput::Request {
                 request,
                 reply,

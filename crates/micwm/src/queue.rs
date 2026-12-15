@@ -12,6 +12,12 @@ use micwm_ipc::{Event, Request, Response};
 /// Something the daemon must handle. Inputs are handled one at a time, in queue order.
 #[derive(Debug)]
 pub enum DaemonInput {
+    /// Release worker progress, processed on the main thread.
+    Update(crate::update::Event),
+    /// An update window or menu check.
+    CheckUpdates,
+    /// An install click pins the version that was offered.
+    Install(String),
     /// The window system reported something.
     Platform(Input),
     /// A registered hotkey was pressed; the ID is the one given to the

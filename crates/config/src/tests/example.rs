@@ -49,6 +49,7 @@ fn spec_example_loads() {
         settings: Settings {
             gaps: 8,
             default_layout: LayoutKind::Bsp,
+            ..Settings::default()
         },
         bindings: BTreeMap::from([
             (DEFAULT_MODE.to_owned(), default),
