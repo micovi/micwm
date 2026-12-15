@@ -62,16 +62,19 @@ pub struct IndicatorWorkspace {
     pub visible: bool,
 }
 
-/// The workspaces in use and the active mode, for a menu bar item.
+/// The workspaces in use, the active mode, and a config that failed to load, for a
+/// menu bar item.
 ///
 /// As text it reads `1 [2] C (resize)`: the visible workspace in brackets, the mode in
-/// parentheses.
+/// parentheses. The config error is not part of the text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Indicator {
     /// The visible workspace and every other one that holds a window, in display order.
     pub workspaces: Vec<IndicatorWorkspace>,
     /// The mode, when it is not the default one.
     pub mode: Option<String>,
+    /// Why the config file was not loaded, while the daemon runs without it.
+    pub config_error: Option<String>,
 }
 
 impl fmt::Display for Indicator {

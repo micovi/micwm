@@ -169,9 +169,10 @@ impl<P: Desktop> Daemon<P> {
         flow
     }
 
-    /// Shows the workspaces in use when they differ from what is on display.
+    /// Shows the workspaces in use and the config error when they differ from what is
+    /// on display.
     fn refresh_indicator(&mut self) {
-        let indicator = indicator::of(&self.world);
+        let indicator = indicator::of(&self.world, self.config_error.as_deref());
         if self.indicator.as_ref() != Some(&indicator) {
             self.platform.show_indicator(&indicator);
             self.indicator = Some(indicator);

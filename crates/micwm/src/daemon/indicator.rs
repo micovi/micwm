@@ -11,7 +11,7 @@ use crate::seams::{Indicator, IndicatorWorkspace};
 /// It lists the visible workspace and every other workspace that holds a window.
 /// Numbered workspaces come first in numeric order, then the named ones in
 /// alphabetical order. The mode is given when it is not the default one.
-pub(super) fn of(world: &World) -> Indicator {
+pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
     let mut shown = Vec::new();
     for workspace in world.workspaces() {
         if workspace.visible || !workspace.tiled.is_empty() || !workspace.floating.is_empty() {
@@ -27,7 +27,11 @@ pub(super) fn of(world: &World) -> Indicator {
         });
     }
     let mode = (world.mode() != DEFAULT_MODE).then(|| world.mode().to_owned());
-    Indicator { workspaces, mode }
+    Indicator {
+        workspaces,
+        mode,
+        config_error: config_error.map(str::to_owned),
+    }
 }
 
 fn by_name(a: &WorkspaceView, b: &WorkspaceView) -> Ordering {

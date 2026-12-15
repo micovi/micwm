@@ -132,6 +132,9 @@ impl<P: Desktop> Daemon<P> {
                 Ok(Reply::Done)
             }
             Err(message) => {
+                log::warn(&format!(
+                    "config reload failed, keeping the old config: {message}"
+                ));
                 self.config_error = Some(message.clone());
                 Err(failure(ErrorKind::Config, message))
             }

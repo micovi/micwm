@@ -764,6 +764,30 @@ fn a_failing_reload_keeps_the_old_bindings_and_reports_the_error() {
     assert_eq!(rig.status().config_error, None);
 }
 
+fn shown_config_error(rig: &Rig) -> Option<String> {
+    let state = rig.platform.state();
+    state
+        .indicator
+        .as_ref()
+        .and_then(|shown| shown.config_error.clone())
+}
+
+#[test]
+fn the_menu_bar_item_learns_about_a_config_error_and_its_fix() {
+    let mut rig = Rig::started(keymap());
+    assert_eq!(shown_config_error(&rig), None);
+    rig.source
+        .set(Err("init.lua:3: unknown command `fcus`".to_owned()));
+    let _ = rig.request(Request::Reload);
+    assert_eq!(
+        shown_config_error(&rig).as_deref(),
+        Some("init.lua:3: unknown command `fcus`")
+    );
+    rig.source.set(Ok(keymap()));
+    let _ = rig.request(Request::Reload);
+    assert_eq!(shown_config_error(&rig), None);
+}
+
 #[test]
 fn an_invalid_config_at_start_means_defaults_and_a_status_error() {
     let source = FakeConfig::failing("init.lua:1: syntax error");
