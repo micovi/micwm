@@ -9,7 +9,7 @@ use micwm_macos::onboarding::{KeyPart, KeyRow};
 
 /// The symbol of a modifier, as macOS menus print it.
 #[must_use]
-pub fn modifier_symbol(modifier: Modifier) -> &'static str {
+fn modifier_symbol(modifier: Modifier) -> &'static str {
     match modifier {
         Modifier::Ctrl => "⌃",
         Modifier::Alt => "⌥",
@@ -21,7 +21,7 @@ pub fn modifier_symbol(modifier: Modifier) -> &'static str {
 /// The text on a key's cap: arrows and a few named keys as symbols, single letters
 /// and function keys in upper case, other names as written.
 #[must_use]
-pub fn key_symbol(key: &str) -> String {
+fn key_symbol(key: &str) -> String {
     let symbol = match key {
         "left" => "←",
         "down" => "↓",
@@ -52,7 +52,7 @@ fn is_function_key(key: &str) -> bool {
 
 /// The modifiers of a chord as caps.
 #[must_use]
-pub fn modifier_caps(modifiers: Modifiers) -> Vec<KeyPart> {
+fn modifier_caps(modifiers: Modifiers) -> Vec<KeyPart> {
     let mut caps = Vec::new();
     for modifier in modifiers.to_vec() {
         caps.push(KeyPart::Cap(modifier_symbol(modifier).to_owned()));
@@ -62,7 +62,7 @@ pub fn modifier_caps(modifiers: Modifiers) -> Vec<KeyPart> {
 
 /// A whole chord as caps.
 #[must_use]
-pub fn chord_caps(chord: &KeyChord) -> Vec<KeyPart> {
+fn chord_caps(chord: &KeyChord) -> Vec<KeyPart> {
     let mut caps = modifier_caps(chord.modifiers);
     caps.push(KeyPart::Cap(key_symbol(chord.key.as_str())));
     caps
@@ -73,7 +73,6 @@ type Bindings = BTreeMap<KeyChord, Command>;
 /// A row and the chords it stands for.
 struct Grouped {
     row: KeyRow,
-    /// Only the coverage test reads this.
     #[cfg_attr(not(test), expect(dead_code, reason = "read by the coverage test"))]
     chords: Vec<KeyChord>,
 }
@@ -117,7 +116,7 @@ fn group(config: &Config) -> Vec<Grouped> {
     for (chord, command) in left {
         out.push(Grouped {
             row: KeyRow {
-                label: command.to_string(),
+                label: capitalized(&command.to_string()),
                 parts: chord_caps(&chord),
             },
             chords: vec![chord],
@@ -269,25 +268,34 @@ fn named(left: &mut Bindings, label: &str, pick: fn(&Command) -> Option<&str>) -
     out
 }
 
-/// Where a one-character name sorts: digits in keyboard order (1…9, 0), then the rest.
-fn rank(name: &str) -> (u8, String) {
+/// Where a one-character name sorts on the keyboard: 1…9, then 0, then the rest.
+fn key_rank(name: &str) -> (u8, String) {
     match name.parse::<u8>() {
         Ok(0) => (10, String::new()),
-        Ok(digit) => (digit, String::new()),
-        Err(_) => (11, name.to_owned()),
+        Ok(digit) if name.len() == 1 => (digit, String::new()),
+        Ok(_) | Err(_) => (11, name.to_owned()),
     }
 }
 
-/// Names in order, with runs of three or more consecutive digits as `a–b`.
+/// Where a workspace name sorts: numbers by value, then the rest alphabetically.
+fn name_rank(name: &str) -> (u8, u32, String) {
+    match name.parse::<u32>() {
+        Ok(number) => (0, number, String::new()),
+        Err(_) => (1, 0, name.to_owned()),
+    }
+}
+
+/// Names in keyboard order, with runs of three or more consecutive digits from 1 to 9
+/// as `a–b`; `0` never joins a run.
 fn name_caps(mut names: Vec<String>) -> Vec<String> {
-    names.sort_by_key(|name| rank(name));
+    names.sort_by_key(|name| key_rank(name));
     names.dedup();
     let mut caps = Vec::new();
     let mut run: Vec<String> = Vec::new();
     for name in names {
         let follows = run.last().is_some_and(|last| {
-            let (a, b) = (rank(last).0, rank(&name).0);
-            a <= 10 && b <= 10 && b == a + 1
+            let (a, b) = (key_rank(last).0, key_rank(&name).0);
+            a <= 9 && b <= 9 && b == a + 1
         });
         if !follows {
             flush_run(&mut run, &mut caps);
@@ -299,7 +307,9 @@ fn name_caps(mut names: Vec<String>) -> Vec<String> {
 }
 
 fn flush_run(run: &mut Vec<String>, caps: &mut Vec<String>) {
-    if let ([first, .., last], true) = (run.as_slice(), run.len() >= 3) {
+    if run.len() >= 3
+        && let [first, .., last] = run.as_slice()
+    {
         caps.push(format!("{first}–{last}"));
     } else {
         caps.append(run);
@@ -342,8 +352,11 @@ fn modes(left: &mut Bindings, config: &Config) -> Vec<Grouped> {
     for (chord, name) in entries {
         left.remove(&chord);
         let mut parts = chord_caps(&chord);
-        parts.push(KeyPart::Text("then".to_owned()));
-        parts.extend(mode_parts(config, &name));
+        let keys = mode_parts(config, &name);
+        if !keys.is_empty() {
+            parts.push(KeyPart::Text("then".to_owned()));
+            parts.extend(keys);
+        }
         out.push(Grouped {
             row: KeyRow {
                 label: capitalized(&name),
@@ -387,8 +400,8 @@ fn capitalized(name: &str) -> String {
     })
 }
 
-/// Up to three workspace names bound in the `default` mode, digits first; `1 2 3` when
-/// fewer than two are bound.
+/// Up to three workspace names bound in the `default` mode, numbers first by value and
+/// then the rest alphabetically; `1 2 3` when fewer than two are bound.
 #[must_use]
 pub fn menu_bar_names(config: &Config) -> Vec<String> {
     let mut names = Vec::new();
@@ -399,7 +412,7 @@ pub fn menu_bar_names(config: &Config) -> Vec<String> {
             }
         }
     }
-    names.sort_by_key(|name| rank(name));
+    names.sort_by_key(|name| name_rank(name));
     names.dedup();
     if names.len() < 2 {
         return ["1", "2", "3"].map(str::to_owned).to_vec();
@@ -523,7 +536,7 @@ mod tests {
             m.bind("alt-x", "workspace web")"#,
         ));
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(labels, ["focus down", "focus left", "workspace web"]);
+        assert_eq!(labels, ["Focus down", "Focus left", "Workspace web"]);
     }
 
     #[test]
@@ -554,6 +567,13 @@ mod tests {
             }
         }
         for (key, text) in [
+            ("alt-m", "move left"),
+            ("alt-n", "move down"),
+            ("alt-d", "move-to-workspace 1"),
+            ("alt-e", "move-to-workspace 2 --follow"),
+            ("alt-g", "float"),
+            ("alt-c", "workspace 1"),
+            ("alt-z", "mode default"),
             ("alt-tab", "workspace back"),
             ("alt-f", "zoom"),
             ("alt-r", "mode resize"),
@@ -662,5 +682,32 @@ mod tests {
                 "~to finish"
             ])
         );
+    }
+
+    #[test]
+    fn zero_does_not_join_a_run_of_digits() {
+        let lua = r#"local m = require("micwm")
+            for i = 0, 9 do m.bind("alt-" .. i, "workspace " .. i) end"#;
+        let rows = key_rows(&config(lua));
+        assert_eq!(rows[0].parts, caps(&["⌥", "~+", "1–9", "0"]));
+    }
+
+    #[test]
+    fn menu_bar_names_sort_numbers_by_value_first() {
+        let lua = r#"local m = require("micwm")
+            m.bind("alt-a", "workspace 12") m.bind("alt-b", "workspace C")
+            m.bind("alt-c", "workspace 2")"#;
+        assert_eq!(menu_bar_names(&config(lua)), ["2", "12", "C"]);
+    }
+
+    #[test]
+    fn a_mode_without_bindings_has_no_dangling_then() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            m.bind("alt-r", "mode empty")
+            m.mode("empty", function() end)"#,
+        ));
+        assert_eq!(rows[0].label, "Empty");
+        assert_eq!(rows[0].parts, caps(&["⌥", "R"]));
     }
 }
