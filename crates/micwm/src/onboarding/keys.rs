@@ -1,7 +1,11 @@
 //! The keys step: the `default` mode's bindings turned into rows of keycaps.
 
-use micwm_core::{KeyChord, Modifier, Modifiers};
-use micwm_macos::onboarding::KeyPart;
+use std::collections::BTreeMap;
+
+use micwm_core::{
+    Command, Config, DEFAULT_MODE, Direction, FocusTarget, KeyChord, Modifier, Modifiers,
+};
+use micwm_macos::onboarding::{KeyPart, KeyRow};
 
 /// The symbol of a modifier, as macOS menus print it.
 #[must_use]
@@ -64,10 +68,327 @@ pub fn chord_caps(chord: &KeyChord) -> Vec<KeyPart> {
     caps
 }
 
+type Bindings = BTreeMap<KeyChord, Command>;
+
+/// A row and the chords it stands for.
+struct Grouped {
+    row: KeyRow,
+    /// Only the coverage test reads this.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by the coverage test"))]
+    chords: Vec<KeyChord>,
+}
+
+const DIRECTIONS: [Direction; 4] = [
+    Direction::Left,
+    Direction::Down,
+    Direction::Up,
+    Direction::Right,
+];
+
+/// The rows of the keys step for the `default` mode of `config`. See the spec for the
+/// order; nothing bound is left out.
+#[must_use]
+pub fn key_rows(config: &Config) -> Vec<KeyRow> {
+    let mut rows = Vec::new();
+    for grouped in group(config) {
+        rows.push(grouped.row);
+    }
+    rows
+}
+
+fn group(config: &Config) -> Vec<Grouped> {
+    let mut left = config
+        .bindings
+        .get(DEFAULT_MODE)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    out.extend(directional(&mut left, "Focus", focus_direction));
+    out.extend(directional(&mut left, "Move window", move_direction));
+    out.extend(named(&mut left, "Workspace", workspace_name));
+    out.extend(named(&mut left, "Send to workspace", send_name));
+    out.extend(named(&mut left, "Send and follow", follow_name));
+    out.extend(singles(&mut left, "Previous workspace", |c| {
+        *c == Command::WorkspaceBack
+    }));
+    out.extend(singles(&mut left, "Zoom", |c| *c == Command::Zoom));
+    out.extend(singles(&mut left, "Float", |c| *c == Command::Float));
+    out.extend(modes(&mut left, config));
+    for (chord, command) in left {
+        out.push(Grouped {
+            row: KeyRow {
+                label: command.to_string(),
+                parts: chord_caps(&chord),
+            },
+            chords: vec![chord],
+        });
+    }
+    out
+}
+
+fn focus_direction(command: &Command) -> Option<Direction> {
+    if let Command::Focus(FocusTarget::Direction(direction)) = command {
+        Some(*direction)
+    } else {
+        None
+    }
+}
+
+fn move_direction(command: &Command) -> Option<Direction> {
+    if let Command::Move(direction) = command {
+        Some(*direction)
+    } else {
+        None
+    }
+}
+
+fn resize_direction(command: &Command) -> Option<Direction> {
+    if let Command::Resize { direction, .. } = command {
+        Some(*direction)
+    } else {
+        None
+    }
+}
+
+fn workspace_name(command: &Command) -> Option<&str> {
+    if let Command::Workspace(name) = command {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn send_name(command: &Command) -> Option<&str> {
+    if let Command::MoveToWorkspace(name) = command {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn follow_name(command: &Command) -> Option<&str> {
+    if let Command::MoveToWorkspaceFollow(name) = command {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+/// The four directions bound with one modifier set become one row.
+fn directional(
+    left: &mut Bindings,
+    label: &str,
+    pick: fn(&Command) -> Option<Direction>,
+) -> Vec<Grouped> {
+    let mut by_modifiers: BTreeMap<Modifiers, Vec<(Direction, KeyChord)>> = BTreeMap::new();
+    for (chord, command) in left.iter() {
+        if let Some(direction) = pick(command) {
+            by_modifiers
+                .entry(chord.modifiers)
+                .or_default()
+                .push((direction, chord.clone()));
+        }
+    }
+    let mut out = Vec::new();
+    for (modifiers, entries) in by_modifiers {
+        let Some(ordered) = in_direction_order(&entries) else {
+            continue;
+        };
+        let mut parts = with_plus(modifiers);
+        for chord in &ordered {
+            parts.push(KeyPart::Cap(key_symbol(chord.key.as_str())));
+            left.remove(chord);
+        }
+        out.push(Grouped {
+            row: KeyRow {
+                label: label.to_owned(),
+                parts,
+            },
+            chords: ordered,
+        });
+    }
+    out
+}
+
+/// The chords for left, down, up, right when each is bound exactly once.
+fn in_direction_order(entries: &[(Direction, KeyChord)]) -> Option<Vec<KeyChord>> {
+    if entries.len() != DIRECTIONS.len() {
+        return None;
+    }
+    let mut ordered = Vec::new();
+    for wanted in DIRECTIONS {
+        let (_, chord) = entries.iter().find(|(direction, _)| *direction == wanted)?;
+        ordered.push(chord.clone());
+    }
+    Some(ordered)
+}
+
+fn with_plus(modifiers: Modifiers) -> Vec<KeyPart> {
+    let mut parts = modifier_caps(modifiers);
+    if !modifiers.is_empty() {
+        parts.push(KeyPart::Text("+".to_owned()));
+    }
+    parts
+}
+
+/// Workspace bindings whose key is the workspace's one-character name, per modifier set.
+fn named(left: &mut Bindings, label: &str, pick: fn(&Command) -> Option<&str>) -> Vec<Grouped> {
+    let mut by_modifiers: BTreeMap<Modifiers, Vec<(String, KeyChord)>> = BTreeMap::new();
+    for (chord, command) in left.iter() {
+        let Some(name) = pick(command) else {
+            continue;
+        };
+        if name.chars().count() == 1 && name.eq_ignore_ascii_case(chord.key.as_str()) {
+            by_modifiers
+                .entry(chord.modifiers)
+                .or_default()
+                .push((name.to_uppercase(), chord.clone()));
+        }
+    }
+    let mut out = Vec::new();
+    for (modifiers, entries) in by_modifiers {
+        let mut parts = with_plus(modifiers);
+        let mut names = Vec::new();
+        let mut chords = Vec::new();
+        for (name, chord) in entries {
+            left.remove(&chord);
+            names.push(name);
+            chords.push(chord);
+        }
+        for cap in name_caps(names) {
+            parts.push(KeyPart::Cap(cap));
+        }
+        out.push(Grouped {
+            row: KeyRow {
+                label: label.to_owned(),
+                parts,
+            },
+            chords,
+        });
+    }
+    out
+}
+
+/// Where a one-character name sorts: digits in keyboard order (1…9, 0), then the rest.
+fn rank(name: &str) -> (u8, String) {
+    match name.parse::<u8>() {
+        Ok(0) => (10, String::new()),
+        Ok(digit) => (digit, String::new()),
+        Err(_) => (11, name.to_owned()),
+    }
+}
+
+/// Names in order, with runs of three or more consecutive digits as `a–b`.
+fn name_caps(mut names: Vec<String>) -> Vec<String> {
+    names.sort_by_key(|name| rank(name));
+    names.dedup();
+    let mut caps = Vec::new();
+    let mut run: Vec<String> = Vec::new();
+    for name in names {
+        let follows = run.last().is_some_and(|last| {
+            let (a, b) = (rank(last).0, rank(&name).0);
+            a <= 10 && b <= 10 && b == a + 1
+        });
+        if !follows {
+            flush_run(&mut run, &mut caps);
+        }
+        run.push(name);
+    }
+    flush_run(&mut run, &mut caps);
+    caps
+}
+
+fn flush_run(run: &mut Vec<String>, caps: &mut Vec<String>) {
+    if let ([first, .., last], true) = (run.as_slice(), run.len() >= 3) {
+        caps.push(format!("{first}–{last}"));
+    } else {
+        caps.append(run);
+    }
+    run.clear();
+}
+
+fn singles(left: &mut Bindings, label: &str, pick: impl Fn(&Command) -> bool) -> Vec<Grouped> {
+    let mut chords = Vec::new();
+    for (chord, command) in left.iter() {
+        if pick(command) {
+            chords.push(chord.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for chord in chords {
+        left.remove(&chord);
+        out.push(Grouped {
+            row: KeyRow {
+                label: label.to_owned(),
+                parts: chord_caps(&chord),
+            },
+            chords: vec![chord],
+        });
+    }
+    out
+}
+
+/// `mode <name>`: its chord, `then`, and the mode's keys.
+fn modes(left: &mut Bindings, config: &Config) -> Vec<Grouped> {
+    let mut entries = Vec::new();
+    for (chord, command) in left.iter() {
+        if let Command::Mode(name) = command
+            && name != DEFAULT_MODE
+        {
+            entries.push((chord.clone(), name.clone()));
+        }
+    }
+    let mut out = Vec::new();
+    for (chord, name) in entries {
+        left.remove(&chord);
+        let mut parts = chord_caps(&chord);
+        parts.push(KeyPart::Text("then".to_owned()));
+        parts.extend(mode_parts(config, &name));
+        out.push(Grouped {
+            row: KeyRow {
+                label: capitalized(&name),
+                parts,
+            },
+            chords: vec![chord],
+        });
+    }
+    out
+}
+
+fn mode_parts(config: &Config, mode: &str) -> Vec<KeyPart> {
+    let mut left = config.bindings.get(mode).cloned().unwrap_or_default();
+    let mut groups: Vec<Vec<KeyPart>> = Vec::new();
+    for grouped in directional(&mut left, "", resize_direction) {
+        groups.push(grouped.row.parts);
+    }
+    for (chord, command) in left {
+        let mut parts = chord_caps(&chord);
+        if command == Command::Mode(DEFAULT_MODE.to_owned()) {
+            parts.push(KeyPart::Text("to finish".to_owned()));
+        }
+        groups.push(parts);
+    }
+    let mut out = Vec::new();
+    for (index, group) in groups.into_iter().enumerate() {
+        if index > 0 {
+            out.push(KeyPart::Text("·".to_owned()));
+        }
+        out.extend(group);
+    }
+    out
+}
+
+fn capitalized(name: &str) -> String {
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use micwm_core::KeyChord;
-    use micwm_macos::onboarding::KeyPart::Cap;
+    use micwm_core::{Command, Config, DEFAULT_MODE, KeyChord};
+    use micwm_macos::onboarding::KeyPart::{Cap, Text};
 
     use super::*;
 
@@ -104,5 +425,144 @@ mod tests {
                 .to_vec()
         );
         assert_eq!(chord_caps(&chord("escape")), vec![Cap("esc".to_owned())]);
+    }
+
+    fn config(lua: &str) -> Config {
+        micwm_config::load_str(lua, "test").unwrap()
+    }
+
+    fn caps(parts: &[&str]) -> Vec<KeyPart> {
+        let mut out = Vec::new();
+        for part in parts {
+            match part.strip_prefix('~') {
+                Some(text) => out.push(Text(text.to_owned())),
+                None => out.push(Cap((*part).to_owned())),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_default_config_groups_into_eight_rows() {
+        let rows = key_rows(&config(micwm_config::DEFAULT_INIT_LUA));
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Focus",
+                "Move window",
+                "Workspace",
+                "Send to workspace",
+                "Previous workspace",
+                "Zoom",
+                "Float",
+                "Resize"
+            ]
+        );
+        assert_eq!(rows[0].parts, caps(&["⌥", "~+", "H", "J", "K", "L"]));
+        assert_eq!(rows[2].parts, caps(&["⌥", "~+", "1–9"]));
+        assert_eq!(
+            rows[7].parts,
+            caps(&[
+                "⌥",
+                "R",
+                "~then",
+                "H",
+                "J",
+                "K",
+                "L",
+                "~·",
+                "esc",
+                "~to finish"
+            ])
+        );
+    }
+
+    #[test]
+    fn hjkl_groups_like_arrows_and_letters_follow_digits() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            m.bind("alt-h", "focus left") m.bind("alt-j", "focus down")
+            m.bind("alt-k", "focus up") m.bind("alt-l", "focus right")
+            m.bind("alt-1", "workspace 1") m.bind("alt-2", "workspace 2")
+            m.bind("alt-3", "workspace 3") m.bind("alt-5", "workspace 5")
+            m.bind("alt-c", "workspace C")"#,
+        ));
+        assert_eq!(rows[0].parts, caps(&["⌥", "~+", "H", "J", "K", "L"]));
+        assert_eq!(rows[1].parts, caps(&["⌥", "~+", "1–3", "5", "C"]));
+    }
+
+    #[test]
+    fn incomplete_or_mixed_directions_stay_single_rows() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            m.bind("alt-h", "focus left") m.bind("ctrl-j", "focus down")
+            m.bind("alt-x", "workspace web")"#,
+        ));
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["focus down", "focus left", "workspace web"]);
+    }
+
+    #[test]
+    fn an_empty_config_has_no_rows() {
+        assert!(key_rows(&Config::default()).is_empty());
+    }
+
+    fn sample_bindings() -> Vec<(KeyChord, Command)> {
+        let mut out = Vec::new();
+        for mods in ["alt", "alt-shift", "ctrl"] {
+            for (key, dir) in [
+                ("left", "left"),
+                ("down", "down"),
+                ("up", "up"),
+                ("right", "right"),
+                ("h", "left"),
+            ] {
+                out.push((
+                    chord(&format!("{mods}-{key}")),
+                    format!("focus {dir}").parse().unwrap(),
+                ));
+            }
+            for name in ["1", "2", "3", "c", "x"] {
+                out.push((
+                    chord(&format!("{mods}-{name}")),
+                    format!("workspace {name}").parse().unwrap(),
+                ));
+            }
+        }
+        for (key, text) in [
+            ("alt-tab", "workspace back"),
+            ("alt-f", "zoom"),
+            ("alt-r", "mode resize"),
+            ("alt-q", "close"),
+        ] {
+            out.push((chord(key), text.parse().unwrap()));
+        }
+        out
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn every_binding_lands_in_exactly_one_row(
+            picks in proptest::collection::vec(0usize..40, 0..40)
+        ) {
+            let all = sample_bindings();
+            let mut config = Config::default();
+            for pick in picks {
+                let (chord, command) = all[pick % all.len()].clone();
+                config.bind(DEFAULT_MODE, chord, command);
+            }
+            let mut seen = Vec::new();
+            for grouped in group(&config) {
+                seen.extend(grouped.chords);
+            }
+            seen.sort();
+            let expected: Vec<KeyChord> = config
+                .bindings
+                .get(DEFAULT_MODE)
+                .map(|b| b.keys().cloned().collect())
+                .unwrap_or_default();
+            proptest::prop_assert_eq!(seen, expected);
+        }
     }
 }
