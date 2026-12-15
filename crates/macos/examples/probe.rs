@@ -22,7 +22,7 @@ use std::thread;
 use std::time::Duration;
 
 use micwm_core::{Input, Pid, Platform, WindowKind};
-use micwm_macos::probe::{self, ProbeReport};
+use micwm_macos::probe::{self, ExplainedReport};
 use micwm_macos::{Backend, MainLoop};
 
 fn kind_name(kind: WindowKind) -> &'static str {
@@ -33,7 +33,8 @@ fn kind_name(kind: WindowKind) -> &'static str {
     }
 }
 
-fn print_report(out: &mut impl Write, report: &ProbeReport) -> io::Result<()> {
+fn print_report(out: &mut impl Write, explained: &ExplainedReport) -> io::Result<()> {
+    let report = &explained.report;
     writeln!(
         out,
         "apps asked: {}, windows: {}, timeouts: {}, failures: {}",
@@ -50,7 +51,7 @@ fn print_report(out: &mut impl Write, report: &ProbeReport) -> io::Result<()> {
     for ((bundle_id, kind), count) in counts {
         writeln!(out, "{count:>3} {kind:<8} {bundle_id}")?;
     }
-    for failure in &report.failed {
+    for failure in &explained.failed {
         writeln!(out, "failed: {failure}")?;
     }
     Ok(())
@@ -108,7 +109,7 @@ fn main() -> io::Result<()> {
             writeln!(out, "screen: {:?}", probe::screen())?;
             writeln!(out, "screen frame: {:?}", probe::screen_frame())?;
             writeln!(out, "managed apps: {}", probe::managed_apps().len())?;
-            match probe::list_windows() {
+            match probe::list_windows_explained() {
                 Ok(report) => print_report(&mut out, &report),
                 Err(error) => writeln!(out, "windows not read: {error}"),
             }

@@ -47,8 +47,16 @@ pub struct ProbeReport {
     /// How many apps or windows answered with an error. Elements in an app's window
     /// list that are not windows (no window ID) are skipped, not counted.
     pub failures: usize,
+}
+
+/// A [`ProbeReport`] with the reasons for its timeouts and failures.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExplainedReport {
+    /// What the probe found.
+    pub report: ProbeReport,
     /// Which calls did not succeed, on which app, with which error code: one record
-    /// per distinct failure, timeouts included. No window content.
+    /// per distinct failure, timeouts included, the most recent last. No window
+    /// content.
     pub failed: Vec<FailureRecord>,
 }
 
@@ -131,6 +139,16 @@ pub fn frontmost_pid() -> Option<Pid> {
 ///
 /// [`PlatformError::NotTrusted`] without the Accessibility permission.
 pub fn list_windows() -> Result<ProbeReport, PlatformError> {
+    list_windows_explained().map(|explained| explained.report)
+}
+
+/// Like [`list_windows`], with a record of which call failed for each timeout and
+/// failure.
+///
+/// # Errors
+///
+/// [`PlatformError::NotTrusted`] without the Accessibility permission.
+pub fn list_windows_explained() -> Result<ExplainedReport, PlatformError> {
     if !ax::is_trusted() {
         return Err(PlatformError::NotTrusted);
     }
@@ -160,8 +178,10 @@ pub fn list_windows() -> Result<ProbeReport, PlatformError> {
             }
         }
     }
-    report.failed = log.snapshot();
-    Ok(report)
+    Ok(ExplainedReport {
+        report,
+        failed: log.snapshot(),
+    })
 }
 
 /// The Accessibility attributes of the focused window of an app, as the JSON of a
