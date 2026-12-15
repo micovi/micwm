@@ -5,21 +5,21 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, Message};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSApplicationDidChangeScreenParametersNotification, NSBezierPath, NSColor,
     NSCompositingOperation, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
     NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
     NSGraphicsContext, NSImage, NSRunningApplication, NSScreen, NSStatusBar, NSStatusItem,
-    NSStringDrawing, NSVariableStatusItemLength, NSWorkspace,
+    NSStringDrawing, NSVariableStatusItemLength, NSView, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
     NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
     NSAttributedStringKey, NSDictionary, NSDistributedNotificationCenter, NSNotification,
-    NSNotificationCenter, NSNotificationName, NSPoint, NSRect, NSSize, NSString,
+    NSNotificationCenter, NSNotificationName, NSObject, NSPoint, NSRect, NSSize, NSString,
 };
 
 use crate::apps::{ActivationPolicy, AppInfo};
@@ -384,10 +384,75 @@ fn draw(stroke: &Stroke, height: f64) {
     }
 }
 
+/// Where a left click on a [`StatusItem`] landed: `x` points from the left edge of its
+/// button, which is `width` points wide.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ButtonClick {
+    pub x: f64,
+    pub width: f64,
+}
+
+/// The instance variables of [`ClickTarget`].
+pub struct ClickIvars {
+    handler: Box<dyn Fn(ButtonClick)>,
+}
+
+define_class!(
+    /// The target of the status item button's action. It turns the click that
+    /// triggered the action into a [`ButtonClick`].
+    // SAFETY: `NSObject` has no subclassing requirements and `ClickTarget` does not
+    // implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "MicwmStatusItemClickTarget"]
+    #[ivars = ClickIvars]
+    pub struct ClickTarget;
+
+    impl ClickTarget {
+        // SAFETY: an action method takes the sender and returns nothing, matching
+        // the signature `-(void)clicked:(id)sender`.
+        #[unsafe(method(clicked:))]
+        fn clicked(&self, sender: Option<&AnyObject>) {
+            let Some(view) = sender.and_then(|sender| sender.downcast_ref::<NSView>()) else {
+                return;
+            };
+            if let Some(click) = left_click_in(view, self.mtm()) {
+                (self.ivars().handler)(click);
+            }
+        }
+    }
+);
+
+impl ClickTarget {
+    fn new(mtm: MainThreadMarker, handler: Box<dyn Fn(ButtonClick)>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ClickIvars { handler });
+        // SAFETY: `NSObject`'s `init` is the designated initializer and the ivars are
+        // set.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// The left click being handled, in the coordinates of `view`. `None` for any other
+/// event, such as a key press that triggered the action.
+fn left_click_in(view: &NSView, mtm: MainThreadMarker) -> Option<ButtonClick> {
+    let event = NSApplication::sharedApplication(mtm).currentEvent()?;
+    let kind = event.r#type();
+    if kind != NSEventType::LeftMouseUp && kind != NSEventType::LeftMouseDown {
+        return None;
+    }
+    let point = view.convertPoint_fromView(event.locationInWindow(), None);
+    Some(ButtonClick {
+        x: point.x,
+        width: view.bounds().size.width,
+    })
+}
+
 /// An item in the menu bar. Removed from the bar when dropped.
 pub struct StatusItem {
     item: Retained<NSStatusItem>,
     mtm: MainThreadMarker,
+    /// Kept alive here: a control does not retain its target.
+    target: Option<Retained<ClickTarget>>,
 }
 
 impl StatusItem {
@@ -397,7 +462,30 @@ impl StatusItem {
         // only create later.
         let _app = NSApplication::sharedApplication(mtm);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        Self { item, mtm }
+        Self {
+            item,
+            mtm,
+            target: None,
+        }
+    }
+
+    /// Calls `handler` for each left click on the item. Returns `false`, and changes
+    /// nothing, when the item has no button.
+    pub fn set_click_handler(&mut self, handler: impl Fn(ButtonClick) + 'static) -> bool {
+        let Some(button) = self.item.button(self.mtm) else {
+            return false;
+        };
+        let target = ClickTarget::new(self.mtm, Box::new(handler));
+        let object: &AnyObject = target.as_ref();
+        // SAFETY: the target responds to the action selector with the action
+        // signature, and `self.target` keeps it alive as long as the button can send
+        // to it: the item, and with it the button, is removed in `drop`.
+        unsafe {
+            button.setTarget(Some(object));
+            button.setAction(Some(sel!(clicked:)));
+        }
+        self.target = Some(target);
+        true
     }
 
     /// Replaces the content with a drawing of the strokes. It is a template image, so
@@ -434,6 +522,13 @@ pub fn drawing_tiff(width: f64, height: f64, strokes: Vec<Stroke>) -> Option<Vec
 
 impl Drop for StatusItem {
     fn drop(&mut self) {
+        if let Some(button) = self.item.button(self.mtm) {
+            // SAFETY: clearing the target and action is always valid.
+            unsafe {
+                button.setTarget(None);
+                button.setAction(None);
+            }
+        }
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
     }
 }
