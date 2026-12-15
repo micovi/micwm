@@ -13,6 +13,7 @@ Window commands (the same text works in init.lua bindings):
   move left|right|up|down          swap <target>
   resize left|right|up|down <percent>
   zoom | float | close             split left|right|up|down
+  retile                           put windows moved by hand back in place
   workspace <name>|back            back: the workspace shown before
   move-to-workspace <name> [--follow]
                                    --follow: go along with the window

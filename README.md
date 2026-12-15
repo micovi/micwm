@@ -124,6 +124,7 @@ Accessibility grant. To start it at every login, see [Autostart](#autostart).
 | `alt-tab` | `workspace back` (the workspace shown before; again to return) |
 | `alt-f` | `zoom` (show the focused window alone; ends when focus moves) |
 | `alt-shift-space` | `float` (take the window out of, or back into, the layout) |
+| `alt-shift-r` | `retile` (put windows moved or resized with the mouse back in place) |
 | `alt-r` | `mode resize` |
 | in resize mode: `h` `j` `k` `l` | `resize left` / `down` / `up` / `right` by 5% |
 | in resize mode: `escape` | `mode default` |
@@ -152,6 +153,7 @@ micwm move-to-workspace web         # send the focused window, stay here
 micwm move-to-workspace web --follow    # send it and go along
 micwm focus finder                  # by app name, window:<id>, #<position>, focused
 micwm close
+micwm retile                        # put windows moved by hand back in place
 
 micwm ls                            # windows, then workspaces
 micwm ls --json                     # the daemon's answer as one JSON line

@@ -43,6 +43,10 @@ impl World {
                 out.close = Some(self.focused_window().ok_or(Error::NoFocusedWindow)?);
                 Ok(())
             }
+            Command::Retile => {
+                self.retile(out);
+                Ok(())
+            }
             Command::Mode(name) => self.set_mode(name, out),
         }
     }

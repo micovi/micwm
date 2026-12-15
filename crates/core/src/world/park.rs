@@ -6,6 +6,7 @@ use super::workspace::Workspace;
 use super::{EARLIER_REQUESTS, Out, World};
 use crate::geometry::{Rect, Size};
 use crate::ids::WindowId;
+use crate::window::WindowState;
 
 impl World {
     /// The top-left corner of every parked window: the bottom-right corner of the
@@ -62,6 +63,22 @@ impl World {
         }
         shown.extend(parked);
         shown
+    }
+
+    /// Forgets the requested frames and learned minimum sizes of the visible
+    /// workspace's tiled windows, then requests their layout frames again. A window
+    /// moved or resized with the mouse is only observed, so without this it stays
+    /// where the user left it until the layout changes.
+    pub(super) fn retile(&mut self, out: &mut Out) {
+        let visible = self.monitor.visible;
+        for window in self.windows.values_mut() {
+            if window.workspace == visible && window.state() == WindowState::Tiled {
+                window.requested = None;
+                window.minimum = Size::default();
+                window.learned = Size::default();
+            }
+        }
+        self.sync_frames(out);
     }
 
     /// Requests a frame for every window whose requested frame differs from the desired

@@ -68,6 +68,7 @@ fn parses_every_spec_command() {
         ("layout bsp", Command::Layout(LayoutKind::Bsp)),
         ("layout niri", Command::Layout(LayoutKind::Niri)),
         ("close", Command::Close),
+        ("retile", Command::Retile),
         ("mode resize", Command::Mode(name("resize"))),
     ];
     for (text, expected) in cases {

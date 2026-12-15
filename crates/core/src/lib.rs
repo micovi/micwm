@@ -153,6 +153,7 @@
 //! | `move-to-workspace <name> --follow` | Sends the focused window there, shows that workspace, and keeps the window focused. The flag may come before the name. |
 //! | `layout bsp` / `niri` | Sets the layout of the visible workspace. `niri` fails with [`Error::UnsupportedLayout`] in v1. |
 //! | `close` | Emits [`Effect::Close`]; the window leaves the model on `WindowGone`. |
+//! | `retile` | Requests the layout frame of every tiled window of the visible workspace again and forgets their learned minimum sizes, so windows moved or resized with the mouse go back. Floating windows and hidden workspaces are left alone. |
 //! | `mode <name>` | Switches the binding mode; unknown names fail with [`Error::UnknownMode`]. |
 //!
 //! Targets are described at [`Target`]. Queries (`ls`, `inspect`, `whoami`) are not

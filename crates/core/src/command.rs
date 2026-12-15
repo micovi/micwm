@@ -94,6 +94,9 @@ pub enum Command {
     Layout(LayoutKind),
     /// `close`: ask the focused window to close.
     Close,
+    /// `retile`: put every tiled window of the visible workspace back in its place,
+    /// forgetting where it was moved by hand and the sizes learned from that.
+    Retile,
     /// `mode <name>`: switch the binding mode.
     Mode(String),
 }
@@ -127,6 +130,7 @@ impl fmt::Display for Command {
             }
             Self::Layout(kind) => write!(f, "layout {kind}"),
             Self::Close => f.write_str("close"),
+            Self::Retile => f.write_str("retile"),
             Self::Mode(name) => write!(f, "mode {name}"),
         }
     }
@@ -224,7 +228,7 @@ const BACK: &str = "back";
 const FOLLOW: &str = "--follow";
 
 /// The command names, in the order of the grammar.
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 13] = [
     "focus",
     "move",
     "swap",
@@ -236,6 +240,7 @@ const NAMES: [&str; 12] = [
     "move-to-workspace",
     "layout",
     "close",
+    "retile",
     "mode",
 ];
 
@@ -253,6 +258,7 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "move-to-workspace" => arguments.move_to_workspace()?,
         "layout" => Command::Layout(arguments.next("`bsp` or `niri`")?.parse()?),
         "close" => Command::Close,
+        "retile" => Command::Retile,
         "mode" => Command::Mode(arguments.name()?),
         other => return Err(ParseError::UnknownCommand(other.to_owned())),
     };

@@ -386,3 +386,48 @@ fn layout_accepts_bsp_and_rejects_niri() {
         Error::UnsupportedLayout(LayoutKind::Niri)
     );
 }
+
+fn observe(world: &mut World, window: u32, frame: Rect) {
+    let input = Input::FrameObserved {
+        id: id(window),
+        frame,
+    };
+    world.apply(input).unwrap();
+}
+
+#[test]
+fn retile_puts_a_window_moved_by_hand_back() {
+    let mut world = world_with(2);
+    // The user dragged window 2 down by 100 points; its size did not change.
+    observe(&mut world, 2, Rect::new(500, 100, 500, 600));
+    assert_eq!(
+        set_frames(&run(&mut world, "retile")),
+        vec![(1, LEFT), (2, RIGHT)]
+    );
+}
+
+#[test]
+fn retile_forgets_sizes_learned_from_dragging_an_edge() {
+    let mut world = world_with(2);
+    // The user widened window 2 with the mouse; the layout took that as its minimum.
+    observe(&mut world, 2, Rect::new(360, 0, 640, 600));
+    assert_eq!(
+        world.layout_frames(WorkspaceId(1))[0],
+        (id(1), Rect::new(0, 0, 360, 600))
+    );
+    assert_eq!(
+        set_frames(&run(&mut world, "retile")),
+        vec![(1, LEFT), (2, RIGHT)]
+    );
+}
+
+#[test]
+fn retile_leaves_floating_windows_and_hidden_workspaces_alone() {
+    let mut world = world_with(1);
+    world.apply(appear(2, WindowKind::Floating)).unwrap();
+    run(&mut world, "focus window:1");
+    run(&mut world, "move-to-workspace 2");
+    // Window 1 now sits alone on workspace 2, hidden; workspace 1 has only the floating 2.
+    let frames = set_frames(&run(&mut world, "retile"));
+    assert_eq!(frames, vec![]);
+}
