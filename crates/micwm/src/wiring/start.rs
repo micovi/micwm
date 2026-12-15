@@ -30,6 +30,16 @@ pub enum Plan {
     Detached(PathBuf),
 }
 
+/// The log file of a daemon in the background, for a user whose home is `home`: the
+/// launch agent and `server start` both write there.
+#[must_use]
+pub fn log_file(home: Option<&Path>) -> PathBuf {
+    home.map_or_else(
+        || PathBuf::from("/tmp/micwm.log"),
+        |home| home.join("Library/Logs/micwm/micwm.log"),
+    )
+}
+
 /// Chooses how to start the daemon.
 #[must_use]
 pub fn plan(running: bool, agent: Option<PathBuf>, log: PathBuf) -> Plan {
@@ -82,10 +92,7 @@ pub fn start_server(socket: &Path) -> Result<String, String> {
         .as_ref()
         .map(|home| home.join(format!("Library/LaunchAgents/{BUNDLE_ID}.plist")))
         .filter(|plist| plist.is_file());
-    let log = home.map_or_else(
-        || PathBuf::from("/tmp/micwm.log"),
-        |home| home.join("Library/Logs/micwm/micwm.log"),
-    );
+    let log = log_file(home.as_deref());
     let answers = || Client::connect(socket).is_ok();
     let plan = plan(answers(), agent, log);
     match &plan {
@@ -185,6 +192,15 @@ mod tests {
             plan(false, None, PathBuf::from("/l")),
             Plan::Detached(PathBuf::from("/l"))
         );
+    }
+
+    #[test]
+    fn the_log_file_is_in_the_user_library() {
+        assert_eq!(
+            log_file(Some(Path::new("/Users/a"))),
+            PathBuf::from("/Users/a/Library/Logs/micwm/micwm.log")
+        );
+        assert_eq!(log_file(None), PathBuf::from("/tmp/micwm.log"));
     }
 
     #[test]
