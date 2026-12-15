@@ -16,8 +16,17 @@ use objc2_core_foundation::{
     CGPoint, CGSize, kCFRunLoopDefaultMode,
 };
 
-use crate::ax_error::{AX_FAILURE, AxError, AxFailure, AxResult};
+use crate::ax_error::{AX_FAILURE, AX_SUCCESS, AxError, AxFailure, AxResult};
 use crate::ax_error::{ax_check, ax_present, ax_registered};
+use crate::failures::{self, AxCall, Fault};
+
+/// Remembers how the call that just ended went, so a failure can later be explained by
+/// [`failures::fault_of`]. Returns the code.
+fn traced(call: AxCall, name: &'static str, code: i32) -> i32 {
+    let fault = (code != AX_SUCCESS).then_some(Fault { call, name, code });
+    failures::trace(fault);
+    code
+}
 
 unsafe extern "C" {
     /// The one private symbol micwm uses: the `CGWindowID` behind a window element.
@@ -56,7 +65,8 @@ pub fn set_global_timeout(seconds: f32) -> AxResult<()> {
     // SAFETY: the function takes no arguments and returns an element the caller owns.
     let system_wide = unsafe { AXUIElement::new_system_wide() };
     // SAFETY: the element is valid; the call only stores the value in this process.
-    ax_check(unsafe { system_wide.set_messaging_timeout(seconds) }.0)
+    let code = unsafe { system_wide.set_messaging_timeout(seconds) }.0;
+    ax_check(traced(AxCall::SetTimeout, "", code))
 }
 
 /// A retained `AXUIElementRef`.
@@ -80,7 +90,8 @@ impl Element {
     /// The Accessibility error of the call.
     pub fn set_timeout(&self, seconds: f32) -> AxResult<()> {
         // SAFETY: the element is valid; the call only stores the value locally.
-        ax_check(unsafe { self.0.set_messaging_timeout(seconds) }.0)
+        let code = unsafe { self.0.set_messaging_timeout(seconds) }.0;
+        ax_check(traced(AxCall::SetTimeout, "", code))
     }
 
     fn copy(&self, attribute: &'static str) -> AxResult<Option<CFRetained<CFType>>> {
@@ -91,7 +102,7 @@ impl Element {
             self.0
                 .copy_attribute_value(&name, NonNull::from(&mut value))
         };
-        if !ax_present(code.0)? {
+        if !ax_present(traced(AxCall::Read, attribute, code.0))? {
             return Ok(None);
         }
         // SAFETY: on success the function stored an object the caller owns (the Copy
@@ -203,7 +214,8 @@ impl Element {
     fn set(&self, attribute: &'static str, value: &CFType) -> AxResult<()> {
         let name = CFString::from_static_str(attribute);
         // SAFETY: both arguments are valid CF objects for the duration of the call.
-        ax_check(unsafe { self.0.set_attribute_value(&name, value) }.0)
+        let code = unsafe { self.0.set_attribute_value(&name, value) }.0;
+        ax_check(traced(AxCall::Write, attribute, code))
     }
 
     /// Sets a boolean attribute.
@@ -250,7 +262,8 @@ impl Element {
     pub fn perform(&self, action: &'static str) -> AxResult<()> {
         let name = CFString::from_static_str(action);
         // SAFETY: both arguments are valid CF objects for the duration of the call.
-        ax_check(unsafe { self.0.perform_action(&name) }.0)
+        let code = unsafe { self.0.perform_action(&name) }.0;
+        ax_check(traced(AxCall::Action, action, code))
     }
 
     /// The `CGWindowID` of a window element.
@@ -263,9 +276,14 @@ impl Element {
         // SAFETY: the element is valid and `id` is a valid out pointer. The symbol is
         // private but has kept this signature since macOS 10.10.
         let code = unsafe { _AXUIElementGetWindow(&self.0, &raw mut id) };
-        ax_check(code.0)?;
+        ax_check(traced(AxCall::WindowId, "", code.0))?;
         if id == 0 {
-            return Err(AxError::Failed(AxFailure::Other(AX_FAILURE)));
+            // Answered, but with no window: explained like a failed call.
+            return Err(AxError::Failed(AxFailure::Other(traced(
+                AxCall::WindowId,
+                "",
+                AX_FAILURE,
+            ))));
         }
         Ok(id)
     }
@@ -338,7 +356,7 @@ impl Observer {
         // with borrowed state; `raw` is a valid out pointer.
         let code =
             unsafe { AXObserver::create(pid, Some(observer_callback), NonNull::from(&mut raw)) };
-        ax_check(code.0)?;
+        ax_check(traced(AxCall::CreateObserver, "", code.0))?;
         let raw = NonNull::new(raw).ok_or(AxError::Failed(AxFailure::Other(AX_FAILURE)))?;
         // SAFETY: on success the function stored an observer the caller owns.
         let raw = unsafe { CFRetained::from_raw(raw) };
@@ -371,7 +389,7 @@ impl Observer {
             self.raw
                 .add_notification(&element.0, &name, ptr::without_provenance_mut(refcon))
         };
-        ax_registered(code.0)
+        ax_registered(traced(AxCall::Observe, notification, code.0))
     }
 }
 

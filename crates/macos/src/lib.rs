@@ -44,7 +44,7 @@
 //! | When | Input |
 //! |---|---|
 //! | Start, wake, unlock, a change of the native Space, [`Backend::request_sweep`] | `Sweep`, then `WindowFocused` for the frontmost window |
-//! | A window is created, or its title or classification changed | `WindowAppeared` |
+//! | A window is created, or its title or classification changed, after the first sweep | `WindowAppeared` |
 //! | A window is destroyed or its app terminated | `WindowGone` |
 //! | The frontmost app or its focused window changed | `WindowFocused` |
 //! | A window was minimized, restored, or entered or left native fullscreen | `NativeStateChanged` |
@@ -52,6 +52,12 @@
 //! | A window moved or changed size, and after every frame write | `FrameObserved` |
 //! | Screens, the Dock, or the menu bar changed | `ScreenChanged` |
 //! | The screen was locked or unlocked | `LockChanged` |
+//!
+//! Until the first sweep after the Accessibility permission is there (at start, or
+//! when it is granted later), nothing about single windows is sent: the windows of
+//! the apps running then, and of apps that launch meanwhile, arrive only in that
+//! sweep, so the daemon lays them out once. Native state and focus changes seen
+//! meanwhile follow the sweep. Screen and lock changes are never held back.
 //!
 //! A timeout never produces `WindowGone`, and a sweep lists the windows of apps that
 //! did not answer with their last known description. `WindowGone` is sent only when
@@ -65,7 +71,7 @@
 //! # What is pure
 //!
 //! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
-//! and [`apps`] contain no system calls and are unit tested. All `unsafe` code is in
+//! [`failures`], and [`apps`] contain no system calls and are unit tested. All `unsafe` code is in
 //! the private `ffi` module.
 
 pub mod apps;
@@ -74,7 +80,9 @@ mod backend;
 pub mod classify;
 pub mod coalesce;
 mod error;
+pub mod failures;
 mod ffi;
+mod gate;
 pub mod geometry;
 mod hotkeys;
 pub mod keycode;
@@ -92,6 +100,7 @@ pub use crate::classify::{
     AppException, AxAttributes, BUILTIN_EXCEPTIONS, Button, ExceptionRule, Fixture, classify,
 };
 pub use crate::error::{Error, HotkeyError, RejectedChord};
+pub use crate::failures::{AxCall, FailureRecord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
 pub use crate::main_loop::{MainLoop, Waker};
 pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem};

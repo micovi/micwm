@@ -8,9 +8,10 @@
 use micwm_core::{NativeState, Pid, PlatformError, Rect, WindowId, WindowKind};
 
 use crate::apps::should_manage;
-use crate::ax_error::AxResult;
+use crate::ax_error::{AxError, AxResult};
 use crate::backend::screen_rect;
 use crate::classify::{AxAttributes, BUILTIN_EXCEPTIONS, classify};
+use crate::failures::{self, FailureLog, FailureRecord};
 use crate::ffi::appkit;
 use crate::ffi::ax::{self, Element};
 use crate::names;
@@ -43,16 +44,19 @@ pub struct ProbeReport {
     pub apps: usize,
     /// How many apps or windows did not answer in time.
     pub timeouts: usize,
-    /// How many apps or windows answered with an error.
+    /// How many apps or windows answered with an error. Elements in an app's window
+    /// list that are not windows (no window ID) are skipped, not counted.
     pub failures: usize,
+    /// Which calls did not succeed, on which app, with which error code: one record
+    /// per distinct failure, timeouts included. No window content.
+    pub failed: Vec<FailureRecord>,
 }
 
 fn own_pid() -> i32 {
     i32::try_from(std::process::id()).unwrap_or(0)
 }
 
-fn probe_window(pid: i32, bundle_id: &str, element: &Element) -> AxResult<ProbedWindow> {
-    let id = element.window_id()?;
+fn probe_window(pid: i32, id: u32, bundle_id: &str, element: &Element) -> AxResult<ProbedWindow> {
     let attributes = window::read_attributes(element, id, bundle_id)?;
     Ok(ProbedWindow {
         pid: Pid(pid),
@@ -64,18 +68,24 @@ fn probe_window(pid: i32, bundle_id: &str, element: &Element) -> AxResult<Probed
     })
 }
 
-fn record<T>(report: &mut ProbeReport, result: AxResult<T>) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(crate::ax_error::AxError::TimedOut) => {
-            report.timeouts += 1;
-            None
-        }
-        Err(crate::ax_error::AxError::Failed(_)) => {
-            report.failures += 1;
-            None
-        }
+/// Counts a failed call and records which call it was. Call it right after the call,
+/// on the same thread.
+fn record<T>(
+    report: &mut ProbeReport,
+    log: &mut FailureLog,
+    bundle_id: &str,
+    result: AxResult<T>,
+) -> Option<T> {
+    let error = match result {
+        Ok(value) => return Some(value),
+        Err(error) => error,
+    };
+    match error {
+        AxError::TimedOut => report.timeouts += 1,
+        AxError::Failed(_) => report.failures += 1,
     }
+    log.note(bundle_id, failures::fault_of(error));
+    None
 }
 
 /// The usable area of the primary screen: its visible frame, without menu bar and
@@ -115,6 +125,7 @@ pub fn list_windows() -> Result<ProbeReport, PlatformError> {
         return Err(PlatformError::NotTrusted);
     }
     let mut report = ProbeReport::default();
+    let mut log = FailureLog::default();
     let _ = ax::set_global_timeout(AX_TIMEOUT_SECONDS);
     for app in appkit::running_apps() {
         if !should_manage(&app, own_pid()) {
@@ -124,16 +135,22 @@ pub fn list_windows() -> Result<ProbeReport, PlatformError> {
         let element = Element::application(app.pid);
         let _ = element.set_timeout(AX_TIMEOUT_SECONDS);
         let listed = element.elements(names::WINDOWS);
-        let Some(windows) = record(&mut report, listed) else {
+        let Some(windows) = record(&mut report, &mut log, &app.bundle_id, listed) else {
             continue;
         };
         for window in windows {
-            let probed = probe_window(app.pid, &app.bundle_id, &window);
-            if let Some(probed) = record(&mut report, probed) {
+            // Like the backend, skip what has no window ID: Finder lists the desktop,
+            // an `AXScrollArea`, among its windows.
+            let Ok(id) = window.window_id() else {
+                continue;
+            };
+            let probed = probe_window(app.pid, id, &app.bundle_id, &window);
+            if let Some(probed) = record(&mut report, &mut log, &app.bundle_id, probed) {
                 report.windows.push(probed);
             }
         }
     }
+    report.failed = log.snapshot();
     Ok(report)
 }
 

@@ -264,7 +264,7 @@ impl Worker {
     }
 
     fn note(&self, error: AxError) {
-        self.shared.counters.note(error);
+        self.shared.note(&self.bundle_id, error);
     }
 
     fn send(&self, input: Input) {

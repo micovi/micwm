@@ -12,6 +12,7 @@ use micwm_core::{Input, LockState, Pid, Platform, PlatformError, Rect, WindowId,
 use crate::apps::{AppInfo, should_manage};
 use crate::classify::BUILTIN_EXCEPTIONS;
 use crate::error::Error;
+use crate::failures::{FailureLog, FailureRecord};
 use crate::ffi::appkit::{self, ClickMonitor, Observation, Signal};
 use crate::ffi::ax;
 use crate::geometry::cocoa_to_ax;
@@ -73,6 +74,7 @@ impl Backend {
             locked: AtomicBool::new(false),
             exceptions: BUILTIN_EXCEPTIONS.to_vec(),
             counters: Counters::default(),
+            failures: Mutex::new(FailureLog::default()),
             own_pid,
         });
         let mut observations = Vec::with_capacity(SIGNALS.len());
@@ -103,6 +105,15 @@ impl Backend {
     #[must_use]
     pub fn stats(&self) -> Stats {
         self.shared.counters.snapshot()
+    }
+
+    /// The most recent distinct Accessibility calls that failed or timed out, the most
+    /// recent last, at most [`failures::CAPACITY`](crate::failures::CAPACITY). Each
+    /// names the app's bundle ID, the call, the attribute or notification, and the
+    /// error code; never window content. Any thread may hold the copy.
+    #[must_use]
+    pub fn failures(&self) -> Vec<FailureRecord> {
+        self.shared.failures()
     }
 
     /// Starts a sweep in the background. When every app has answered or
@@ -229,9 +240,12 @@ fn activate(shared: &Arc<Shared>) -> Result<(), PlatformError> {
     }
     // Before any app thread makes a call: the timeout of calls on window elements.
     if let Err(error) = ax::set_global_timeout(AX_TIMEOUT_SECONDS) {
-        shared.counters.note(error);
+        shared.note("", error);
     }
     shared.active.store(true, Ordering::SeqCst);
+    // The apps that run now describe their windows only through the first sweep, so
+    // the daemon lays them out once instead of once per window.
+    shared.sink.hold_until_sweep();
     for app in appkit::running_apps() {
         adopt(shared, &app, false);
     }
@@ -351,7 +365,7 @@ fn wait_for(rx: &Receiver<()>, count: usize, timeout: Duration) -> bool {
 /// not answer in time keeps its last known windows in the list.
 fn collect_sweep(shared: &Arc<Shared>) -> Vec<WindowInfo> {
     ask_all_to_scan(shared);
-    lock(&shared.registry).all()
+    shared.take_sweep()
 }
 
 /// Has every app describe its windows and waits for them, at most the deadline.
@@ -369,14 +383,18 @@ fn request_sweep(shared: &Arc<Shared>) {
         return;
     }
     let shared = Arc::clone(shared);
+    let sweeper = Arc::clone(&shared);
     let spawned = thread::Builder::new()
         .name("micwm-sweep".to_owned())
         .spawn(move || {
-            ask_all_to_scan(&shared);
-            shared.send_sweep();
-            report_focus(&shared);
+            ask_all_to_scan(&sweeper);
+            sweeper.send_sweep();
+            report_focus(&sweeper);
         });
-    drop(spawned);
+    if spawned.is_err() {
+        // No thread, no sweep: without it a hold of the sink would never end.
+        shared.send_sweep();
+    }
 }
 
 #[cfg(test)]

@@ -50,6 +50,9 @@ fn print_report(out: &mut impl Write, report: &ProbeReport) -> io::Result<()> {
     for ((bundle_id, kind), count) in counts {
         writeln!(out, "{count:>3} {kind:<8} {bundle_id}")?;
     }
+    for failure in &report.failed {
+        writeln!(out, "failed: {failure}")?;
+    }
     Ok(())
 }
 

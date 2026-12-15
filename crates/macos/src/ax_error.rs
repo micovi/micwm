@@ -14,6 +14,8 @@ pub const AX_FAILURE: i32 = -25200;
 pub const AX_ILLEGAL_ARGUMENT: i32 = -25201;
 /// `kAXErrorInvalidUIElement`: the element no longer exists.
 pub const AX_INVALID_ELEMENT: i32 = -25202;
+/// `kAXErrorInvalidUIElementObserver`.
+pub const AX_INVALID_OBSERVER: i32 = -25203;
 /// `kAXErrorCannotComplete`: messaging failed, which is what a timeout returns.
 pub const AX_CANNOT_COMPLETE: i32 = -25204;
 /// `kAXErrorAttributeUnsupported`.
@@ -26,6 +28,8 @@ pub const AX_NOTIFICATION_UNSUPPORTED: i32 = -25207;
 pub const AX_NOT_IMPLEMENTED: i32 = -25208;
 /// `kAXErrorNotificationAlreadyRegistered`.
 pub const AX_ALREADY_REGISTERED: i32 = -25209;
+/// `kAXErrorNotificationNotRegistered`.
+pub const AX_NOT_REGISTERED: i32 = -25210;
 /// `kAXErrorAPIDisabled`: the Accessibility permission is missing.
 pub const AX_API_DISABLED: i32 = -25211;
 /// `kAXErrorNoValue`.
@@ -138,7 +142,42 @@ pub const fn ax_registered(code: i32) -> AxResult<bool> {
     }
 }
 
+/// The name of a raw `AXError` code as the system headers spell it.
+#[must_use]
+pub const fn code_name(code: i32) -> &'static str {
+    match code {
+        AX_SUCCESS => "kAXErrorSuccess",
+        AX_FAILURE => "kAXErrorFailure",
+        AX_ILLEGAL_ARGUMENT => "kAXErrorIllegalArgument",
+        AX_INVALID_ELEMENT => "kAXErrorInvalidUIElement",
+        AX_INVALID_OBSERVER => "kAXErrorInvalidUIElementObserver",
+        AX_CANNOT_COMPLETE => "kAXErrorCannotComplete",
+        AX_ATTRIBUTE_UNSUPPORTED => "kAXErrorAttributeUnsupported",
+        AX_ACTION_UNSUPPORTED => "kAXErrorActionUnsupported",
+        AX_NOTIFICATION_UNSUPPORTED => "kAXErrorNotificationUnsupported",
+        AX_NOT_IMPLEMENTED => "kAXErrorNotImplemented",
+        AX_ALREADY_REGISTERED => "kAXErrorNotificationAlreadyRegistered",
+        AX_NOT_REGISTERED => "kAXErrorNotificationNotRegistered",
+        AX_API_DISABLED => "kAXErrorAPIDisabled",
+        AX_NO_VALUE => "kAXErrorNoValue",
+        _ => "unknown AXError",
+    }
+}
+
 impl AxError {
+    /// A raw code that maps to this error. [`AxFailure::Unsupported`] stands for
+    /// several codes and gives `kAXErrorAttributeUnsupported`.
+    #[must_use]
+    pub const fn code(self) -> i32 {
+        match self {
+            Self::TimedOut => AX_CANNOT_COMPLETE,
+            Self::Failed(AxFailure::InvalidElement) => AX_INVALID_ELEMENT,
+            Self::Failed(AxFailure::ApiDisabled) => AX_API_DISABLED,
+            Self::Failed(AxFailure::Unsupported) => AX_ATTRIBUTE_UNSUPPORTED,
+            Self::Failed(AxFailure::Other(code)) => code,
+        }
+    }
+
     /// Whether the error proves that the element is gone. A timeout never does.
     #[must_use]
     pub const fn proves_gone(self) -> bool {
@@ -250,6 +289,27 @@ mod tests {
             AxError::Failed(AxFailure::Other(-7)).to_string(),
             "accessibility error -7"
         );
+    }
+
+    #[test]
+    fn codes_have_their_header_names() {
+        assert_eq!(code_name(AX_CANNOT_COMPLETE), "kAXErrorCannotComplete");
+        assert_eq!(code_name(AX_INVALID_ELEMENT), "kAXErrorInvalidUIElement");
+        assert_eq!(code_name(AX_NO_VALUE), "kAXErrorNoValue");
+        assert_eq!(code_name(-1), "unknown AXError");
+    }
+
+    #[test]
+    fn an_error_gives_a_code_that_maps_back_to_it() {
+        for error in [
+            AxError::TimedOut,
+            AxError::Failed(AxFailure::InvalidElement),
+            AxError::Failed(AxFailure::ApiDisabled),
+            AxError::Failed(AxFailure::Unsupported),
+            AxError::Failed(AxFailure::Other(AX_FAILURE)),
+        ] {
+            assert_eq!(ax_check(error.code()), Err(error));
+        }
     }
 
     #[test]
