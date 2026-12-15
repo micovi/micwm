@@ -7,4 +7,5 @@ pub mod appkit;
 pub mod ax;
 pub mod carbon;
 pub mod cg;
+pub mod onboarding;
 pub mod runloop;

@@ -3,6 +3,9 @@
 
 pub mod art;
 mod content;
+mod pages;
+mod style;
+mod window;
 
 pub use self::content::{Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow};
 
@@ -23,6 +26,16 @@ pub struct Actions {
 ///
 /// [`Error::NotMainThread`] off the main thread.
 pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
-    let _ = (content, actions);
-    Err(Error::NotMainThread)
+    window::show(content, actions)
+}
+
+/// Renders every step in light and dark to PNG files in `dir`, for looking at the
+/// window without opening it. Never asks for the permission.
+///
+/// # Errors
+///
+/// When not on the main thread, a step cannot be rendered, or a file cannot be written.
+#[doc(hidden)]
+pub fn snapshot(content: Content, dir: &std::path::Path) -> std::io::Result<()> {
+    window::snapshot(content, dir)
 }
