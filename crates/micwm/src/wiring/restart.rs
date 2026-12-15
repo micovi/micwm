@@ -5,9 +5,9 @@
 //!
 //! - **Under launchd** (`XPC_SERVICE_NAME` is the agent's label) the process exits with
 //!   status 1. The agent's `KeepAlive { SuccessfulExit = false }` makes launchd start
-//!   it again, as after a crash. This needs nothing besides the plist `install.sh`
-//!   writes; launchd waits only when the daemon ran for less than its throttle
-//!   interval (10 seconds).
+//!   it again, as after a crash. This needs nothing besides the plist `micwm service
+//!   install` writes; launchd waits only when the daemon ran for less than its
+//!   throttle interval (10 seconds).
 //! - **Otherwise** (a terminal, `server start` without an agent, `micwm.app` opened by
 //!   hand) the process replaces itself with the same binary and arguments, so it keeps
 //!   its terminal or log file and its process ID.

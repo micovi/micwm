@@ -335,9 +335,22 @@ what was added after the first version. Where they disagree, this section wins.
   they are placed once.
 - **Diagnostics.** `server status -v` and the log name recent Accessibility failures
   by bundle id, call, and error code. `debug windows` gives a reason per failure.
-- **Autostart.** `scripts/bundle.sh` builds and signs `micwm.app`,
-  `scripts/install.sh --yes` installs it with a launch agent that starts at login and
-  restarts after a crash, and `scripts/uninstall.sh --yes` removes the agent.
+- **Autostart.** `scripts/bundle.sh` builds and signs `micwm.app`. The launch agent
+  (`RunAtLoad`, restarted after a crash by `KeepAlive { SuccessfulExit = false }`) is
+  managed by the binary itself: `micwm service install|uninstall|status`, run from
+  inside the app, stops a daemon outside launchd, writes the plist atomically, and
+  boots the agent out and in with the wait and retries launchd needs. The setup
+  window's "Turn on" and the menu's "Start at Login" do the same from inside the
+  daemon, but only write or remove the plist, which launchd reads at the next login;
+  booting out their own agent would stop them. `scripts/install.sh --yes` copies the
+  app to `~/Applications` and runs its `service install`; `scripts/uninstall.sh
+  --yes` runs `service uninstall`. The decisions (plist text, the steps, the retry
+  policy) are pure; `launchctl` and the socket sit behind a `Host` trait.
+- **Opening the app.** Without arguments and without a terminal on stdin, `micwm.app`
+  offers to move itself to Applications when it runs from a disk image or App
+  Translocation (`ditto` to a staging copy, quarantine removed, swapped into place,
+  opened), opens the setup window when the daemon runs, starts the launch agent when
+  it is installed, and otherwise runs the daemon in its own process.
 - **Socket path.** The socket lives in the per-user temp dir from
   `confstr(_CS_DARWIN_USER_TEMP_DIR)`, so a daemon started by launchd and a CLI
   started from a shell agree on it.
