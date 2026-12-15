@@ -94,6 +94,7 @@ pub mod names;
 pub mod onboarding;
 pub mod probe;
 pub mod registry;
+mod reopen;
 mod shared;
 mod window;
 mod worker;
@@ -107,6 +108,7 @@ pub use crate::failures::{AxCall, FailureRecord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
 pub use crate::main_loop::{MainLoop, Waker};
 pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem};
+pub use crate::reopen::ReopenWatch;
 pub use crate::shared::Stats;
 
 /// Whether this process has the Accessibility permission. Never prompts.

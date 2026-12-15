@@ -64,7 +64,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
-use micwm_macos::{Backend, MainLoop, MenuBarItem, Waker};
+use micwm_macos::{Backend, MainLoop, MenuBarItem, ReopenWatch, Waker};
 
 use self::config::FileConfig;
 use self::desktop::{MacDesktop, StatusMenu};
@@ -252,6 +252,8 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         }
     };
     drop(sender);
+    // Kept for as long as the daemon runs.
+    let _reopen = ReopenWatch::new(show_setup);
 
     let desktop = MacDesktop::new(backend, menu_bar);
     let config = Box::new(config);
@@ -277,5 +279,13 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     match after_stop.get() {
         AfterStop::Exit => Ok(()),
         AfterStop::Restart => restart::restart(),
+    }
+}
+
+/// Opens the setup window when micwm.app is opened again from the Finder while the
+/// daemon runs.
+fn show_setup() {
+    if let Err(error) = crate::onboarding::run_command(crate::cli::args::Place::Auto) {
+        log::warn(&format!("cannot open the setup window: {error}"));
     }
 }
