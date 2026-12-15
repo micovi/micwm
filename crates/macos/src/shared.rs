@@ -79,7 +79,8 @@ impl Sink {
 pub struct Stats {
     /// Calls that timed out.
     pub timeouts: u64,
-    /// Calls that were answered with an error.
+    /// Calls that were answered with an error, except the answer that the element no
+    /// longer exists, which is how a closed window answers.
     pub failures: u64,
 }
 
@@ -133,7 +134,14 @@ pub struct Shared {
 impl Shared {
     /// Counts an Accessibility error and records which call on which app it was. Call
     /// it on the thread where the call failed, before the next Accessibility call.
+    ///
+    /// An error that proves the element gone is no failure: it is how a window that
+    /// closed answers, and the answer the check of an unlisted window looks for.
     pub fn note(&self, bundle_id: &str, error: AxError) {
+        if error.proves_gone() {
+            failures::trace(None);
+            return;
+        }
         self.counters.note(error);
         lock(&self.failures).note(bundle_id, failures::fault_of(error));
     }
@@ -380,6 +388,23 @@ mod tests {
             .map(Input::WindowAppeared)
             .chain(inputs);
         assert_eq!(stale_sweeps(replay), 0);
+    }
+
+    #[test]
+    fn an_element_that_is_gone_is_no_failure() {
+        let (tx, _rx) = mpsc::channel();
+        let shared = shared(tx);
+        failures::trace(Some(failures::Fault {
+            call: failures::AxCall::Read,
+            name: "AXRole",
+            code: crate::ax_error::AX_INVALID_ELEMENT,
+        }));
+        shared.note(
+            "com.example.app",
+            AxError::Failed(AxFailure::InvalidElement),
+        );
+        assert_eq!(shared.counters.snapshot(), Stats::default());
+        assert!(shared.failures().is_empty());
     }
 
     #[test]
