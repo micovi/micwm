@@ -6,9 +6,11 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 
 use super::button::{Face, Look, button, button_width, card_button};
-use super::draw::{card, check, heading, spinner, window_glyph};
+use super::draw::{
+    TITLE_BAR, card, check, drop_shadow, heading, scene, sparkle, spinner, window_glyph,
+};
 use super::{Dispatch, page_frame, rect};
-use crate::ffi::onboarding::{Align, Canvas, Painter, Role, text_size};
+use crate::ffi::onboarding::{Align, Canvas, Painter, Role, Scene, text_size};
 use crate::onboarding::art::Box2;
 use crate::onboarding::content::Checker;
 use crate::onboarding::flow::{Event, State};
@@ -50,12 +52,13 @@ pub fn page(mtm: MainThreadMarker, state: &Rc<State>, dispatch: &Dispatch) -> Re
     let page = Canvas::new(mtm, page_frame());
     let drawn = Rc::clone(state);
     page.on_draw(move |p| {
-        lock_art(p);
+        scene(p, Scene::Lake, style::PERMISSION_SCENE);
+        p.daylight(|| lock_art(p, drawn.trusted.get()));
         let body = "macOS asks once. micwm needs nothing else.";
         heading(
             p,
             style::PERMISSION_TITLE_TOP,
-            "Allow micwm to move windows",
+            "Allow micwm to *move* windows",
             Some((body, style::BODY_NARROW)),
         );
         row(p, &drawn);
@@ -114,17 +117,57 @@ fn finder_link(mtm: MainThreadMarker, state: &Rc<State>, dispatch: &Dispatch) ->
     )
 }
 
-fn lock_art(p: &Painter) {
+/// A pixel padlock on a window; it opens once the permission is granted.
+fn lock_art(p: &Painter, open: bool) {
+    const SHUT: [&str; 11] = [
+        "...####...",
+        "..#....#..",
+        ".#......#.",
+        ".#......#.",
+        ".#......#.",
+        "##########",
+        "#SSSSSSSS#",
+        "#SSS..SSS#",
+        "#SSS..SSS#",
+        "#SSSSSSSS#",
+        "##########",
+    ];
+    const OPEN: [&str; 11] = [
+        "......####",
+        ".....#....",
+        "....#.....",
+        "....#.....",
+        "....#.....",
+        "##########",
+        "#SSSSSSSS#",
+        "#SSSSSSSS#",
+        "#SSSSSSSS#",
+        "#SSSSSSSS#",
+        "##########",
+    ];
+    const CELL: f64 = 5.0;
     let center = style::WIDTH / 2.0;
-    let frame = rect(center - 68.0, style::LOCK_TOP, 136.0, 90.0);
-    window_glyph(p, frame);
-    let body = rect(center - 17.0, frame.y + 52.0, 34.0, 25.0);
-    p.arc((center, body.y), 9.5, (180.0, 360.0), (4.0, Role::Label));
-    for x in [center - 9.5, center + 9.5] {
-        p.line(&[(x, body.y), (x, body.y + 2.0)], 4.0, Role::Label);
+    let frame = rect(center - 76.0, style::LOCK_TOP, 152.0, 104.0);
+    drop_shadow(p, frame, 9.0);
+    window_glyph(p, frame, Role::Paper);
+    let origin = (center - 25.0, frame.y + TITLE_BAR + 12.0);
+    let rows = if open { &OPEN } else { &SHUT };
+    let fill = if open { Role::Green } else { Role::Sun };
+    p.pixels(origin, CELL, rows, |c| match c {
+        '#' => Some(Role::Label),
+        'S' => Some(fill),
+        _ => None,
+    });
+    if open {
+        sparkle(
+            p,
+            (frame.x + frame.w + 18.0, frame.y + 14.0),
+            15.0,
+            Role::Sun,
+        );
+    } else {
+        cursor(p, (frame.x + frame.w - 22.0, frame.y + frame.h - 18.0));
     }
-    p.fill(body, 5.0, Role::Label);
-    cursor(p, (frame.x + frame.w - 18.0, frame.y + frame.h - 14.0));
 }
 
 fn cursor(p: &Painter, tip: (f64, f64)) {
@@ -139,8 +182,8 @@ fn cursor(p: &Painter, tip: (f64, f64)) {
         (x + 14.0, y + 13.4),
     ];
     let outline: Vec<(f64, f64)> = arrow.iter().copied().chain([arrow[0]]).collect();
-    p.line(&outline, 3.0, Role::OnLabel);
-    p.polygon(&arrow, Role::Label);
+    p.line(&outline, 3.0, Role::White);
+    p.polygon(&arrow, Role::Night);
 }
 
 fn row(p: &Painter, state: &State) {

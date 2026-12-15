@@ -77,7 +77,12 @@ pub fn button_width(label: &str, look: Look) -> f64 {
         Look::Filled => style::STRONG,
         Look::Bordered | Look::Plain | Look::Link => style::BUTTON_FONT,
     };
-    text_size(label, font).0 + style::BUTTON_PAD
+    let arrow = if has_arrow(label) {
+        8.0 * ARROW_CELL + 8.0
+    } else {
+        0.0
+    };
+    text_size(label, font).0 + style::BUTTON_PAD + arrow
 }
 
 /// Where a button of `width` sits in a card: at the right, centered vertically.
@@ -102,34 +107,91 @@ fn filled_roles(face: &Face) -> (Role, Role) {
     }
 }
 
+/// The landing page's pixel arrow, after "Continue".
+const ARROW: [&str; 7] = [
+    "....#...", ".....#..", "......#.", "########", "......#.", ".....#..", "....#...",
+];
+const ARROW_CELL: f64 = 1.5;
+
+/// Whether a label gets the pixel arrow after it.
+fn has_arrow(label: &str) -> bool {
+    label == "Continue"
+}
+
+/// The face and the ledge under it: a raised button sits on a ledge and sinks onto it
+/// while pressed.
+fn raised(p: &Painter, ledge: f64) -> (Box2, Option<Box2>) {
+    let face_h = p.height() - ledge;
+    if p.pressed() {
+        (rect(0.0, ledge, p.width(), face_h), None)
+    } else {
+        let under = rect(0.0, ledge, p.width(), face_h);
+        (rect(0.0, 0.0, p.width(), face_h), Some(under))
+    }
+}
+
 fn draw(p: &Painter, look: Look, face: &Face) {
     if !face.visible {
         return;
     }
-    if p.pressed() {
-        p.set_alpha(0.7);
-    }
-    let full = rect(0.0, 0.0, p.width(), p.height());
-    let (font, ink) = match look {
+    let (font, ink, frame) = match look {
         Look::Filled => {
             let (fill, ink) = filled_roles(face);
-            p.fill(full, style::BUTTON_RADIUS, fill);
-            (style::STRONG, ink)
+            let ledge = if face.enabled { style::LEDGE } else { 0.0 };
+            let (top, under) = raised(p, ledge);
+            if let Some(under) = under.filter(|_| face.enabled) {
+                p.fill(under, style::BUTTON_RADIUS, Role::Ledge);
+            }
+            p.fill(top, style::BUTTON_RADIUS, fill);
+            (style::STRONG, ink, top)
         }
         Look::Bordered => {
-            p.fill(full, style::BUTTON_RADIUS, Role::Raised);
-            p.stroke(full, style::BUTTON_RADIUS, Role::Separator, 1.0);
-            (style::BUTTON_FONT, Role::Label)
+            let (top, under) = raised(p, 3.0);
+            if let Some(under) = under {
+                p.fill(under, style::BUTTON_RADIUS, Role::Ledge);
+            }
+            p.fill(top, style::BUTTON_RADIUS, Role::Raised);
+            p.stroke(top, style::BUTTON_RADIUS, Role::Tertiary, 1.0);
+            (style::BUTTON_FONT, Role::Label, top)
         }
-        Look::Plain | Look::Link => (style::BUTTON_FONT, Role::Label),
+        Look::Plain | Look::Link => {
+            if p.pressed() {
+                p.set_alpha(0.6);
+            }
+            (
+                style::BUTTON_FONT,
+                Role::Secondary,
+                rect(0.0, 0.0, p.width(), p.height()),
+            )
+        }
     };
-    let height = text_size(&face.label, font).1;
-    let top = ((p.height() - height) / 2.0).round();
-    let center = p.width() / 2.0;
-    let width = p.text(&face.label, (center, top), (font, ink), Align::Center);
+    label(p, look, face, (font, ink), frame);
+}
+
+fn label(
+    p: &Painter,
+    look: Look,
+    face: &Face,
+    ink: (crate::ffi::onboarding::Font, Role),
+    frame: Box2,
+) {
+    let (font, role) = ink;
+    let (width, height) = text_size(&face.label, font);
+    let arrow = if has_arrow(&face.label) {
+        8.0 * ARROW_CELL + 8.0
+    } else {
+        0.0
+    };
+    let top = (frame.y + (frame.h - height) / 2.0).round();
+    let left = (frame.x + (frame.w - width - arrow) / 2.0).round();
+    p.text(&face.label, (left, top), (font, role), Align::Left);
+    if arrow > 0.0 {
+        let y = (frame.y + (frame.h - 7.0 * ARROW_CELL) / 2.0).round();
+        let origin = (left + width + 8.0, y);
+        p.pixels(origin, ARROW_CELL, &ARROW, |c| (c == '#').then_some(role));
+    }
     if look == Look::Link {
         let y = top + height - 1.5;
-        let x = (p.width() - width) / 2.0;
-        p.line(&[(x, y), (x + width, y)], 1.0, ink);
+        p.line(&[(left, y), (left + width, y)], 1.0, role);
     }
 }

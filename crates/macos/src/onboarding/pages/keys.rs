@@ -3,9 +3,9 @@
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 
-use super::draw::{card, line_height};
+use super::draw::{card, line_height, scene, scene_text};
 use super::{count, page_frame, rect};
-use crate::ffi::onboarding::{Align, Canvas, Painter, Role, scroll_view, text_size};
+use crate::ffi::onboarding::{Align, Canvas, Painter, Role, Scene, scroll_view, text_size};
 use crate::onboarding::art::Box2;
 use crate::onboarding::content::{KeyPart, KeyRow};
 use crate::onboarding::style;
@@ -57,13 +57,9 @@ pub fn page(mtm: MainThreadMarker, rows: &[KeyRow], note: &str) -> Retained<Canv
     );
     let note = note.to_owned();
     page.on_draw(move |p| {
+        scene(p, Scene::LakeStrip, style::KEYS_SCENE);
         let title_at = (style::WIDTH / 2.0, style::KEYS_TITLE_TOP);
-        p.text(
-            "Your keys",
-            title_at,
-            (style::TITLE, Role::Label),
-            Align::Center,
-        );
+        scene_text(p, "Your keys", title_at, style::TITLE_ON_SCENE);
         card(p, frame);
         let note_at = (style::INSET, frame.y + frame.h + style::NOTE_GAP);
         p.text(
@@ -139,9 +135,9 @@ fn key_row(p: &Painter, row: &KeyRow, top: f64, column: f64) {
 fn keycap(p: &Painter, cap: Box2, text: &str) {
     const EDGE: f64 = 2.0;
     let edge = rect(cap.x, cap.y + EDGE, cap.w, cap.h);
-    p.fill(edge, style::CAP_RADIUS, Role::Separator);
+    p.fill(edge, style::CAP_RADIUS, Role::Ledge);
     p.fill(cap, style::CAP_RADIUS, Role::Raised);
-    p.stroke(cap, style::CAP_RADIUS, Role::Separator, 1.0);
+    p.stroke(cap, style::CAP_RADIUS, Role::Tertiary, 1.0);
     let at = (
         cap.x + cap.w / 2.0,
         cap.y + (cap.h - line_height(style::CAP)) / 2.0,
