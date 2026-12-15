@@ -1,6 +1,8 @@
 //! `AppKit` and Foundation: running apps, screens, notifications, and the app run loop.
 
+use std::cell::RefCell;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
@@ -9,13 +11,14 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSApplicationDidChangeScreenParametersNotification, NSBezierPath, NSColor,
-    NSCompositingOperation, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
-    NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName,
-    NSGraphicsContext, NSImage, NSRunningApplication, NSScreen, NSStatusBar, NSStatusItem,
-    NSStringDrawing, NSVariableStatusItemLength, NSView, NSWorkspace,
-    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidWakeNotification,
+    NSCompositingOperation, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName, NSFontWeightMedium,
+    NSFontWeightRegular, NSForegroundColorAttributeName, NSGraphicsContext, NSImage, NSMenu,
+    NSMenuItem, NSRunningApplication, NSScreen, NSStatusBar, NSStatusItem, NSStringDrawing,
+    NSVariableStatusItemLength, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
     NSAttributedStringKey, NSDictionary, NSDistributedNotificationCenter, NSNotification,
@@ -384,108 +387,153 @@ fn draw(stroke: &Stroke, height: f64) {
     }
 }
 
-/// Where a left click on a [`StatusItem`] landed: `x` points from the left edge of its
-/// button, which is `width` points wide.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ButtonClick {
-    pub x: f64,
-    pub width: f64,
+/// One line of a [`StatusItem`]'s menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuLine<'a> {
+    /// A line that can be chosen; choosing it reports `tag`.
+    Item {
+        title: &'a str,
+        tag: isize,
+        checked: bool,
+        enabled: bool,
+    },
+    /// A disabled line of text.
+    Label(&'a str),
+    /// A thin line between groups.
+    Separator,
 }
 
-/// The instance variables of [`ClickTarget`].
-pub struct ClickIvars {
-    handler: Box<dyn Fn(ButtonClick)>,
+/// The handler of the menu's items: it gets the tag of the item chosen.
+type MenuHandler = Rc<dyn Fn(isize)>;
+
+/// The instance variables of [`MenuTarget`].
+pub struct MenuIvars {
+    handler: RefCell<Option<MenuHandler>>,
 }
 
 define_class!(
-    /// The target of the status item button's action. It turns the click that
-    /// triggered the action into a [`ButtonClick`].
-    // SAFETY: `NSObject` has no subclassing requirements and `ClickTarget` does not
+    /// The target of every item of the status item's menu. It reports the tag of the
+    /// item that sent the action.
+    // SAFETY: `NSObject` has no subclassing requirements and `MenuTarget` does not
     // implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "MicwmStatusItemClickTarget"]
-    #[ivars = ClickIvars]
-    pub struct ClickTarget;
+    #[name = "MicwmStatusMenuTarget"]
+    #[ivars = MenuIvars]
+    pub struct MenuTarget;
 
-    impl ClickTarget {
+    impl MenuTarget {
         // SAFETY: an action method takes the sender and returns nothing, matching
-        // the signature `-(void)clicked:(id)sender`.
-        #[unsafe(method(clicked:))]
-        fn clicked(&self, sender: Option<&AnyObject>) {
-            let Some(view) = sender.and_then(|sender| sender.downcast_ref::<NSView>()) else {
+        // the signature `-(void)selected:(id)sender`.
+        #[unsafe(method(selected:))]
+        fn selected(&self, sender: Option<&AnyObject>) {
+            let Some(item) = sender.and_then(|sender| sender.downcast_ref::<NSMenuItem>()) else {
                 return;
             };
-            if let Some(click) = left_click_in(view, self.mtm()) {
-                (self.ivars().handler)(click);
+            // Cloned out first, so the handler may replace itself or the menu.
+            let handler = self.ivars().handler.borrow().clone();
+            if let Some(handler) = handler {
+                handler(item.tag());
             }
         }
     }
 );
 
-impl ClickTarget {
-    fn new(mtm: MainThreadMarker, handler: Box<dyn Fn(ButtonClick)>) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(ClickIvars { handler });
+impl MenuTarget {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(MenuIvars {
+            handler: RefCell::new(None),
+        });
         // SAFETY: `NSObject`'s `init` is the designated initializer and the ivars are
         // set.
         unsafe { msg_send![super(this), init] }
     }
 }
 
-/// The left click being handled, in the coordinates of `view`. `None` for any other
-/// event, such as a key press that triggered the action.
-fn left_click_in(view: &NSView, mtm: MainThreadMarker) -> Option<ButtonClick> {
-    let event = NSApplication::sharedApplication(mtm).currentEvent()?;
-    let kind = event.r#type();
-    if kind != NSEventType::LeftMouseUp && kind != NSEventType::LeftMouseDown {
-        return None;
-    }
-    let point = view.convertPoint_fromView(event.locationInWindow(), None);
-    Some(ButtonClick {
-        x: point.x,
-        width: view.bounds().size.width,
-    })
-}
-
-/// An item in the menu bar. Removed from the bar when dropped.
+/// An item in the menu bar that opens a menu when clicked. Removed from the bar when
+/// dropped.
 pub struct StatusItem {
     item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
     mtm: MainThreadMarker,
-    /// Kept alive here: a control does not retain its target.
-    target: Option<Retained<ClickTarget>>,
+    /// Kept alive here: a menu item does not retain its target.
+    target: Retained<MenuTarget>,
 }
 
 impl StatusItem {
-    /// Adds an empty item to the system menu bar, sized to its content.
+    /// Adds an item with an empty menu to the system menu bar, sized to its content.
     pub fn new(mtm: MainThreadMarker) -> Self {
         // The status bar needs the application object, which `run_app` would otherwise
         // only create later.
         let _app = NSApplication::sharedApplication(mtm);
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        let menu = NSMenu::new(mtm);
+        // Each item is enabled or disabled as the owner says, not by AppKit's check
+        // whether its target responds.
+        menu.setAutoenablesItems(false);
+        item.setMenu(Some(&menu));
         Self {
             item,
+            menu,
             mtm,
-            target: None,
+            target: MenuTarget::new(mtm),
         }
     }
 
-    /// Calls `handler` for each left click on the item. Returns `false`, and changes
-    /// nothing, when the item has no button.
-    pub fn set_click_handler(&mut self, handler: impl Fn(ButtonClick) + 'static) -> bool {
-        let Some(button) = self.item.button(self.mtm) else {
-            return false;
-        };
-        let target = ClickTarget::new(self.mtm, Box::new(handler));
-        let object: &AnyObject = target.as_ref();
-        // SAFETY: the target responds to the action selector with the action
-        // signature, and `self.target` keeps it alive as long as the button can send
-        // to it: the item, and with it the button, is removed in `drop`.
-        unsafe {
-            button.setTarget(Some(object));
-            button.setAction(Some(sel!(clicked:)));
+    /// Calls `handler` with the tag of each menu item the user chooses. A second call
+    /// replaces the handler.
+    pub fn set_menu_handler(&self, handler: impl Fn(isize) + 'static) {
+        *self.target.ivars().handler.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// Replaces the menu's lines. A menu that is open shows the new lines at once.
+    pub fn set_menu(&self, lines: &[MenuLine<'_>]) {
+        self.menu.removeAllItems();
+        for line in lines {
+            let item = match *line {
+                MenuLine::Item {
+                    title,
+                    tag,
+                    checked,
+                    enabled,
+                } => self.menu_item(title, tag, checked, enabled),
+                MenuLine::Label(title) => {
+                    let item = NSMenuItem::new(self.mtm);
+                    item.setTitle(&NSString::from_str(title));
+                    item.setEnabled(false);
+                    item
+                }
+                MenuLine::Separator => NSMenuItem::separatorItem(self.mtm),
+            };
+            self.menu.addItem(&item);
         }
-        self.target = Some(target);
-        true
+    }
+
+    fn menu_item(
+        &self,
+        title: &str,
+        tag: isize,
+        checked: bool,
+        enabled: bool,
+    ) -> Retained<NSMenuItem> {
+        let item = NSMenuItem::new(self.mtm);
+        item.setTitle(&NSString::from_str(title));
+        item.setTag(tag);
+        item.setEnabled(enabled);
+        item.setState(if checked {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        let target: &AnyObject = self.target.as_ref();
+        // SAFETY: the target responds to the action selector with the action
+        // signature, and `self.target` keeps it alive as long as the item can send to
+        // it: `drop` empties the menu before the target is released.
+        unsafe {
+            item.setTarget(Some(target));
+            item.setAction(Some(sel!(selected:)));
+        }
+        item
     }
 
     /// Replaces the content with a drawing of the strokes. It is a template image, so
@@ -522,13 +570,9 @@ pub fn drawing_tiff(width: f64, height: f64, strokes: Vec<Stroke>) -> Option<Vec
 
 impl Drop for StatusItem {
     fn drop(&mut self) {
-        if let Some(button) = self.item.button(self.mtm) {
-            // SAFETY: clearing the target and action is always valid.
-            unsafe {
-                button.setTarget(None);
-                button.setAction(None);
-            }
-        }
+        // No item may point at the target once it is released.
+        self.menu.removeAllItems();
+        self.item.setMenu(None);
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
     }
 }

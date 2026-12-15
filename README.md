@@ -254,8 +254,29 @@ While the daemon runs, the menu bar shows the workspaces in use. The visible one
 in a filled pill, the others are dimmed text next to it. A workspace without windows is
 listed only while it is the visible one. Numbers come first, then names in alphabetical
 order. A mode other than the default follows as a dimmed word, for example `resize`.
-The item follows the menu bar's light or dark appearance. Click a workspace in it to
-show that workspace.
+The item follows the menu bar's light or dark appearance.
+
+A click on the item opens its menu:
+
+- The workspaces in the item, in the same order, the visible one checked. Choose one to
+  show it.
+- **Open Config** opens the config file the daemon loads (`MICWM_CONFIG` or
+  `~/.config/micwm/init.lua`) in the app macOS uses for `.lua` files, or in the
+  default text editor when there is none. A missing file is first created with the
+  default config.
+- **Reload Config** does what `micwm reload` does. When the file has an error, the
+  first line of it shows, greyed out, below this item until a reload succeeds; the
+  whole message is in the log and in `micwm server status`.
+- **Show Logs** opens `~/Library/Logs/micwm/micwm.log` in Console. It is greyed out
+  when that file does not exist (the daemon only ever ran in a terminal).
+- **Restart micwm** stops the daemon as `micwm server stop` does (parked windows go
+  back on screen, the arrangement is saved) and starts it again. Under the
+  LaunchAgent the daemon exits with status 1 and launchd starts it again; launchd
+  waits up to 10 seconds when the daemon ran for less than that. Started any other
+  way, the daemon runs its own binary again with the same arguments, in the same
+  terminal or log file.
+- **Quit micwm** is `micwm server stop`. launchd does not start it again until the
+  next login or `micwm server start`.
 
 The arrangement (workspaces, their layouts, which window is where, floating windows,
 which workspace is shown) is saved in `~/.local/state/micwm/layout.json` after each
@@ -288,7 +309,7 @@ logged and ignored. Delete it, with the daemon stopped, to start from scratch.
 - After a restart only windows with the same window ID, process, and app return to
   their place (see [Workspaces](#workspaces)); after a reboot or an app restart they
   are new windows.
-- A click on a workspace named `back` in the menu bar shows it, but `workspace back`
+- Choosing a workspace named `back` in the menu bar shows it, but `workspace back`
   typed or bound always means the previous workspace.
 - No bar, no focus border, no animations, no `exec` in bindings.
 - `micwm sync` answers at once; the window list follows within two seconds.
@@ -364,8 +385,9 @@ real windows:
   Accessibility grant of a launchd-started app nor `AssociatedBundleIdentifiers` in
   System Settings > Login Items has been checked.
 - Restoring a saved layout with real windows: whether window IDs are stable across a
-  daemon restart (they should be, while the app runs), and clicks on the menu bar
-  item.
+  daemon restart (they should be, while the app runs).
+- The menu bar menu: choosing its items, Open Config and Show Logs opening their
+  apps, and Restart under launchd and in a terminal.
 - Focus reports that arrive late. The model ignores a report that repeats the last
   one (macOS keeps the focus on a parked window while an empty workspace is shown)
   and the first report after its own focus request when it names another window. Two

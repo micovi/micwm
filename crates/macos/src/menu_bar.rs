@@ -1,11 +1,8 @@
 //! An item in the menu bar that shows a row of short labels, one of them emphasized,
-//! and reports which label a left click hit.
-
-use std::cell::RefCell;
-use std::rc::Rc;
+//! and opens a menu when clicked.
 
 use crate::error::Error;
-use crate::ffi::appkit::{self, ButtonClick, StatusItem, Stroke, TextStyle};
+use crate::ffi::appkit::{self, MenuLine, StatusItem, Stroke, TextStyle};
 
 /// How a [`Chip`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,36 +86,53 @@ pub fn layout(chips: &[(f64, ChipStyle)], note_width: Option<f64>) -> Layout {
     }
 }
 
-/// The chip at `x`, in points from the left edge of the drawing: the index of the slot
-/// that contains it. `None` in a gap, on the note, or outside the drawing.
-#[must_use]
-pub fn chip_at(layout: &Layout, x: f64) -> Option<usize> {
-    for (index, slot) in layout.slots.iter().enumerate() {
-        if x >= slot.x && x < slot.x + slot.width {
-            return Some(index);
-        }
-    }
-    None
+/// Names a menu item to the owner of the menu, who chose the number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MenuId(pub u32);
+
+/// A menu item that can be chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuItem {
+    /// What choosing it reports.
+    pub id: MenuId,
+    /// The text.
+    pub title: String,
+    /// Whether a checkmark is shown before it.
+    pub checked: bool,
+    /// Whether it can be chosen; a disabled item is greyed out.
+    pub enabled: bool,
 }
 
-/// Where a point `x` points from the left edge of a button `button_width` wide falls in
-/// a drawing `image_width` wide that the button centers.
-#[must_use]
-pub fn image_x(x: f64, button_width: f64, image_width: f64) -> f64 {
-    x - (button_width - image_width) / 2.0
+/// One line of the menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEntry {
+    /// An item that can be chosen.
+    Item(MenuItem),
+    /// A greyed-out line of text that cannot be chosen.
+    Label(String),
+    /// A thin line between groups.
+    Separator,
 }
 
-/// An item in the system menu bar. Main thread only; the item leaves the bar when this
-/// is dropped.
+/// The tag a menu item carries for an ID. Tags are `NSInteger`s, which hold every
+/// `u32` on the 64-bit Macs `AppKit` runs on.
+fn tag_of(id: MenuId) -> isize {
+    isize::try_from(id.0).unwrap_or(isize::MAX)
+}
+
+/// The ID behind a tag; `None` for a tag no ID makes.
+fn id_of(tag: isize) -> Option<MenuId> {
+    u32::try_from(tag).ok().map(MenuId)
+}
+
+/// An item in the system menu bar. A click anywhere on it opens its menu. Main thread
+/// only; the item leaves the bar when this is dropped.
 pub struct MenuBarItem {
     item: StatusItem,
-    /// Where the chips last shown are, for hit-testing clicks.
-    shown: Rc<RefCell<Layout>>,
 }
 
 impl MenuBarItem {
-    /// Adds an empty item to the menu bar. It is only an indicator until
-    /// [`MenuBarItem::on_click`].
+    /// Adds an empty item with an empty menu to the menu bar.
     ///
     /// # Errors
     ///
@@ -127,28 +141,37 @@ impl MenuBarItem {
         let mtm = appkit::main_thread().ok_or(Error::NotMainThread)?;
         Ok(Self {
             item: StatusItem::new(mtm),
-            shown: Rc::new(RefCell::new(layout(&[], None))),
         })
     }
 
-    /// Calls `handler` on the main thread with the index of the chip that a left click
-    /// hit, an index into the `chips` last given to [`MenuBarItem::show`]. A click in
-    /// a gap, on the note, or beside the drawing calls nothing. The handler may call
+    /// Calls `handler` on the main thread with the ID of each menu item the user
+    /// chooses. The handler may call [`MenuBarItem::set_menu`] and
     /// [`MenuBarItem::show`]. A second call replaces the handler.
-    ///
-    /// Returns whether clicks are reported; when not, the item still shows its chips.
-    pub fn on_click(&mut self, handler: impl Fn(usize) + 'static) -> bool {
-        let shown = Rc::clone(&self.shown);
-        self.item.set_click_handler(move |click: ButtonClick| {
-            // The borrow ends before the handler runs, which may show new chips.
-            let hit = {
-                let layout = shown.borrow();
-                chip_at(&layout, image_x(click.x, click.width, layout.width))
-            };
-            if let Some(index) = hit {
-                handler(index);
+    pub fn on_select(&mut self, handler: impl Fn(MenuId) + 'static) {
+        self.item.set_menu_handler(move |tag| {
+            if let Some(id) = id_of(tag) {
+                handler(id);
             }
-        })
+        });
+    }
+
+    /// Replaces the menu's lines, in order. A menu that is open shows the new lines at
+    /// once.
+    pub fn set_menu(&mut self, entries: &[MenuEntry]) {
+        let mut lines = Vec::with_capacity(entries.len());
+        for entry in entries {
+            lines.push(match entry {
+                MenuEntry::Item(item) => MenuLine::Item {
+                    title: &item.title,
+                    tag: tag_of(item.id),
+                    checked: item.checked,
+                    enabled: item.enabled,
+                },
+                MenuEntry::Label(title) => MenuLine::Label(title),
+                MenuEntry::Separator => MenuLine::Separator,
+            });
+        }
+        self.item.set_menu(&lines);
     }
 
     /// Replaces what the item shows: the chips in order, then an optional dimmed note.
@@ -156,7 +179,6 @@ impl MenuBarItem {
     pub fn show(&mut self, chips: &[Chip], note: Option<&str>) {
         let (layout, strokes) = strokes(chips, note);
         self.item.set_drawing(layout.width, HEIGHT, strokes);
-        *self.shown.borrow_mut() = layout;
     }
 }
 
@@ -250,72 +272,17 @@ mod tests {
         assert!((layout.width - 55.0).abs() < f64::EPSILON);
     }
 
-    fn two_chips_and_a_note() -> Layout {
-        // Slots [0, 12) and [15, 35), the note from 41.
-        layout(
-            &[(8.0, ChipStyle::Plain), (10.0, ChipStyle::Filled)],
-            Some(20.0),
-        )
+    #[test]
+    fn a_menu_id_survives_its_tag() {
+        for id in [0, 1, 7, u32::MAX] {
+            assert_eq!(id_of(tag_of(MenuId(id))), Some(MenuId(id)));
+        }
     }
 
     #[test]
-    fn a_click_inside_a_slot_hits_its_chip() {
-        let layout = two_chips_and_a_note();
-        assert_eq!(chip_at(&layout, 0.0), Some(0));
-        assert_eq!(chip_at(&layout, 11.9), Some(0));
-        assert_eq!(chip_at(&layout, 15.0), Some(1));
-        assert_eq!(chip_at(&layout, 34.5), Some(1));
-    }
-
-    #[test]
-    fn a_click_in_a_gap_hits_nothing() {
-        let layout = two_chips_and_a_note();
-        assert_eq!(chip_at(&layout, 12.0), None);
-        assert_eq!(chip_at(&layout, 14.9), None);
-        assert_eq!(chip_at(&layout, 35.0), None);
-    }
-
-    #[test]
-    fn a_click_on_the_note_hits_nothing() {
-        let layout = two_chips_and_a_note();
-        assert_eq!(chip_at(&layout, 41.0), None);
-        assert_eq!(chip_at(&layout, 60.0), None);
-    }
-
-    #[test]
-    fn a_click_outside_the_drawing_hits_nothing() {
-        let layout = two_chips_and_a_note();
-        assert_eq!(chip_at(&layout, -0.1), None);
-        assert_eq!(chip_at(&layout, 1000.0), None);
-        assert_eq!(chip_at(&layout, f64::NAN), None);
-        assert_eq!(chip_at(&super::layout(&[], None), 0.0), None);
-    }
-
-    #[test]
-    fn a_drawing_centered_in_a_wider_button_is_offset() {
-        // A 40 point drawing in a 50 point button starts 5 points in.
-        assert!((image_x(5.0, 50.0, 40.0)).abs() < f64::EPSILON);
-        assert!((image_x(20.0, 50.0, 40.0) - 15.0).abs() < f64::EPSILON);
-        assert!(image_x(2.0, 50.0, 40.0) < 0.0);
-        assert!((image_x(7.5, 40.0, 40.0) - 7.5).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn a_click_through_a_wide_button_hits_the_chip_under_it() {
-        let layout = two_chips_and_a_note();
-        let button = layout.width + 8.0;
-        assert_eq!(
-            chip_at(&layout, image_x(4.0 + 1.0, button, layout.width)),
-            Some(0)
-        );
-        assert_eq!(
-            chip_at(&layout, image_x(4.0 + 20.0, button, layout.width)),
-            Some(1)
-        );
-        assert_eq!(
-            chip_at(&layout, image_x(4.0 + 13.0, button, layout.width)),
-            None
-        );
+    fn a_tag_no_id_makes_is_ignored() {
+        assert_eq!(id_of(-1), None);
+        assert_eq!(id_of(isize::MAX), None);
     }
 
     #[test]

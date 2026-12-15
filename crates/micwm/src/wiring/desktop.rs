@@ -4,57 +4,47 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use micwm_core::{Command, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::{Backend, Chip, ChipStyle, FailureRecord, MenuBarItem};
 
-use crate::log;
-use crate::queue::{DaemonInput, DaemonSender};
+use super::menu::{Menu, MenuContext};
 use crate::seams::{Desktop, DesktopStatus, Indicator, PlatformFailure, SweepReason, Swept};
 
-/// The command a click on the chip at `index` stands for: showing that workspace.
-/// `names` are the workspaces of the indicator last shown, in chip order. `None` for
-/// an index that indicator did not have.
-#[must_use]
-pub fn click_command(names: &[String], index: usize) -> Option<Command> {
-    names
-        .get(index)
-        .map(|name| Command::Workspace(name.clone()))
-}
-
-/// The menu bar item that shows the workspaces in use and switches to the one
-/// clicked. Main thread only.
-pub struct WorkspaceMenu {
+/// The menu bar item: it shows the workspaces in use, and a click opens its menu
+/// ([`Menu`]). Main thread only.
+pub struct StatusMenu {
     item: MenuBarItem,
-    /// The workspace of each chip last shown. The click handler reads it; both run on
-    /// the main thread, never at the same time.
-    names: Rc<RefCell<Vec<String>>>,
+    /// The menu last shown. The select handler reads it; both run on the main thread,
+    /// never at the same time.
+    menu: Rc<RefCell<Menu>>,
+    context: Rc<MenuContext>,
 }
 
-impl WorkspaceMenu {
-    /// Makes the item's chips clickable: a click queues `workspace <name>` for the
-    /// daemon. Clicking the visible workspace changes nothing.
-    pub fn new(mut item: MenuBarItem, daemon: DaemonSender) -> Self {
-        let names = Rc::new(RefCell::new(Vec::new()));
-        let shown = Rc::clone(&names);
-        let reported = item.on_click(move |index| {
-            let Some(command) = click_command(&shown.borrow(), index) else {
-                return;
-            };
-            if daemon.send(DaemonInput::Command(command)).is_err() {
-                log::debug(|| "menu bar click after the daemon stopped".to_owned());
+impl StatusMenu {
+    /// Makes the item's menu work: each choice is carried out by `context`.
+    pub fn new(mut item: MenuBarItem, context: MenuContext) -> Self {
+        let menu = Rc::new(RefCell::new(Menu::default()));
+        let context = Rc::new(context);
+        let shown = Rc::clone(&menu);
+        let acting = Rc::clone(&context);
+        item.on_select(move |id| {
+            // The borrow ends before the action runs.
+            let action = shown.borrow().action(id).cloned();
+            if let Some(action) = action {
+                acting.perform(action);
             }
         });
-        if !reported {
-            log::warn("the menu bar item cannot report clicks; it only shows workspaces");
+        Self {
+            item,
+            menu,
+            context,
         }
-        Self { item, names }
     }
 
     /// The visible workspace as a filled chip, the others as plain text, the mode as
-    /// a note after them.
+    /// a note after them; the menu to match.
     fn show(&mut self, indicator: &Indicator) {
         let mut chips = Vec::with_capacity(indicator.workspaces.len());
-        let mut names = Vec::with_capacity(indicator.workspaces.len());
         for workspace in &indicator.workspaces {
             let style = if workspace.visible {
                 ChipStyle::Filled
@@ -65,10 +55,11 @@ impl WorkspaceMenu {
                 text: workspace.name.clone(),
                 style,
             });
-            names.push(workspace.name.clone());
         }
-        *self.names.borrow_mut() = names;
         self.item.show(&chips, indicator.mode.as_deref());
+        let menu = Menu::build(indicator, self.context.logs());
+        self.item.set_menu(menu.entries());
+        *self.menu.borrow_mut() = menu;
     }
 }
 
@@ -91,12 +82,12 @@ fn platform_failure(record: &FailureRecord) -> PlatformFailure {
 pub struct MacDesktop {
     backend: Backend,
     /// Where the workspaces in use are shown; `None` when the item could not be made.
-    menu_bar: Option<WorkspaceMenu>,
+    menu_bar: Option<StatusMenu>,
 }
 
 impl MacDesktop {
     /// Wraps a started backend and the menu bar item that shows the workspaces.
-    pub const fn new(backend: Backend, menu_bar: Option<WorkspaceMenu>) -> Self {
+    pub const fn new(backend: Backend, menu_bar: Option<StatusMenu>) -> Self {
         Self { backend, menu_bar }
     }
 }
@@ -178,28 +169,6 @@ mod tests {
     use micwm_macos::AxCall;
 
     use super::*;
-
-    fn names(list: &[&str]) -> Vec<String> {
-        list.iter().map(|name| (*name).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_click_shows_the_workspace_of_its_chip() {
-        let shown = names(&["1", "3", "web"]);
-        let text = |index| click_command(&shown, index).map(|command| command.to_string());
-        assert_eq!(text(0).as_deref(), Some("workspace 1"));
-        assert_eq!(text(2).as_deref(), Some("workspace web"));
-        assert_eq!(text(3), None, "out of range: ignored");
-        assert_eq!(click_command(&[], 0), None);
-    }
-
-    #[test]
-    fn a_workspace_named_back_is_shown_and_not_taken_for_workspace_back() {
-        assert_eq!(
-            click_command(&names(&["back"]), 0),
-            Some(Command::Workspace("back".to_owned()))
-        );
-    }
 
     #[test]
     fn a_failure_record_keeps_its_count_apart() {

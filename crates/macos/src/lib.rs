@@ -104,7 +104,7 @@ pub use crate::error::{Error, HotkeyError, RejectedChord};
 pub use crate::failures::{AxCall, FailureRecord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
 pub use crate::main_loop::{MainLoop, Waker};
-pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem};
+pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem};
 pub use crate::shared::Stats;
 
 /// Whether this process has the Accessibility permission. Never prompts.

@@ -1,0 +1,529 @@
+//! The menu of the menu bar item: what it lists, and what choosing an item does.
+//!
+//! [`Menu::build`] turns an [`Indicator`] into the lines of the menu and keeps, for
+//! each item, the [`MenuAction`] it stands for; the item's [`MenuId`] is the index of
+//! that action. A new item is one more [`MenuAction`], one line in [`Menu::build`], and
+//! one arm in [`MenuContext::perform`].
+
+use std::cell::Cell;
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::thread;
+
+use micwm_ipc::Request;
+use micwm_macos::{MenuEntry, MenuId, MenuItem};
+
+use super::restart::AfterStop;
+use crate::log;
+use crate::queue::{DaemonInput, DaemonSender};
+use crate::seams::Indicator;
+
+/// What a menu item does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuAction {
+    /// `workspace <name>`.
+    Workspace(String),
+    /// Opens the config file in the default editor, after writing the default config
+    /// to it when it does not exist.
+    OpenConfig,
+    /// `micwm reload`.
+    ReloadConfig,
+    /// Opens the log file in Console.
+    ShowLogs,
+    /// Stops the daemon and starts it again.
+    Restart,
+    /// `micwm server stop`.
+    Quit,
+}
+
+/// Whether the log file exists, so "Show Logs" has something to open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Logs {
+    /// It does.
+    Present,
+    /// It does not: the daemon logs to a terminal and never ran in the background.
+    Missing,
+}
+
+/// The longest config error shown in the menu, in characters. The rest is in
+/// `micwm server status` and the log.
+const ERROR_WIDTH: usize = 60;
+
+/// The lines of the menu and the action behind each item.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Menu {
+    entries: Vec<MenuEntry>,
+    actions: Vec<MenuAction>,
+}
+
+impl Menu {
+    /// The menu for an indicator: the version; the workspaces in the indicator's
+    /// order, the visible one checked; the config items, with the error of the last
+    /// load below them; the logs; restart and quit.
+    #[must_use]
+    pub fn build(indicator: &Indicator, logs: Logs) -> Self {
+        let mut menu = Self::default();
+        menu.label(format!("micwm {}", env!("CARGO_PKG_VERSION")));
+        menu.separator();
+        for workspace in &indicator.workspaces {
+            let action = MenuAction::Workspace(workspace.name.clone());
+            menu.push(&workspace.name, action, workspace.visible, true);
+        }
+        menu.separator();
+        menu.push("Open Config", MenuAction::OpenConfig, false, true);
+        menu.push("Reload Config", MenuAction::ReloadConfig, false, true);
+        if let Some(error) = &indicator.config_error {
+            menu.label(error_label(error));
+        }
+        let logs = logs == Logs::Present;
+        menu.push("Show Logs", MenuAction::ShowLogs, false, logs);
+        menu.separator();
+        menu.push("Restart micwm", MenuAction::Restart, false, true);
+        menu.push("Quit micwm", MenuAction::Quit, false, true);
+        menu
+    }
+
+    /// The lines, in order.
+    #[must_use]
+    pub fn entries(&self) -> &[MenuEntry] {
+        &self.entries
+    }
+
+    /// The action of the item with this ID; `None` for an ID this menu did not give.
+    #[must_use]
+    pub fn action(&self, id: MenuId) -> Option<&MenuAction> {
+        self.actions.get(usize::try_from(id.0).ok()?)
+    }
+
+    fn push(&mut self, title: &str, action: MenuAction, checked: bool, enabled: bool) {
+        let Ok(id) = u32::try_from(self.actions.len()) else {
+            return;
+        };
+        self.actions.push(action);
+        self.entries.push(MenuEntry::Item(MenuItem {
+            id: MenuId(id),
+            title: title.to_owned(),
+            checked,
+            enabled,
+        }));
+    }
+
+    fn label(&mut self, text: String) {
+        self.entries.push(MenuEntry::Label(text));
+    }
+
+    /// A separator, unless it would follow another one.
+    fn separator(&mut self) {
+        if let Some(MenuEntry::Item(_) | MenuEntry::Label(_)) = self.entries.last() {
+            self.entries.push(MenuEntry::Separator);
+        }
+    }
+}
+
+/// The menu line for a config error: its first line, shortened to [`ERROR_WIDTH`].
+#[must_use]
+pub fn error_label(error: &str) -> String {
+    let first = error.lines().next().unwrap_or_default();
+    let mut label = String::from("Config error: ");
+    for (taken, character) in first.chars().enumerate() {
+        if taken == ERROR_WIDTH {
+            label.push('…');
+            break;
+        }
+        label.push(character);
+    }
+    label
+}
+
+/// What the menu items act on.
+pub struct MenuContext {
+    /// Where workspace switches, reloads, and stops go.
+    pub daemon: DaemonSender,
+    /// The config file the daemon loads.
+    pub config: PathBuf,
+    /// The log file a daemon in the background writes.
+    pub log: PathBuf,
+    /// Set to [`AfterStop::Restart`] by "Restart micwm".
+    pub after_stop: Rc<Cell<AfterStop>>,
+}
+
+impl MenuContext {
+    /// Whether the log file exists now.
+    #[must_use]
+    pub fn logs(&self) -> Logs {
+        if self.log.is_file() {
+            Logs::Present
+        } else {
+            Logs::Missing
+        }
+    }
+
+    /// Carries out an action. Whatever changes the model goes to the daemon's queue;
+    /// opening files happens on a helper thread, so the main thread never waits.
+    pub fn perform(&self, action: MenuAction) {
+        let sent = match action {
+            MenuAction::Workspace(name) => self
+                .daemon
+                .send(DaemonInput::Command(micwm_core::Command::Workspace(name))),
+            MenuAction::ReloadConfig => {
+                // The daemon logs a failure and shows it in the menu; no one waits
+                // for the answer.
+                let (reply, _answer) = mpsc::channel();
+                let request = Request::Reload;
+                self.daemon.send(DaemonInput::Request { request, reply })
+            }
+            MenuAction::Restart => {
+                self.after_stop.set(AfterStop::Restart);
+                self.daemon.shutdown()
+            }
+            MenuAction::Quit => self.daemon.shutdown(),
+            MenuAction::OpenConfig => {
+                self.open_config();
+                Ok(())
+            }
+            MenuAction::ShowLogs => {
+                open_in_background(show_logs_args(&self.log));
+                Ok(())
+            }
+        };
+        if sent.is_err() {
+            log::debug(|| "menu choice after the daemon stopped".to_owned());
+        }
+    }
+
+    fn open_config(&self) {
+        match ensure_config(&self.config) {
+            Ok(Created::Written) => log::info(&format!(
+                "wrote the default config to {}",
+                self.config.display()
+            )),
+            Ok(Created::Existing) => {}
+            Err(error) => {
+                log::warn(&format!("cannot create {}: {error}", self.config.display()));
+                return;
+            }
+        }
+        open_in_background(open_config_args(&self.config));
+    }
+}
+
+/// Whether [`ensure_config`] had to write the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Created {
+    /// It was there.
+    Existing,
+    /// It was missing and now holds the default config.
+    Written,
+}
+
+/// Makes sure the config file exists: writes [`micwm_config::DEFAULT_INIT_LUA`] to it,
+/// and creates its directory, when it does not. An existing file is never touched.
+///
+/// # Errors
+///
+/// When the directory or the file cannot be created or written.
+pub fn ensure_config(path: &Path) -> io::Result<Created> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return Ok(Created::Existing);
+        }
+        Err(error) => return Err(error),
+    };
+    file.write_all(micwm_config::DEFAULT_INIT_LUA.as_bytes())?;
+    Ok(Created::Written)
+}
+
+/// The `open` calls that open the config file, tried in order: with the app chosen
+/// for `.lua` files, then with the default text editor when no app is.
+#[must_use]
+pub fn open_config_args(config: &Path) -> Vec<Vec<OsString>> {
+    vec![
+        vec![config.as_os_str().to_owned()],
+        vec![OsString::from("-t"), config.as_os_str().to_owned()],
+    ]
+}
+
+/// The `open` call that shows the log file in Console.
+#[must_use]
+pub fn show_logs_args(log: &Path) -> Vec<Vec<OsString>> {
+    vec![vec![
+        OsString::from("-a"),
+        OsString::from("Console"),
+        log.as_os_str().to_owned(),
+    ]]
+}
+
+/// Runs `/usr/bin/open` with each argument list in turn until one succeeds, on a
+/// helper thread. Logs the last error when none does.
+fn open_in_background(attempts: Vec<Vec<OsString>>) {
+    let spawned = thread::Builder::new()
+        .name("micwm-open".to_owned())
+        .spawn(move || {
+            let mut last = String::new();
+            for args in &attempts {
+                match run_open(args) {
+                    Ok(()) => return,
+                    Err(error) => last = error,
+                }
+            }
+            log::warn(&last);
+        });
+    if let Err(error) = spawned {
+        log::warn(&format!("cannot start a thread to run open: {error}"));
+    }
+}
+
+fn run_open(args: &[OsString]) -> Result<(), String> {
+    let shown = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let output = Command::new("/usr/bin/open")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run open {shown}: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(format!("open {shown} failed: {}", stderr.trim()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::seams::IndicatorWorkspace;
+    use crate::testing::TempDir;
+
+    fn indicator(names: &[(&str, bool)]) -> Indicator {
+        let mut workspaces = Vec::new();
+        for (name, visible) in names {
+            workspaces.push(IndicatorWorkspace {
+                name: (*name).to_owned(),
+                visible: *visible,
+            });
+        }
+        Indicator {
+            workspaces,
+            mode: None,
+            config_error: None,
+        }
+    }
+
+    /// The menu as text: `-` a separator, `~` a label, `*` a checked item, `x` a
+    /// disabled one.
+    fn text(menu: &Menu) -> Vec<String> {
+        let mut lines = Vec::new();
+        for entry in menu.entries() {
+            lines.push(match entry {
+                MenuEntry::Separator => "-".to_owned(),
+                MenuEntry::Label(text) => format!("~{text}"),
+                MenuEntry::Item(item) => {
+                    let mark = match (item.checked, item.enabled) {
+                        (true, _) => "*",
+                        (false, false) => "x",
+                        (false, true) => "",
+                    };
+                    format!("{mark}{}", item.title)
+                }
+            });
+        }
+        lines
+    }
+
+    fn version() -> String {
+        format!("~micwm {}", env!("CARGO_PKG_VERSION"))
+    }
+
+    #[test]
+    fn the_workspaces_come_first_in_order_with_the_visible_one_checked() {
+        let menu = Menu::build(
+            &indicator(&[("1", false), ("2", true), ("C", false)]),
+            Logs::Present,
+        );
+        let expected = [
+            &version(),
+            "-",
+            "1",
+            "*2",
+            "C",
+            "-",
+            "Open Config",
+            "Reload Config",
+            "Show Logs",
+            "-",
+            "Restart micwm",
+            "Quit micwm",
+        ];
+        assert_eq!(text(&menu), expected);
+    }
+
+    #[test]
+    fn without_workspaces_no_two_separators_meet() {
+        let menu = Menu::build(&Indicator::default(), Logs::Present);
+        assert_eq!(
+            text(&menu)[..3],
+            [version(), "-".to_owned(), "Open Config".to_owned()]
+        );
+    }
+
+    #[test]
+    fn show_logs_is_disabled_without_a_log_file() {
+        let menu = Menu::build(&indicator(&[("1", true)]), Logs::Missing);
+        assert!(text(&menu).contains(&"xShow Logs".to_owned()));
+    }
+
+    #[test]
+    fn a_config_error_shows_below_reload() {
+        let mut shown = indicator(&[("1", true)]);
+        shown.config_error = Some("init.lua:2: unknown command `clsoe`".to_owned());
+        let lines = text(&Menu::build(&shown, Logs::Present));
+        let reload = lines
+            .iter()
+            .position(|line| line == "Reload Config")
+            .unwrap();
+        assert_eq!(
+            lines[reload + 1],
+            "~Config error: init.lua:2: unknown command `clsoe`"
+        );
+    }
+
+    #[test]
+    fn each_item_maps_to_its_action() {
+        let menu = Menu::build(&indicator(&[("1", true), ("back", false)]), Logs::Present);
+        let mut actions = Vec::new();
+        for entry in menu.entries() {
+            if let MenuEntry::Item(item) = entry {
+                actions.push(menu.action(item.id).cloned().unwrap());
+            }
+        }
+        assert_eq!(
+            actions,
+            vec![
+                MenuAction::Workspace("1".to_owned()),
+                // A workspace named `back` is that workspace, not the previous one.
+                MenuAction::Workspace("back".to_owned()),
+                MenuAction::OpenConfig,
+                MenuAction::ReloadConfig,
+                MenuAction::ShowLogs,
+                MenuAction::Restart,
+                MenuAction::Quit,
+            ]
+        );
+    }
+
+    #[test]
+    fn an_id_the_menu_did_not_give_has_no_action() {
+        let menu = Menu::build(&Indicator::default(), Logs::Present);
+        assert_eq!(menu.action(MenuId(100)), None);
+        assert_eq!(menu.action(MenuId(u32::MAX)), None);
+    }
+
+    #[test]
+    fn a_long_error_is_cut_to_its_first_line_and_a_width() {
+        assert_eq!(error_label("a\nb"), "Config error: a");
+        let long = "x".repeat(ERROR_WIDTH + 5);
+        let label = error_label(&long);
+        assert_eq!(label, format!("Config error: {}…", "x".repeat(ERROR_WIDTH)));
+        let exact = "é".repeat(ERROR_WIDTH);
+        assert_eq!(error_label(&exact), format!("Config error: {exact}"));
+    }
+
+    #[test]
+    fn a_missing_config_is_written_with_its_directory_and_an_existing_one_kept() {
+        let dir = TempDir::new();
+        let path = dir.path().join("micwm").join("init.lua");
+        assert_eq!(ensure_config(&path).unwrap(), Created::Written);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            micwm_config::DEFAULT_INIT_LUA
+        );
+        fs::write(&path, "-- mine\n").unwrap();
+        assert_eq!(ensure_config(&path).unwrap(), Created::Existing);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "-- mine\n");
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_created_is_an_error() {
+        let dir = TempDir::new();
+        let blocker = dir.path().join("file");
+        fs::write(&blocker, "").unwrap();
+        // The directory would have to be a file that exists.
+        assert!(ensure_config(&blocker.join("init.lua")).is_err());
+    }
+
+    #[test]
+    fn open_falls_back_to_the_text_editor_and_logs_go_to_console() {
+        let config = Path::new("/c/init.lua");
+        let tries = open_config_args(config);
+        assert_eq!(tries[0], vec![OsString::from("/c/init.lua")]);
+        assert_eq!(
+            tries[1],
+            vec![OsString::from("-t"), OsString::from("/c/init.lua")]
+        );
+        let logs = show_logs_args(Path::new("/l/micwm.log"));
+        assert_eq!(
+            logs,
+            vec![vec![
+                OsString::from("-a"),
+                OsString::from("Console"),
+                OsString::from("/l/micwm.log"),
+            ]]
+        );
+    }
+
+    #[test]
+    fn a_menu_choice_reaches_the_daemon_queue() {
+        let (daemon, inputs) = crate::queue::queue();
+        let after_stop = Rc::new(Cell::new(AfterStop::Exit));
+        let context = MenuContext {
+            daemon,
+            config: PathBuf::from("/none/init.lua"),
+            log: PathBuf::from("/none/micwm.log"),
+            after_stop: Rc::clone(&after_stop),
+        };
+        assert_eq!(context.logs(), Logs::Missing);
+        context.perform(MenuAction::Workspace("3".to_owned()));
+        context.perform(MenuAction::ReloadConfig);
+        context.perform(MenuAction::Quit);
+        assert_eq!(after_stop.get(), AfterStop::Exit, "quit is no restart");
+        context.perform(MenuAction::Restart);
+        assert_eq!(after_stop.get(), AfterStop::Restart);
+        let got: Vec<String> = inputs
+            .try_iter()
+            .map(|input| format!("{input:?}"))
+            .collect();
+        assert_eq!(got.len(), 4);
+        assert_eq!(got[0], "Command(Workspace(\"3\"))");
+        assert!(
+            got[1].starts_with("Request { request: Reload"),
+            "{}",
+            got[1]
+        );
+        assert_eq!(got[2..], ["Shutdown", "Shutdown"]);
+    }
+
+    #[test]
+    fn a_choice_after_the_daemon_stopped_is_dropped() {
+        let (daemon, inputs) = crate::queue::queue();
+        drop(inputs);
+        let context = MenuContext {
+            daemon,
+            config: PathBuf::from("/none/init.lua"),
+            log: PathBuf::from("/none/micwm.log"),
+            after_stop: Rc::new(Cell::new(AfterStop::Exit)),
+        };
+        context.perform(MenuAction::Quit);
+    }
+}

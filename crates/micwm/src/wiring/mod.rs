@@ -44,13 +44,20 @@
 //! `stop`, SIGINT, and SIGTERM all end in the daemon's shutdown: parked windows are
 //! written back, the backend is flushed, hotkeys are released, the socket and the
 //! state file are removed. Then the run loop is stopped and `server run` returns.
+//! "Restart micwm" in the menu bar takes the same way out and then starts the daemon
+//! again ([`restart`]).
 
 mod config;
 mod debug;
 mod desktop;
 mod hotkeys;
+mod menu;
+mod restart;
 mod start;
 
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
@@ -58,8 +65,10 @@ use anyhow::Context;
 use micwm_macos::{Backend, MainLoop, MenuBarItem, Waker};
 
 use self::config::FileConfig;
-use self::desktop::{MacDesktop, WorkspaceMenu};
+use self::desktop::{MacDesktop, StatusMenu};
 use self::hotkeys::{CarbonSink, Disabled};
+use self::menu::MenuContext;
+use self::restart::AfterStop;
 use crate::cli::Seams;
 use crate::cli::args::{HotkeyMode, RunOptions, Verbosity, Writes};
 use crate::daemon::Flow;
@@ -203,8 +212,17 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     let backend = Backend::start(platform_inputs, waker).context("starting the backend")?;
     report_permission(backend.trusted(), options.writes);
     let hotkeys = hotkey_sink(options, &sender);
+    let after_stop = Rc::new(Cell::new(AfterStop::Exit));
     let menu_bar = match MenuBarItem::new() {
-        Ok(item) => Some(WorkspaceMenu::new(item, sender.clone())),
+        Ok(item) => Some(StatusMenu::new(
+            item,
+            MenuContext {
+                daemon: sender.clone(),
+                config: config.path().to_owned(),
+                log: start::log_file(std::env::var_os("HOME").map(PathBuf::from).as_deref()),
+                after_stop: Rc::clone(&after_stop),
+            },
+        )),
         Err(error) => {
             log::warn(&format!("no menu bar item: {error}"));
             None
@@ -233,5 +251,8 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         ),
     }
     log::info("stopped");
-    Ok(())
+    match after_stop.get() {
+        AfterStop::Exit => Ok(()),
+        AfterStop::Restart => restart::restart(),
+    }
 }
