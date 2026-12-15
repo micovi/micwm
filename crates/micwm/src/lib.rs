@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod dry_run;
 pub mod layout_file;
 mod log;
+pub mod onboarding;
 pub mod queue;
 pub mod seams;
 pub mod server;

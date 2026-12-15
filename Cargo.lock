@@ -282,6 +282,7 @@ dependencies = [
  "micwm-core",
  "micwm-ipc",
  "micwm-macos",
+ "proptest",
  "serde",
  "serde_json",
 ]
