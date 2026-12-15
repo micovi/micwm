@@ -97,7 +97,8 @@ micwm server stop
 ```
 
 Check that the frames it would set look sensible for your screen. A dry run keeps its
-own state file (`state.json.dry-run`) and never asks for the permission.
+own state and layout files (`state.json.dry-run`, `layout.json.dry-run`) and never
+asks for the permission.
 
 ### c. Run it for real, in a terminal
 
@@ -110,7 +111,7 @@ Keep the terminal visible. Ctrl-C puts every parked window back and exits.
 
 Once it works, `open dist/micwm.app` starts the daemon without a terminal (the app has
 no Dock icon and no window; stop it with `micwm server stop`). The app needs its own
-Accessibility grant.
+Accessibility grant. To start it at every login, see [Autostart](#autostart).
 
 ### d. Default keys
 
@@ -120,6 +121,7 @@ Accessibility grant.
 | `alt-shift-h` `j` `k` `l` | `move left` / `down` / `up` / `right` |
 | `alt-1` ... `alt-9` | `workspace 1` ... `workspace 9` |
 | `alt-shift-1` ... `alt-shift-9` | `move-to-workspace 1` ... `9` |
+| `alt-tab` | `workspace back` (the workspace shown before; again to return) |
 | `alt-f` | `zoom` (show the focused window alone; ends when focus moves) |
 | `alt-shift-space` | `float` (take the window out of, or back into, the layout) |
 | `alt-r` | `mode resize` |
@@ -128,6 +130,13 @@ Accessibility grant.
 
 While micwm runs, these chords do not reach other apps. In resize mode that includes
 the plain keys `h`, `j`, `k`, `l`, and `escape`, until you press `escape`.
+
+`alt-tab` does not touch macOS's own app switcher, which is `cmd-tab`. Some apps use
+`alt-tab` themselves (terminals that send it to the shell, editors, remote desktop
+clients); while micwm runs they no longer get it. Rebind it in `init.lua` if that is in
+the way. These are the built-in defaults: if you already have your own
+`~/.config/micwm/init.lua`, it gets `alt-tab` only once you add
+`m.bind("alt-tab", "workspace back")` to it.
 
 ### e. Command line
 
@@ -138,7 +147,9 @@ micwm focus left
 micwm move right
 micwm resize left 5
 micwm workspace web                 # workspaces are created on first use
-micwm move-to-workspace web
+micwm workspace back                # the workspace shown before; again to return
+micwm move-to-workspace web         # send the focused window, stay here
+micwm move-to-workspace web --follow    # send it and go along
 micwm focus finder                  # by app name, window:<id>, #<position>, focused
 micwm close
 
@@ -150,6 +161,7 @@ micwm events                        # one line per event until Ctrl-C
 micwm events --json
 
 micwm server status                 # permission, config errors, hotkeys, AX errors
+micwm server status -v              # also lists the recent failed AX calls
 micwm sync                          # read the screen and all windows again
 micwm reload                        # load init.lua again
 micwm server stop
@@ -172,7 +184,8 @@ get them back:
    parked window is saved in `~/.local/state/micwm/state.json` each time it changes.
    Start the daemon again (`micwm server run --no-hotkeys`); it writes those frames
    back before it does anything else, and tries again after its first window scan.
-   Then stop it.
+   It then restores the saved layout (see [Workspaces](#workspaces)), which parks the
+   windows of hidden workspaces again; `micwm server stop` puts everything on screen.
 3. If that does not help: the window is still listed in Mission Control and in the
    app's Window menu. Window > Move & Resize > Fill (or Window > Zoom) brings it back.
 
@@ -210,12 +223,14 @@ Environment variables, honoured by the daemon and the client:
 
 | Variable | Replaces |
 |---|---|
-| `MICWM_SOCKET` | `$TMPDIR/micwm-<uid>.sock` |
-| `MICWM_STATE` | `~/.local/state/micwm/state.json` |
+| `MICWM_SOCKET` | `micwm-<uid>.sock` in the per-user temp dir (`getconf DARWIN_USER_TEMP_DIR`, the `$TMPDIR` of a login shell) |
+| `MICWM_STATE` | `~/.local/state/micwm/state.json`; `layout.json` goes in the same directory |
 | `MICWM_CONFIG` | `~/.config/micwm/init.lua` |
 
 They make a second, separate instance possible, for example a dry run next to nothing
-else: `MICWM_SOCKET=/tmp/m.sock MICWM_STATE=/tmp/m.json micwm server run --dry-run`.
+else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
+--dry-run`. Give each instance a directory of its own: the layout file is always
+`layout.json` next to the state file, whatever the state file is called.
 Two instances that both move windows would fight; do not run two real ones.
 
 ## Workspaces
@@ -239,7 +254,17 @@ While the daemon runs, the menu bar shows the workspaces in use. The visible one
 in a filled pill, the others are dimmed text next to it. A workspace without windows is
 listed only while it is the visible one. Numbers come first, then names in alphabetical
 order. A mode other than the default follows as a dimmed word, for example `resize`.
-The item follows the menu bar's light or dark appearance.
+The item follows the menu bar's light or dark appearance. Click a workspace in it to
+show that workspace.
+
+The arrangement (workspaces, their layouts, which window is where, floating windows,
+which workspace is shown) is saved in `~/.local/state/micwm/layout.json` after each
+change and kept when the daemon stops. The next start restores it: windows that still
+exist return to their workspace and place, and the windows of hidden workspaces are
+parked again. A window is recognized by its window ID, process, and app, so after an
+app restarts its windows count as new and are tiled on the visible workspace, like any
+new window; windows that are gone are dropped. A layout file that cannot be read is
+logged and ignored. Delete it, with the daemon stopped, to start from scratch.
 
 ## Known limits
 
@@ -260,11 +285,62 @@ The item follows the menu bar's light or dark appearance.
   a character). A chord another app already holds is not registered; `micwm server
   status` names it.
 - Native fullscreen and minimized windows leave the layout and return when that ends.
-- After the daemon restarts, windows are matched by process and window ID, but the
-  arrangement and workspaces of the previous run are not restored: every window is
-  tiled again on workspace 1.
+- After a restart only windows with the same window ID, process, and app return to
+  their place (see [Workspaces](#workspaces)); after a reboot or an app restart they
+  are new windows.
+- A click on a workspace named `back` in the menu bar shows it, but `workspace back`
+  typed or bound always means the previous workspace.
 - No bar, no focus border, no animations, no `exec` in bindings.
 - `micwm sync` answers at once; the window list follows within two seconds.
+
+## Autostart
+
+`scripts/install.sh` makes launchd start the daemon at login. It is prepared, not run
+for you: without `--yes` it only prints what it would do.
+
+1. Stop a daemon you started in a terminal (`micwm server stop`). Only one daemon can
+   hold the socket; `install.sh --yes` refuses while another one runs.
+2. Build and sign the app with a real identity, so the Accessibility grant survives
+   rebuilds. List the identities you have, then build with one of them:
+
+   ```sh
+   security find-identity -v -p codesigning
+   MICWM_SIGN_IDENTITY="<name from the list>" scripts/bundle.sh
+   ```
+
+   A self-signed code signing certificate made in Keychain Access is enough.
+3. Look at the plan, then install:
+
+   ```sh
+   scripts/install.sh          # prints the steps and the LaunchAgent, changes nothing
+   scripts/install.sh --yes    # copies the app to ~/Applications/micwm.app,
+                               # writes ~/Library/LaunchAgents/dev.micovi.micwm.plist,
+                               # and loads it with launchctl
+   ```
+
+4. Grant Accessibility to `~/Applications/micwm.app` in System Settings > Privacy &
+   Security > Accessibility (add it with `+` if it is not listed). The grant your
+   terminal has does not carry over. The daemon starts working as soon as the grant is
+   there.
+
+The agent runs `micwm.app/Contents/MacOS/micwm server run` with `RunAtLoad` and
+restarts it only after a crash (`KeepAlive` with `SuccessfulExit` false). It reads
+`~/.config/micwm/init.lua` and `~/.local/state/micwm/` as a shell-started daemon does
+(launchd sets no `XDG_*` variables; if your shell does, the two disagree), and the CLI
+finds its socket in the same per-user temp dir.
+
+```sh
+tail -f ~/Library/Logs/micwm/micwm.log                 # the daemon's log
+micwm server status                                     # is it running?
+micwm server stop                                       # stop until the next login
+launchctl kickstart gui/$(id -u)/dev.micovi.micwm       # start it again now
+scripts/uninstall.sh          # prints the steps, changes nothing
+scripts/uninstall.sh --yes    # unloads the agent and removes the plist; the app,
+                              # config, logs, and layout stay
+```
+
+After rebuilding, run `scripts/install.sh --yes` again to copy the new app; with the
+same signing identity the grant stays.
 
 ## Not yet verified
 
@@ -284,6 +360,12 @@ real windows:
 - Native tabs, native fullscreen, minimized and hidden apps.
 - Putting windows back at quit and waiting for the apps (`flush`).
 - `micwm.app` started with `open` (it runs the daemon when started without arguments).
+- The LaunchAgent: `scripts/install.sh --yes` has never been run, and neither the
+  Accessibility grant of a launchd-started app nor `AssociatedBundleIdentifiers` in
+  System Settings > Login Items has been checked.
+- Restoring a saved layout with real windows: whether window IDs are stable across a
+  daemon restart (they should be, while the app runs), and clicks on the menu bar
+  item.
 - Focus reports that arrive late. The model ignores a report that repeats the last
   one (macOS keeps the focus on a parked window while an empty workspace is shown)
   and the first report after its own focus request when it names another window. Two
@@ -314,21 +396,26 @@ look at `micwm server status` (`ax errors`, `hotkeys`) and the log.
    `alt-1`: they come back to the same frames. Check
    `cat ~/.local/state/micwm/state.json` while on workspace 2, then Ctrl-C there: the
    windows return and the file is gone.
-5. **Crash recovery.** On workspace 2 run `kill -9 <pid>`. Windows stay parked. Start
-   the daemon again: they return.
-6. **Native tabs.** In Finder or Terminal open a second tab (`cmd-t`), switch tabs,
+5. **Crash recovery.** On workspace 2 run `kill -9 <pid>`. The windows of workspace 1
+   stay parked. Start the daemon again: they are written back on screen, then parked
+   again, because the saved layout has workspace 2 on screen; `alt-1` shows them.
+   `micwm server stop` puts them all on screen.
+6. **Layout across a restart.** Spread windows over workspaces 1 and 2, `micwm server
+   stop`, start again: the same windows are on the same workspaces, in the same
+   places. Close one window while stopped: its split is gone after the start.
+7. **Native tabs.** In Finder or Terminal open a second tab (`cmd-t`), switch tabs,
    drag a tab out into its own window. Expected: one tile per visible window, no tile
    for a background tab.
-7. **Native fullscreen.** Put a window into fullscreen (green button) and back. It
+8. **Native fullscreen.** Put a window into fullscreen (green button) and back. It
    leaves the layout, the others fill the space, and it returns to the layout after.
-8. **Focus commands.** `alt-h/j/k/l` between three windows of different apps; the
+9. **Focus commands.** `alt-h/j/k/l` between three windows of different apps; the
    right window is raised and takes keyboard input. `micwm focus finder`.
-9. **Lock and unlock.** Lock the screen (`ctrl-cmd-q`), unlock. No window was dropped
-   (`micwm ls` before and after), and the layout is unchanged.
-10. **A hung app.** `kill -STOP <pid of an app>`, then `alt-2` and `alt-1`. Other
+10. **Lock and unlock.** Lock the screen (`ctrl-cmd-q`), unlock. No window was dropped
+    (`micwm ls` before and after), and the layout is unchanged.
+11. **A hung app.** `kill -STOP <pid of an app>`, then `alt-2` and `alt-1`. Other
     windows move at once; `ax errors` counts timeouts; nothing is removed from
     `micwm ls`. `kill -CONT <pid>`, then `micwm sync`: the window is placed again.
-11. **Dock show and hide.** Toggle Dock hiding (`alt-cmd-d`). The layout takes the new
+12. **Dock show and hide.** Toggle Dock hiding (`alt-cmd-d`). The layout takes the new
     usable area; if not, `micwm sync` does it.
 
 When a window is classified wrongly, send the output of
