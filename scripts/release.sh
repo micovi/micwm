@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Builds, signs, notarizes, and packages micwm.app for a release.
 #
-# Writes dist/micwm-<version>-arm64.zip, its .sha256, and dist/micwm.rb, the
-# Homebrew cask for that zip.
+# Writes dist/micwm-<version>-arm64.zip and its .sha256, dist/micwm.rb (the
+# Homebrew cask for that zip), and dist/micwm-<version>-arm64.dmg and its .sha256,
+# the signed and notarized disk image people download by hand.
 #
 # Needs:
 #   MICWM_SIGN_IDENTITY  a Developer ID Application identity in the keychain
 #   NOTARY_KEY           path to an App Store Connect API key (.p8)
 #   NOTARY_KEY_ID        that key's ID
 #   NOTARY_ISSUER_ID     the issuer ID of the App Store Connect team
+#   uv                   scripts/dmg.sh runs dmgbuild through uvx
 # With MICWM_SKIP_NOTARIZE=1 it signs and packages without notarizing, to try the
 # script without Apple's service.
 set -euo pipefail
@@ -51,11 +53,32 @@ if [[ "${MICWM_SKIP_NOTARIZE:-}" != 1 ]]; then
 	spctl --assess --type execute --verbose "$app"
 fi
 
+# Writes <file>.sha256 in the format `shasum -c` reads and prints the digest.
+checksum() {
+	local sum
+	sum="$(shasum -a 256 "$1" | cut -d ' ' -f 1)"
+	echo "$sum  $(basename "$1")" >"$1.sha256"
+	echo "$sum"
+}
+
 # Zip again so the archive holds the stapled ticket.
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
-sha="$(shasum -a 256 "$zip" | cut -d ' ' -f 1)"
-echo "$sha  $(basename "$zip")" >"$zip.sha256"
+sha="$(checksum "$zip")"
+
+# The disk image holds the stapled app; it is signed by dmg.sh and gets its own
+# ticket, so Gatekeeper accepts it offline too.
+dmg="dist/micwm-${version}-arm64.dmg"
+scripts/dmg.sh
+if [[ "${MICWM_SKIP_NOTARIZE:-}" != 1 ]]; then
+	xcrun notarytool submit "$dmg" \
+		--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+		--wait --timeout 30m
+	xcrun stapler staple "$dmg"
+	xcrun stapler validate "$dmg"
+	spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+fi
+dmg_sha="$(checksum "$dmg")"
 
 cat >dist/micwm.rb <<CASK
 cask "micwm" do
@@ -80,3 +103,4 @@ end
 CASK
 
 echo "Packaged $zip ($sha)"
+echo "Packaged $dmg ($dmg_sha)"

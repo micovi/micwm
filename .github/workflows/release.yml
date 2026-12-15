@@ -41,6 +41,12 @@ jobs:
 
       - run: cargo test --workspace
 
+      # scripts/dmg.sh runs the pinned dmgbuild through uvx.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: false
+
       - name: Import the signing certificate
         env:
           CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -61,7 +67,7 @@ jobs:
           security list-keychains -d user -s "$keychain" "${existing[@]}"
           rm -f "$RUNNER_TEMP/cert.p12"
 
-      - name: Build, sign, notarize
+      - name: Build, sign, notarize, package
         env:
           MICWM_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
@@ -80,7 +86,8 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "micwm $TAG" \
             --generate-notes --verify-tag \
-            dist/micwm-*-arm64.zip dist/micwm-*-arm64.zip.sha256
+            dist/micwm-*-arm64.zip dist/micwm-*-arm64.zip.sha256 \
+            dist/micwm-*-arm64.dmg dist/micwm-*-arm64.dmg.sha256
 
       - name: Update the Homebrew cask
         # Homebrew downloads the zip without credentials, so the cask only works once
