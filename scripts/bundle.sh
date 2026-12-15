@@ -27,8 +27,9 @@ staging="$root/dist/.micwm.app.staging"
 if [[ -e "$staging" ]]; then
 	find "$staging" -depth -delete
 fi
-mkdir -p "$staging/Contents/MacOS"
+mkdir -p "$staging/Contents/MacOS" "$staging/Contents/Resources"
 cp "$root/target/release/micwm" "$staging/Contents/MacOS/micwm"
+cp "$root/assets/icon/micwm.icns" "$staging/Contents/Resources/micwm.icns"
 
 cat >"$staging/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +39,8 @@ cat >"$staging/Contents/Info.plist" <<PLIST
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
+	<string>micwm</string>
+	<key>CFBundleIconFile</key>
 	<string>micwm</string>
 	<key>CFBundleIdentifier</key>
 	<string>${BUNDLE_ID}</string>
