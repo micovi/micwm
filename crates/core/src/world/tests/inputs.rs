@@ -448,6 +448,34 @@ fn sweep_adds_removes_and_corrects() {
 }
 
 #[test]
+fn a_startup_sweep_writes_each_window_once_with_its_final_frame() {
+    let mut world = world();
+    let mut infos = Vec::new();
+    for n in 1..=5 {
+        infos.push(info(n, &format!("com.example.app{n}"), WindowKind::Tiled));
+    }
+    infos.push(info(6, "com.example.app6", WindowKind::Floating));
+    let effects = world.apply(Input::Sweep(infos)).unwrap();
+    let frames = set_frames(&effects);
+    let mut written: Vec<u32> = frames.iter().map(|(window, _)| *window).collect();
+    written.sort_unstable();
+    written.dedup();
+    assert_eq!(written.len(), frames.len(), "a window was written twice");
+    // Every tiled window gets its final frame; the floating one stays where it is.
+    let expected: Vec<(u32, Rect)> = world
+        .layout_frames(WorkspaceId(1))
+        .into_iter()
+        .filter(|(window, frame)| window.0 != 6 && *frame != INITIAL)
+        .map(|(window, frame)| (window.0, frame))
+        .collect();
+    let mut sorted = frames.clone();
+    sorted.sort_unstable_by_key(|(window, _)| *window);
+    assert_eq!(sorted, expected);
+    assert_eq!(tiled(&world, 1), vec![1, 2, 3, 4, 5]);
+    assert_eq!(focus_effect(&effects), None);
+}
+
+#[test]
 fn sweep_takes_the_frame_of_a_floating_window_as_its_place() {
     let mut world = world();
     world.apply(appear(1, WindowKind::Floating)).unwrap();
