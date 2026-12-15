@@ -90,6 +90,7 @@ pub mod keycode;
 mod main_loop;
 pub mod menu_bar;
 pub mod names;
+pub mod onboarding;
 pub mod probe;
 pub mod registry;
 mod shared;
