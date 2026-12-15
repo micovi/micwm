@@ -1,6 +1,7 @@
 //! The first-run window: five steps that explain micwm and get the Accessibility
 //! permission granted. [`show`] opens it on the main thread.
 
+pub mod art;
 mod content;
 
 pub use self::content::{Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow};
