@@ -436,14 +436,15 @@ fn a_timeout_does_not_remove_the_window() {
 #[test]
 fn a_window_that_refuses_its_size_is_accepted_as_it_is() {
     let mut rig = Rig::with_windows(2);
-    let refused = Rect::new(404, 8, 500, 584);
+    // Smaller than asked; a larger window becomes a minimum size in the layout.
+    let refused = Rect::new(404, 8, 380, 500);
     rig.input(Input::FrameObserved {
         id: WindowId(2),
         frame: refused,
     });
     assert_eq!(rig.platform.take_calls(), vec![], "no retry");
     let view = rig.window(2);
-    assert_eq!((view.frame.w, view.frame.h), (500, 584));
+    assert_eq!((view.frame.w, view.frame.h), (380, 500));
     assert_eq!(
         rig.daemon.world().layout_frames(micwm_core::WorkspaceId(1))[0],
         (WindowId(1), LEFT)
