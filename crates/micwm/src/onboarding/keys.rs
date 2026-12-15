@@ -358,8 +358,10 @@ fn modes(left: &mut Bindings, config: &Config) -> Vec<Grouped> {
 fn mode_parts(config: &Config, mode: &str) -> Vec<KeyPart> {
     let mut left = config.bindings.get(mode).cloned().unwrap_or_default();
     let mut groups: Vec<Vec<KeyPart>> = Vec::new();
-    for grouped in directional(&mut left, "", resize_direction) {
-        groups.push(grouped.row.parts);
+    for pick in [resize_direction, focus_direction, move_direction] {
+        for grouped in directional(&mut left, "", pick) {
+            groups.push(grouped.row.parts);
+        }
     }
     for (chord, command) in left {
         let mut parts = chord_caps(&chord);
@@ -597,5 +599,68 @@ mod tests {
             require("micwm").bind("alt-1", "workspace 1")"#;
         assert_eq!(menu_bar_names(&config(lua)), ["1", "C"]);
         assert_eq!(menu_bar_names(&Config::default()), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_mode_groups_the_directions_of_any_verb() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            m.bind("alt-r", "mode nav")
+            m.mode("nav", function()
+              m.bind("h", "focus left") m.bind("j", "focus down")
+              m.bind("k", "focus up") m.bind("l", "focus right")
+              m.bind("escape", "mode default")
+            end)"#,
+        ));
+        assert_eq!(
+            rows[0].parts,
+            caps(&[
+                "⌥",
+                "R",
+                "~then",
+                "H",
+                "J",
+                "K",
+                "L",
+                "~·",
+                "esc",
+                "~to finish"
+            ])
+        );
+    }
+
+    #[test]
+    fn the_arrow_config_shape_groups_into_rows() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            local arrows = { left = "left", down = "down", up = "up", right = "right" }
+            for key, d in pairs(arrows) do
+              m.bind("alt-" .. key, "focus " .. d)
+              m.bind("alt-shift-" .. key, "move " .. d)
+            end
+            m.bind("alt-r", "mode resize")
+            m.mode("resize", function()
+              for key, d in pairs(arrows) do m.bind(key, "resize " .. d .. " 5") end
+              m.bind("escape", "mode default")
+            end)"#,
+        ));
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Focus", "Move window", "Resize"]);
+        assert_eq!(rows[0].parts, caps(&["⌥", "~+", "←", "↓", "↑", "→"]));
+        assert_eq!(
+            rows[2].parts,
+            caps(&[
+                "⌥",
+                "R",
+                "~then",
+                "←",
+                "↓",
+                "↑",
+                "→",
+                "~·",
+                "esc",
+                "~to finish"
+            ])
+        );
     }
 }
