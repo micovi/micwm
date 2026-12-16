@@ -119,6 +119,28 @@ impl World {
         self.workspace(self.monitor.visible)?.focused
     }
 
+    /// The focused window and the frame it was last seen at, for a focus border: only
+    /// for a tiled or floating window on screen while the session is unlocked. `None`
+    /// while its last report is from the parking corner.
+    #[must_use]
+    pub fn focus_frame(&self) -> Option<(WindowId, Rect)> {
+        if self.lock == LockState::Locked {
+            return None;
+        }
+        let id = self.focused_window()?;
+        let window = self.windows.get(&id)?;
+        match window.state() {
+            WindowState::Tiled | WindowState::Floating => {}
+            WindowState::Fullscreen | WindowState::Minimized | WindowState::Ignored => {
+                return None;
+            }
+        }
+        let frame = window.info.frame;
+        let on_screen =
+            window.workspace == self.monitor.visible && (frame.x, frame.y) != self.park_corner();
+        on_screen.then_some((id, frame))
+    }
+
     /// The monitor: its usable area and the visible workspace.
     #[must_use]
     pub const fn monitor(&self) -> Monitor {

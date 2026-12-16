@@ -12,8 +12,8 @@ use micwm_core::{
 };
 
 use crate::seams::{
-    ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure, SweepReason,
-    Swept,
+    Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure,
+    SweepReason, Swept,
 };
 
 /// A directory under the system temp dir, deleted on drop. The path is short so a Unix
@@ -83,6 +83,8 @@ pub struct FakeState {
     pub indicators: Vec<String>,
     /// The indicator last given to `show_indicator`.
     pub indicator: Option<Indicator>,
+    /// Every border given to `show_border`, oldest first.
+    pub borders: Vec<Option<Border>>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -125,6 +127,7 @@ impl FakePlatform {
             calls: Vec::new(),
             indicators: Vec::new(),
             indicator: None,
+            borders: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
@@ -150,6 +153,11 @@ impl FakePlatform {
     /// The calls so far, emptying the record.
     pub fn take_calls(&self) -> Vec<Call> {
         std::mem::take(&mut self.state().calls)
+    }
+
+    /// The borders given to `show_border` since the last call.
+    pub fn take_borders(&self) -> Vec<Option<Border>> {
+        std::mem::take(&mut self.state().borders)
     }
 
     fn check(&self, window: WindowId) -> Result<(), PlatformError> {
@@ -233,6 +241,10 @@ impl Desktop for FakePlatform {
         let mut state = self.state();
         state.flushes += 1;
         !state.flush_fails
+    }
+
+    fn show_border(&mut self, border: Option<&Border>) {
+        self.state().borders.push(border.copied());
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

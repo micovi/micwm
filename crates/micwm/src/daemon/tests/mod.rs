@@ -6,12 +6,13 @@ use std::fs;
 use std::sync::mpsc::{self, sync_channel};
 
 use micwm_core::{
-    Config, Input, LockState, NativeState, Pid, PlatformError, Rect, WindowId, WindowInfo,
+    BorderStyle, Config, Input, LockState, NativeState, Pid, PlatformError, Rect, WindowId,
+    WindowInfo,
 };
 use micwm_ipc::{ErrorKind, Event, EventKind, Outcome, Reply, Request, Response, WindowState};
 
 use super::*;
-use crate::seams::{DesktopStatus, SweepReason};
+use crate::seams::{Border, DesktopStatus, SweepReason};
 use crate::state_file::{Frames, StateFile};
 use crate::testing::{
     Call, FakeConfig, FakeHotkeys, FakePlatform, SCREEN, TempDir, config, floating, info,
@@ -220,6 +221,86 @@ fn exec_reaches_the_platform_and_a_failure_keeps_the_daemon_going() {
     );
     rig.ok("focus left");
     assert_eq!(rig.platform.take_calls(), vec![Call::Focus(1)]);
+}
+
+// --- the focus border ---------------------------------------------------------------
+
+fn bordered() -> Config {
+    let mut config = Config::default();
+    config.settings.border = Some(BorderStyle::default());
+    config
+}
+
+fn ring(window: u32, frame: Rect) -> Border {
+    Border {
+        window: WindowId(window),
+        frame,
+        style: BorderStyle::default(),
+    }
+}
+
+#[test]
+fn the_border_follows_the_focused_window_and_its_frame() {
+    let mut rig = Rig::started(bordered());
+    assert_eq!(rig.platform.take_borders(), vec![]);
+    rig.input(Input::WindowAppeared(info(1, "a")));
+    let seen = Rect::new(100, 100, 400, 300);
+    assert_eq!(rig.platform.take_borders(), vec![Some(ring(1, seen))]);
+    rig.input(Input::FrameObserved {
+        id: WindowId(1),
+        frame: FULL,
+    });
+    assert_eq!(rig.platform.take_borders(), vec![Some(ring(1, FULL))]);
+    rig.input(Input::WindowAppeared(info(2, "b")));
+    rig.input(Input::FrameObserved {
+        id: WindowId(2),
+        frame: RIGHT,
+    });
+    assert_eq!(
+        rig.platform.take_borders(),
+        vec![Some(ring(2, seen)), Some(ring(2, RIGHT))]
+    );
+    rig.ok("workspace 3");
+    assert_eq!(rig.platform.take_borders(), vec![None]);
+    rig.ok("workspace 3");
+    rig.ok("mode default");
+    assert_eq!(
+        rig.platform.take_borders(),
+        vec![],
+        "unchanged: not sent again"
+    );
+}
+
+#[test]
+fn the_border_hides_while_locked_and_at_shutdown() {
+    let mut rig = Rig::started(bordered());
+    rig.input(Input::WindowAppeared(info(1, "a")));
+    rig.platform.take_borders();
+    rig.input(Input::LockChanged(LockState::Locked));
+    assert_eq!(rig.platform.take_borders(), vec![None]);
+    rig.input(Input::LockChanged(LockState::Unlocked));
+    assert_eq!(rig.platform.take_borders().len(), 1);
+    rig.daemon.shutdown();
+    assert_eq!(rig.platform.take_borders(), vec![None]);
+}
+
+#[test]
+fn a_reload_turns_the_border_on_and_off() {
+    let mut rig = Rig::started(Config::default());
+    rig.input(Input::WindowAppeared(info(1, "a")));
+    assert_eq!(rig.platform.take_borders(), vec![]);
+    rig.source.set(Ok(bordered()));
+    assert_eq!(
+        rig.request(Request::Reload).result,
+        Outcome::Ok(Reply::Done)
+    );
+    assert_eq!(rig.platform.take_borders().len(), 1);
+    rig.source.set(Ok(Config::default()));
+    assert_eq!(
+        rig.request(Request::Reload).result,
+        Outcome::Ok(Reply::Done)
+    );
+    assert_eq!(rig.platform.take_borders(), vec![None]);
 }
 
 // --- workspaces, parking, the state file ------------------------------------------

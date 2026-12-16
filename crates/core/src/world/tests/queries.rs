@@ -181,3 +181,65 @@ fn bindings_follow_the_mode() {
     assert_eq!(world.binding(&chord).unwrap().to_string(), "resize left 5");
     assert_eq!(world.binding(&"j".parse().unwrap()), None);
 }
+
+#[test]
+fn focus_frame_follows_the_focused_window_where_it_was_seen() {
+    let mut world = world_with(2);
+    let observed = Rect::new(500, 0, 500, 600);
+    world
+        .apply(Input::FrameObserved {
+            id: id(2),
+            frame: observed,
+        })
+        .unwrap();
+    assert_eq!(world.focus_frame(), Some((id(2), observed)));
+    run(&mut world, "focus left");
+    assert_eq!(world.focus_frame(), Some((id(1), INITIAL)));
+    run(&mut world, "zoom");
+    assert_eq!(world.focus_frame().map(|(window, _)| window), Some(id(1)));
+    run(&mut world, "zoom");
+    run(&mut world, "float");
+    assert_eq!(world.focus_frame().map(|(window, _)| window), Some(id(1)));
+}
+
+#[test]
+fn focus_frame_is_none_without_a_framed_focused_window() {
+    assert_eq!(world().focus_frame(), None);
+    let mut world = world_with(1);
+    world.apply(Input::LockChanged(LockState::Locked)).unwrap();
+    assert_eq!(world.focus_frame(), None);
+    world
+        .apply(Input::LockChanged(LockState::Unlocked))
+        .unwrap();
+    assert!(world.focus_frame().is_some());
+    world
+        .apply(Input::NativeStateChanged {
+            id: id(1),
+            state: NativeState::Fullscreen,
+        })
+        .unwrap();
+    assert_eq!(world.focus_frame(), None);
+    world
+        .apply(Input::NativeStateChanged {
+            id: id(1),
+            state: NativeState::Normal,
+        })
+        .unwrap();
+    run(&mut world, "workspace 2");
+    assert_eq!(world.focus_frame(), None);
+}
+
+#[test]
+fn focus_frame_skips_a_late_report_from_the_parking_corner() {
+    let mut world = world_with(1);
+    run(&mut world, "workspace 2");
+    run(&mut world, "workspace 1");
+    let corner = parked(LEFT);
+    world
+        .apply(Input::FrameObserved {
+            id: id(1),
+            frame: corner,
+        })
+        .unwrap();
+    assert_eq!(world.focus_frame(), None);
+}

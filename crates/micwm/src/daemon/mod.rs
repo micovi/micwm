@@ -31,7 +31,9 @@ pub use self::subscribers::Subscribers;
 use crate::layout_file::LayoutFile;
 use crate::log;
 use crate::queue::DaemonInput;
-use crate::seams::{ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason};
+use crate::seams::{
+    Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason,
+};
 use crate::state_file::{Frames, StateFile};
 use crate::whoami::{ParentLookup, ProcParents};
 
@@ -92,6 +94,8 @@ pub struct Daemon<P: Desktop> {
     shutdown_saved: bool,
     /// The text last given to [`Desktop::show_indicator`].
     indicator: Option<Indicator>,
+    /// The border last given to [`Desktop::show_border`].
+    border: Option<Border>,
     /// Where the arrangement is kept, and whether it is restored or saved now.
     layout: LayoutFile,
     arrangement: Arrangement,
@@ -141,6 +145,7 @@ impl<P: Desktop> Daemon<P> {
             phase: Phase::Running,
             shutdown_saved: false,
             indicator: None,
+            border: None,
             layout: LayoutFile::new(options.layout_path),
             arrangement: Arrangement::Waiting(None),
             failures_logged: BTreeSet::new(),
@@ -160,6 +165,7 @@ impl<P: Desktop> Daemon<P> {
             log::warn(&format!("the first sweep failed: {error}"));
         }
         self.refresh_indicator();
+        self.refresh_border();
     }
 
     /// Handles one input. After [`Flow::Stop`] every further input is dropped.
@@ -171,6 +177,7 @@ impl<P: Desktop> Daemon<P> {
         let flow = self.dispatch(input);
         if flow == Flow::Continue {
             self.refresh_indicator();
+            self.refresh_border();
         }
         flow
     }
@@ -185,6 +192,23 @@ impl<P: Desktop> Daemon<P> {
         if self.indicator.as_ref() != Some(&indicator) {
             self.platform.show_indicator(&indicator);
             self.indicator = Some(indicator);
+        }
+    }
+
+    /// Shows the ring around the focused window, when the config asks for one, if it
+    /// differs from what is on display.
+    fn refresh_border(&mut self) {
+        let border = self.world.config().settings.border.and_then(|style| {
+            let (window, frame) = self.world.focus_frame()?;
+            Some(Border {
+                window,
+                frame,
+                style,
+            })
+        });
+        if border != self.border {
+            self.platform.show_border(border.as_ref());
+            self.border = border;
         }
     }
 
@@ -309,6 +333,9 @@ impl<P: Desktop> Daemon<P> {
         self.shutdown_saved &= self.restore_parked();
         self.hotkeys.clear();
         self.subscribers.clear();
+        if self.border.take().is_some() {
+            self.platform.show_border(None);
+        }
     }
 
     /// Whether the daemon stopped. A stopped daemon handles nothing.

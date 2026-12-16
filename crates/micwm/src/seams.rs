@@ -4,7 +4,9 @@
 use std::fmt;
 use std::time::Duration;
 
-use micwm_core::{Config, KeyChord, Platform, PlatformError, WindowInfo};
+use micwm_core::{
+    BorderStyle, Config, KeyChord, Platform, PlatformError, Rect, WindowId, WindowInfo,
+};
 
 /// How the window system is doing, for `server status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +196,23 @@ pub trait Desktop: Platform {
     fn show_indicator(&mut self, indicator: &Indicator) {
         let _ = indicator;
     }
+
+    /// Draws the ring around the focused window, or removes it with `None`. The daemon
+    /// calls it when what should be shown changes. The default draws nothing.
+    fn show_border(&mut self, border: Option<&Border>) {
+        let _ = border;
+    }
+}
+
+/// The ring around the focused window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Border {
+    /// The window it surrounds.
+    pub window: WindowId,
+    /// The window's frame, in Accessibility coordinates.
+    pub frame: Rect,
+    /// How it looks.
+    pub style: BorderStyle,
 }
 
 /// Loads the configuration, at start and on every `reload`.
