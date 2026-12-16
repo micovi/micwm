@@ -10,6 +10,7 @@
 //! Nothing is sent from a dry run, from a build without an app key, from an app that
 //! is not the official signed release, or when the environment refuses.
 
+pub(crate) mod command;
 mod crash;
 mod event;
 mod schedule;

@@ -31,6 +31,13 @@ Updates:
   update install                   verify and install, restarting if running
   update recover                   restore from a retained update backup
 
+Telemetry (anonymous; see Privacy in the README):
+  telemetry status                 what is shared, and whether anything is sent
+  telemetry usage on|off           version, macOS and language once a day (on
+                                   by default)
+  telemetry crashes on|off         where micwm crashed or an update failed
+                                   (off by default)
+
 Daemon:
   sync                             reconcile with the windows that exist
   reload                           load init.lua again
@@ -76,6 +83,9 @@ Environment:
                  layout.json, the arrangement kept across restarts, sits next
                  to it
   MICWM_CONFIG   the config file, instead of ~/.config/micwm/init.lua
+  DO_NOT_TRACK   any value but 0 turns telemetry off, as does
+                 MICWM_TELEMETRY=0; the choices are kept in telemetry.json
+                 next to the state file
 ";
 
 /// Where `onboarding` shows the window.
@@ -96,6 +106,24 @@ pub enum ServiceCommand {
     Uninstall,
     /// Say whether it is installed and loaded.
     Status,
+}
+
+/// Which telemetry a `telemetry` switch changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sharing {
+    /// `first_run`, `active`, `updated`.
+    Usage,
+    /// `crash`, `update_failed`.
+    Crashes,
+}
+
+/// What `telemetry` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TelemetryCommand {
+    /// Show the choices.
+    Status,
+    /// Turn one kind on (`true`) or off.
+    Set(Sharing, bool),
 }
 
 /// What `ls` shows.
@@ -218,6 +246,8 @@ pub enum Action {
     Onboarding(Place),
     /// Install, uninstall, or query the launch agent.
     Service(ServiceCommand),
+    /// Show or change what telemetry may send.
+    Telemetry(TelemetryCommand),
     /// What opening `micwm.app` from the Finder does. Not typed: chosen when there are
     /// no arguments and no terminal.
     Open,
@@ -288,6 +318,7 @@ fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
         Some((&"debug", rest)) => parse_debug(rest),
         Some((&"onboarding", rest)) => parse_onboarding(rest),
         Some((&"service", rest)) => parse_service(rest),
+        Some((&"telemetry", rest)) => parse_telemetry(rest),
         // The `--follow` of `move-to-workspace` belongs to the command text; the daemon
         // rejects other words that start with `--` there. The words of `exec` are joined
         // with spaces, like ssh does: quote the whole line to keep its quotes.
@@ -350,6 +381,31 @@ fn parse_service(rest: &[&str]) -> Result<Action, UsageError> {
         }
     };
     Ok(Action::Service(command))
+}
+
+fn parse_telemetry(rest: &[&str]) -> Result<Action, UsageError> {
+    reject_options(rest)?;
+    let sharing = match rest {
+        ["status"] => return Ok(Action::Telemetry(TelemetryCommand::Status)),
+        ["usage", _] => Sharing::Usage,
+        ["crashes", _] => Sharing::Crashes,
+        _ => {
+            return Err(usage(
+                "`telemetry` takes `status`, `usage on|off`, or `crashes on|off`",
+            ));
+        }
+    };
+    let on = match rest.get(1) {
+        Some(&"on") => true,
+        Some(&"off") => false,
+        _ => {
+            return Err(usage(format!(
+                "`telemetry {}` takes `on` or `off`",
+                rest[0]
+            )));
+        }
+    };
+    Ok(Action::Telemetry(TelemetryCommand::Set(sharing, on)))
 }
 
 fn bare(name: &str, rest: &[&str], action: Action) -> Result<Action, UsageError> {
@@ -587,6 +643,18 @@ mod tests {
                 Action::Service(ServiceCommand::Uninstall),
             ),
             ("service status", Action::Service(ServiceCommand::Status)),
+            (
+                "telemetry status",
+                Action::Telemetry(TelemetryCommand::Status),
+            ),
+            (
+                "telemetry usage off",
+                Action::Telemetry(TelemetryCommand::Set(Sharing::Usage, false)),
+            ),
+            (
+                "telemetry crashes on",
+                Action::Telemetry(TelemetryCommand::Set(Sharing::Crashes, true)),
+            ),
             ("debug dump-window", Action::DumpWindow(vec![])),
             (
                 "debug dump-window 412",
@@ -662,6 +730,7 @@ mod tests {
     fn mistakes_are_named() {
         let server = "`server` takes `run`, `start`, `status`, or `stop`";
         let service = "`service` takes `install`, `uninstall`, or `status`";
+        let telemetry = "`telemetry` takes `status`, `usage on|off`, or `crashes on|off`";
         let cases = [
             ("", "no command given"),
             ("--json", "no command given"),
@@ -679,6 +748,18 @@ mod tests {
             ("service install now", service),
             ("service install --yes", "unknown option `--yes`"),
             ("server restart", server),
+            ("telemetry", telemetry),
+            ("telemetry status now", telemetry),
+            ("telemetry usage", telemetry),
+            (
+                "telemetry usage maybe",
+                "`telemetry usage` takes `on` or `off`",
+            ),
+            (
+                "telemetry crashes yes",
+                "`telemetry crashes` takes `on` or `off`",
+            ),
+            ("telemetry crashes on --now", "unknown option `--now`"),
             ("debug", "`debug` takes `windows` or `dump-window`"),
             (
                 "debug dump-tree",

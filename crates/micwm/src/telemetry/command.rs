@@ -8,6 +8,18 @@ use serde::Serialize;
 use super::settings::{self, Env};
 use crate::cli::args::{Sharing, TelemetryCommand};
 
+/// Whether anything can be sent at all, whatever the file says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sending {
+    /// What the file allows is sent.
+    Possible,
+    /// `DO_NOT_TRACK` or `MICWM_TELEMETRY=0` is set in this environment.
+    RefusedByEnvironment,
+    /// This build has no app key and never sends.
+    NoAppKey,
+}
+
 /// What `micwm telemetry` reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Status {
@@ -15,10 +27,8 @@ pub struct Status {
     pub usage: bool,
     /// `crash`, `update_failed` are on in the file.
     pub crashes: bool,
-    /// `DO_NOT_TRACK` or `MICWM_TELEMETRY=0` is set in this environment.
-    pub refused_by_environment: bool,
-    /// This build has an app key, so it can send at all.
-    pub app_key: bool,
+    /// Whether anything can be sent.
+    pub sending: Sending,
     /// The settings file.
     pub file: String,
 }
@@ -45,8 +55,11 @@ pub fn run(
     Ok(Status {
         usage: settings.usage,
         crashes: settings.crashes,
-        refused_by_environment: env == Env::Refused,
-        app_key,
+        sending: match (app_key, env) {
+            (false, _) => Sending::NoAppKey,
+            (true, Env::Refused) => Sending::RefusedByEnvironment,
+            (true, Env::Allowed) => Sending::Possible,
+        },
         file: path.display().to_string(),
     })
 }
@@ -66,11 +79,14 @@ pub fn render(status: &Status) -> String {
         word(status.crashes),
         status.file,
     );
-    if status.refused_by_environment {
-        text.push_str("DO_NOT_TRACK or MICWM_TELEMETRY=0 is set here: nothing is sent while it is\n");
-    }
-    if !status.app_key {
-        text.push_str("This build has no Aptabase key: it never sends anything\n");
+    match status.sending {
+        Sending::Possible => {}
+        Sending::RefusedByEnvironment => text.push_str(
+            "DO_NOT_TRACK or MICWM_TELEMETRY=0 is set here: nothing is sent while it is\n",
+        ),
+        Sending::NoAppKey => {
+            text.push_str("This build has no Aptabase key: it never sends anything\n");
+        }
     }
     text
 }
@@ -89,13 +105,27 @@ mod tests {
         let status = run(TelemetryCommand::Status, &path, Env::Allowed, true).unwrap();
         assert!(status.usage && !status.crashes);
         assert!(!path.exists(), "status writes nothing");
-        run(TelemetryCommand::Set(Sharing::Usage, false), &path, Env::Allowed, true).unwrap();
-        let status = run(TelemetryCommand::Set(Sharing::Crashes, true), &path, Env::Allowed, true)
-            .unwrap();
+        run(
+            TelemetryCommand::Set(Sharing::Usage, false),
+            &path,
+            Env::Allowed,
+            true,
+        )
+        .unwrap();
+        let status = run(
+            TelemetryCommand::Set(Sharing::Crashes, true),
+            &path,
+            Env::Allowed,
+            true,
+        )
+        .unwrap();
         assert!(!status.usage && status.crashes);
-        assert_eq!(settings::read(&path).crashes, true);
+        assert!(settings::read(&path).crashes);
         let text = render(&status);
-        assert!(text.starts_with("Share anonymous usage  off  first_run"), "{text}");
+        assert!(
+            text.starts_with("Share anonymous usage  off  first_run"),
+            "{text}"
+        );
         assert!(text.contains("Send crash reports     on   crash"), "{text}");
         assert!(!text.contains("DO_NOT_TRACK"), "{text}");
     }
@@ -104,13 +134,20 @@ mod tests {
     fn the_environment_and_a_missing_key_are_named() {
         let dir = TempDir::new();
         let path = dir.path().join("telemetry.json");
-        let status = run(TelemetryCommand::Status, &path, Env::Refused, false).unwrap();
-        let text = render(&status);
-        assert!(text.contains("DO_NOT_TRACK or MICWM_TELEMETRY=0 is set here"), "{text}");
-        assert!(text.contains("no Aptabase key"), "{text}");
-        let json = serde_json::to_value(&status).unwrap();
-        assert_eq!(json["refused_by_environment"], true);
-        assert_eq!(json["app_key"], false);
+        let refused = run(TelemetryCommand::Status, &path, Env::Refused, true).unwrap();
+        let text = render(&refused);
+        assert!(
+            text.contains("DO_NOT_TRACK or MICWM_TELEMETRY=0 is set here"),
+            "{text}"
+        );
+        let json = serde_json::to_value(&refused).unwrap();
+        assert_eq!(json["sending"], "refused_by_environment");
+        let keyless = run(TelemetryCommand::Status, &path, Env::Refused, false).unwrap();
+        assert!(render(&keyless).contains("no Aptabase key"));
+        assert_eq!(
+            serde_json::to_value(&keyless).unwrap()["sending"],
+            "no_app_key"
+        );
     }
 
     #[test]

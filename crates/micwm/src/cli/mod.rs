@@ -19,7 +19,9 @@ use std::process::ExitCode;
 
 use micwm_ipc::{Reply, Request, Response, encode};
 
-use self::args::{Action, Detail, Format, Invocation, Place, RunOptions, Scope, ServiceCommand};
+use self::args::{
+    Action, Detail, Format, Invocation, Place, RunOptions, Scope, ServiceCommand, TelemetryCommand,
+};
 use self::client::Client;
 use crate::server::ServerPaths;
 use crate::service::Report;
@@ -218,6 +220,7 @@ fn execute(
             return service(*command, invocation.format, context, out);
         }
         Action::Open => return open_app(context, out),
+        Action::Telemetry(command) => return telemetry(*command, invocation.format, out),
         Action::Events => return events(invocation.format, context, out),
         Action::Command(text) => Request::Command { text: text.clone() },
         Action::Ls(_) => Request::Ls,
@@ -256,6 +259,7 @@ fn execute(
         | Action::DumpWindow(_)
         | Action::Onboarding(_)
         | Action::Service(_)
+        | Action::Telemetry(_)
         | Action::Open => Shape {
             scope: Scope::All,
             detail: Detail::Summary,
@@ -289,6 +293,24 @@ fn service(
     match format {
         Format::Human => print_lines(out, report.message),
         Format::Json => print(out, &encode(&report.state).map_err(Failure::new)?),
+    }
+}
+
+/// Runs `micwm telemetry` on the current user's `telemetry.json`, without a daemon.
+fn telemetry(
+    command: TelemetryCommand,
+    format: Format,
+    out: &mut dyn Write,
+) -> Result<(), Failure> {
+    use crate::telemetry::{command, key, settings};
+    let paths =
+        ServerPaths::for_current_user().map_err(|error| Failure::new(format!("{error:#}")))?;
+    let path = settings::path(&paths.state);
+    let env = settings::environment(|name| std::env::var_os(name));
+    let status = command::run(command, &path, env, key().is_some()).map_err(Failure::new)?;
+    match format {
+        Format::Human => print(out, &command::render(&status)),
+        Format::Json => print(out, &encode(&status).map_err(Failure::new)?),
     }
 }
 
