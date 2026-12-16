@@ -207,7 +207,7 @@ fn drive<P: Desktop + 'static>(main_loop: MainLoop, mut server: Server<P>, updat
 /// What the menu bar item's menu acts on.
 fn menu_context(
     daemon: DaemonSender,
-    config: &Path,
+    (config, state): (&Path, &Path),
     after_stop: Rc<Cell<AfterStop>>,
 ) -> MenuContext {
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -220,6 +220,8 @@ fn menu_context(
             .as_deref()
             .map_or_else(PathBuf::new, crate::service::plist_path),
         set_login: Box::new(service::set_login),
+        telemetry: crate::telemetry::settings::path(state),
+        telemetry_env: crate::telemetry::settings::environment(|name| std::env::var_os(name)),
     }
 }
 
@@ -288,7 +290,11 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     let menu_bar = match MenuBarItem::new() {
         Ok(item) => Some(StatusMenu::new(
             item,
-            menu_context(sender.clone(), config.path(), Rc::clone(&after_stop)),
+            menu_context(
+                sender.clone(),
+                (config.path(), &paths.state),
+                Rc::clone(&after_stop),
+            ),
         )),
         Err(error) => {
             log::warn(&format!("no menu bar item: {error}"));

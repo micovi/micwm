@@ -21,9 +21,11 @@ use micwm_ipc::Request;
 use micwm_macos::{MenuEntry, MenuId, MenuItem};
 
 use super::restart::AfterStop;
+use crate::cli::args::Sharing;
 use crate::log;
 use crate::queue::{DaemonInput, DaemonSender};
 use crate::seams::{Indicator, IndicatorApp};
+use crate::telemetry::settings::{self, Consent, Env};
 
 /// What a menu item does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub enum MenuAction {
     ShowLogs,
     /// Installs the launch agent for the next login, or removes it.
     StartAtLogin,
+    /// Turns a kind of telemetry on or off in `telemetry.json`.
+    Share(Sharing),
     /// Stops the daemon and starts it again.
     Restart,
     /// `micwm server stop`.
@@ -65,6 +69,16 @@ pub enum Login {
     Off,
 }
 
+/// What `telemetry.json` and the environment allow, so the telemetry items are
+/// checked, or disabled when the environment refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Telemetry {
+    /// What may be sent.
+    pub consent: Consent,
+    /// Whether the environment refuses all of it.
+    pub env: Env,
+}
+
 /// What the menu shows about files outside the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Files {
@@ -72,6 +86,8 @@ pub struct Files {
     pub logs: Logs,
     /// Whether the launch agent is installed.
     pub login: Login,
+    /// The telemetry choices.
+    pub telemetry: Telemetry,
 }
 
 /// The longest config error shown in the menu, in characters. The rest is in
@@ -88,7 +104,8 @@ pub struct Menu {
 impl Menu {
     /// The menu for an indicator: the version; the workspaces in the indicator's
     /// order, the visible one checked; the config items, with the error of the last
-    /// load below them; the logs; starting at login, restart, and quit.
+    /// load below them; the logs; starting at login, the two telemetry choices,
+    /// restart, and quit.
     #[must_use]
     pub fn build(
         indicator: &Indicator,
@@ -119,6 +136,12 @@ impl Menu {
         menu.separator();
         let login = files.login == Login::On;
         menu.push("Start at Login", MenuAction::StartAtLogin, login, true);
+        let allowed = files.telemetry.env == Env::Allowed;
+        let consent = files.telemetry.consent;
+        let usage = MenuAction::Share(Sharing::Usage);
+        menu.push("Share Anonymous Usage", usage, consent.usage, allowed);
+        let crashes = MenuAction::Share(Sharing::Crashes);
+        menu.push("Send Crash Reports", crashes, consent.crashes, allowed);
         menu.push("Restart micwm", MenuAction::Restart, false, true);
         menu.push("Quit micwm", MenuAction::Quit, false, true);
         menu
@@ -242,6 +265,10 @@ pub struct MenuContext {
     pub plist: PathBuf,
     /// Changes whether micwm starts at login.
     pub set_login: SetLogin,
+    /// `telemetry.json`.
+    pub telemetry: PathBuf,
+    /// Whether the daemon's environment refuses telemetry.
+    pub telemetry_env: Env,
 }
 
 impl MenuContext {
@@ -258,6 +285,10 @@ impl MenuContext {
                 Login::On
             } else {
                 Login::Off
+            },
+            telemetry: Telemetry {
+                consent: settings::read(&self.telemetry).consent(self.telemetry_env),
+                env: self.telemetry_env,
             },
         }
     }
@@ -301,6 +332,10 @@ impl MenuContext {
                 self.toggle_login();
                 Ok(())
             }
+            MenuAction::Share(sharing) => {
+                self.toggle_sharing(sharing);
+                Ok(())
+            }
         };
         if sent.is_err() {
             log::debug(|| "menu choice after the daemon stopped".to_owned());
@@ -316,6 +351,21 @@ impl MenuContext {
         };
         if let Err(error) = (self.set_login)(wanted) {
             log::warn(&format!("cannot change starting at login: {error}"));
+        }
+    }
+
+    /// Flips one kind of telemetry in the file; the daemon reads it before every
+    /// send. A failure is logged and the menu keeps showing the file.
+    fn toggle_sharing(&self, sharing: Sharing) {
+        let flipped = settings::update(&self.telemetry, |settings| match sharing {
+            Sharing::Usage => settings.usage = !settings.usage,
+            Sharing::Crashes => settings.crashes = !settings.crashes,
+        });
+        if let Err(error) = flipped {
+            log::warn(&format!(
+                "cannot write {}: {error:#}",
+                self.telemetry.display()
+            ));
         }
     }
 
@@ -431,10 +481,20 @@ mod tests {
     use crate::seams::IndicatorWorkspace;
     use crate::testing::TempDir;
 
+    /// The telemetry defaults: usage on, crash reports off.
+    const DEFAULTS: Telemetry = Telemetry {
+        consent: Consent {
+            usage: true,
+            crashes: false,
+        },
+        env: Env::Allowed,
+    };
+
     /// A log file and no launch agent.
     const PRESENT: Files = Files {
         logs: Logs::Present,
         login: Login::Off,
+        telemetry: DEFAULTS,
     };
 
     fn by_id(app: &IndicatorApp) -> String {
@@ -545,6 +605,8 @@ mod tests {
             "Check for Updates…",
             "-",
             "Start at Login",
+            "*Share Anonymous Usage",
+            "Send Crash Reports",
             "Restart micwm",
             "Quit micwm",
         ];
@@ -567,6 +629,7 @@ mod tests {
             Files {
                 logs: Logs::Missing,
                 login: Login::Off,
+                telemetry: DEFAULTS,
             },
             &by_id,
         );
@@ -608,6 +671,8 @@ mod tests {
                 MenuAction::ShowLogs,
                 MenuAction::Check,
                 MenuAction::StartAtLogin,
+                MenuAction::Share(Sharing::Usage),
+                MenuAction::Share(Sharing::Crashes),
                 MenuAction::Restart,
                 MenuAction::Quit,
             ]
@@ -685,12 +750,15 @@ mod tests {
             after_stop: Rc::clone(&after_stop),
             plist: PathBuf::from("/none/a.plist"),
             set_login: Box::new(|_| Ok(())),
+            telemetry: PathBuf::from("/none/telemetry.json"),
+            telemetry_env: Env::Allowed,
         };
         assert_eq!(
             context.files(),
             Files {
                 logs: Logs::Missing,
-                login: Login::Off
+                login: Login::Off,
+                telemetry: DEFAULTS,
             }
         );
         context.perform(MenuAction::Workspace("3".to_owned()));
@@ -724,6 +792,8 @@ mod tests {
             after_stop: Rc::new(Cell::new(AfterStop::Exit)),
             plist: PathBuf::from("/none/a.plist"),
             set_login: Box::new(|_| Ok(())),
+            telemetry: PathBuf::from("/none/telemetry.json"),
+            telemetry_env: Env::Allowed,
         };
         context.perform(MenuAction::Quit);
     }
@@ -753,6 +823,8 @@ mod tests {
             after_stop: Rc::new(Cell::new(AfterStop::Exit)),
             plist,
             set_login,
+            telemetry: dir.path().join("telemetry.json"),
+            telemetry_env: Env::Allowed,
         };
         (context, calls)
     }
@@ -771,6 +843,58 @@ mod tests {
         context.perform(MenuAction::StartAtLogin);
         assert!(!checked(&context));
         assert_eq!(*calls.borrow(), [Login::On, Login::Off]);
+    }
+
+    #[test]
+    fn the_telemetry_items_show_and_flip_the_file() {
+        let dir = TempDir::new();
+        let (context, _calls) = login_context(&dir, false);
+        let lines = |context: &MenuContext| {
+            let menu = Menu::build(&Indicator::default(), context.files(), &by_id);
+            let lines = text(&menu);
+            let at = lines.iter().position(|l| l == "Start at Login").unwrap();
+            lines[at + 1..at + 3].to_vec()
+        };
+        assert_eq!(
+            lines(&context),
+            ["*Share Anonymous Usage", "Send Crash Reports"]
+        );
+        context.perform(MenuAction::Share(Sharing::Usage));
+        context.perform(MenuAction::Share(Sharing::Crashes));
+        assert_eq!(
+            lines(&context),
+            ["Share Anonymous Usage", "*Send Crash Reports"]
+        );
+        let saved = settings::read(&context.telemetry);
+        assert!(!saved.usage && saved.crashes);
+    }
+
+    #[test]
+    fn a_refusing_environment_disables_the_telemetry_items() {
+        let dir = TempDir::new();
+        let (mut context, _calls) = login_context(&dir, false);
+        context.telemetry_env = Env::Refused;
+        let menu = Menu::build(&Indicator::default(), context.files(), &by_id);
+        let lines = text(&menu);
+        assert!(
+            lines.contains(&"xShare Anonymous Usage".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"xSend Crash Reports".to_owned()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_telemetry_file_that_cannot_be_written_stays_as_it_was() {
+        let dir = TempDir::new();
+        let (mut context, _calls) = login_context(&dir, false);
+        let blocker = dir.path().join("blocker");
+        fs::write(&blocker, "").unwrap();
+        context.telemetry = blocker.join("telemetry.json");
+        context.perform(MenuAction::Share(Sharing::Usage));
+        assert!(context.files().telemetry.consent.usage);
     }
 
     #[test]
