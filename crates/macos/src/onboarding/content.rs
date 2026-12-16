@@ -47,6 +47,15 @@ pub enum Autostart {
     Missing,
 }
 
+/// What telemetry may send, as `telemetry.json` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Telemetry {
+    /// Anonymous usage: version, macOS version and language, once a day.
+    pub usage: bool,
+    /// Crash reports: where micwm crashed, and failed updates.
+    pub crashes: bool,
+}
+
 /// Everything the window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
@@ -66,4 +75,6 @@ pub struct Content {
     pub config: ConfigFile,
     /// Whether micwm starts at login.
     pub autostart: Autostart,
+    /// The telemetry choices.
+    pub telemetry: Telemetry,
 }

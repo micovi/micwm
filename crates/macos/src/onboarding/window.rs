@@ -11,7 +11,7 @@ use objc2_app_kit::NSWindow;
 use crate::error::Error;
 use crate::ffi::ax;
 use crate::ffi::onboarding::{self as native, Canvas, CloseWatch, Role, Ticker};
-use crate::onboarding::flow::{Event, State, Step, animates, count_down, footer};
+use crate::onboarding::flow::{Event, Share, State, Step, animates, count_down, footer};
 use crate::onboarding::pages::{self, Dispatch, rect};
 use crate::onboarding::style;
 use crate::onboarding::{Actions, Autostart, Checker, ConfigFile, Content};
@@ -98,6 +98,7 @@ impl Onboarding {
         let state = Rc::new(State {
             config: Cell::new(content.config),
             autostart: Cell::new(content.autostart),
+            telemetry: Cell::new(content.telemetry),
             content,
             step: Cell::new(Step::Tiling),
             trusted: Cell::new(trusted),
@@ -105,6 +106,7 @@ impl Onboarding {
             since: Cell::new(0),
             config_error: RefCell::new(None),
             autostart_error: RefCell::new(None),
+            telemetry_error: RefCell::new(None),
             copied: Cell::new(None),
         });
         Rc::new_cyclic(|me: &Weak<Self>| {
@@ -170,6 +172,7 @@ impl Onboarding {
                 native::redraw(&self.root);
             }
             Event::TurnOn => self.turn_on(),
+            Event::Share(share) => self.share(share),
         }
     }
 
@@ -283,6 +286,20 @@ impl Onboarding {
                 self.rebuild_config_soon();
             }
         }
+    }
+
+    /// Flips a telemetry choice. The checkbox shows the file: on a failed write it
+    /// stays as it was, with the reason below it.
+    fn share(&self, share: Share) {
+        let wanted = share.flip(self.state.telemetry.get());
+        match (self.actions.set_telemetry)(wanted) {
+            Ok(()) => {
+                self.state.telemetry.set(wanted);
+                *self.state.telemetry_error.borrow_mut() = None;
+            }
+            Err(error) => *self.state.telemetry_error.borrow_mut() = Some((share, error)),
+        }
+        native::redraw(&self.root);
     }
 
     /// The button that was clicked is part of the page being replaced, so the page is

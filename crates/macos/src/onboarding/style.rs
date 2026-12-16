@@ -182,20 +182,34 @@ pub const LABEL_GAP: f64 = 24.0;
 /// Step 4: between the list and the note under it.
 pub const NOTE_GAP: f64 = 10.0;
 
-/// Step 5: the scene's height.
+/// The update window: the banner's height, as step 5's scene was before it got a
+/// fourth card.
 pub const CONFIG_SCENE: f64 = 150.0;
-/// Step 5: the editor picture's top.
-pub const EDITOR_TOP: f64 = 40.0;
-/// Step 5: the title's top.
+/// The update window: the title's top under that banner.
 pub const CONFIG_TITLE_TOP: f64 = 168.0;
+/// Step 5: the scene's height.
+pub const SETUP_SCENE: f64 = 116.0;
+/// Step 5: the editor picture.
+pub const EDITOR: Box2 = Box2 {
+    x: 64.0,
+    y: 30.0,
+    w: 150.0,
+    h: 70.0,
+};
+/// Step 5: the title's top.
+pub const SETUP_TITLE_TOP: f64 = 134.0;
 /// Step 5: the first card's top.
-pub const CONFIG_TOP: f64 = 214.0;
+pub const CONFIG_TOP: f64 = 180.0;
 /// Step 5: a card's height.
-pub const CONFIG_CARD_HEIGHT: f64 = 52.0;
+pub const CONFIG_CARD_HEIGHT: f64 = 48.0;
 /// A card's title, from the card's top.
-pub const CARD_TITLE_Y: f64 = 9.0;
+pub const CARD_TITLE_Y: f64 = 7.0;
 /// A card's second line, from the card's top.
-pub const CARD_LINE_Y: f64 = 28.0;
+pub const CARD_LINE_Y: f64 = 25.0;
+/// A telemetry checkbox's side.
+pub const CHECKBOX: f64 = 16.0;
+/// A telemetry checkbox's corner radius.
+pub const CHECKBOX_RADIUS: f64 = 4.0;
 /// The autostart check's center, from the card's left.
 pub const CHECK_X: f64 = 26.0;
 /// The autostart texts after the check, from the card's left.

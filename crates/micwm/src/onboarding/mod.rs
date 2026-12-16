@@ -13,13 +13,16 @@ use std::process::ExitStatus;
 
 use micwm_core::Config;
 use micwm_macos::MainLoop;
-use micwm_macos::onboarding::{self as window, Actions, Autostart, ConfigFile, Content, KeyRow};
+use micwm_macos::onboarding::{
+    self as window, Actions, Autostart, ConfigFile, Content, KeyRow, Telemetry,
+};
 
 use crate::cli::args::{Place, Writes};
 use crate::log;
 use crate::server::ServerPaths;
 use crate::service::host::{self as service_host, System};
 use crate::service::{self, When};
+use crate::telemetry::settings;
 use crate::wiring::config::FileConfig;
 
 /// What the process knows about where it runs, read once.
@@ -67,8 +70,32 @@ fn keys_from(
     )
 }
 
-/// Builds the window's content from the config file and the environment.
-pub(crate) fn content(env: &Env, config_path: &Path) -> Content {
+/// The telemetry choices in `telemetry.json` beside the state file; the defaults
+/// without one.
+fn telemetry(state: Option<&Path>) -> Telemetry {
+    let saved = state.map(|state| settings::read(&settings::path(state)));
+    let saved = saved.unwrap_or_default();
+    Telemetry {
+        usage: saved.usage,
+        crashes: saved.crashes,
+    }
+}
+
+/// A telemetry checkbox in the window: writes both choices to `telemetry.json`.
+fn set_telemetry(state: Option<&Path>, wanted: Telemetry) -> Result<(), String> {
+    let state = state.ok_or("cannot find the state directory")?;
+    let path = settings::path(state);
+    settings::update(&path, |saved| {
+        saved.usage = wanted.usage;
+        saved.crashes = wanted.crashes;
+    })
+    .map(drop)
+    .map_err(|error| format!("cannot write {}: {error:#}", path.display()))
+}
+
+/// Builds the window's content from the config file, the environment and the
+/// state directory.
+pub(crate) fn content(env: &Env, config_path: &Path, state: Option<&Path>) -> Content {
     let shown = files::display_path(config_path, env.home.as_deref());
     let loaded = micwm_config::load(config_path);
     let config = match &loaded {
@@ -91,6 +118,7 @@ pub(crate) fn content(env: &Env, config_path: &Path) -> Content {
             .home
             .as_deref()
             .map_or(Autostart::Missing, files::autostart),
+        telemetry: telemetry(state),
     }
 }
 
@@ -101,17 +129,20 @@ fn install_service(when: When) -> Result<(), String> {
     service::install(&system, &setup, when).map(drop)
 }
 
-/// What the window calls back: create the config, install the launch agent, and
-/// write the marker on close.
+/// What the window calls back: create the config, install the launch agent, write
+/// the telemetry choices, and write the marker on close. Both files go beside the
+/// state file.
 fn actions(
     config_path: PathBuf,
-    marker: Option<PathBuf>,
+    state: Option<PathBuf>,
     install: Box<dyn Fn() -> Result<(), String>>,
     after: Box<dyn Fn()>,
 ) -> Actions {
+    let marker = state.as_deref().map(files::marker_path);
     Actions {
         create_config: Box::new(move || files::create_config(&config_path)),
         install_service: install,
+        set_telemetry: Box::new(move |wanted| set_telemetry(state.as_deref(), wanted)),
         closed: Box::new(move || {
             if let Some(marker) = &marker
                 && let Err(error) = files::write_marker(marker)
@@ -126,11 +157,12 @@ fn actions(
     }
 }
 
-/// The marker of the current user's state directory. When that directory cannot be
-/// found the window still works; it shows again at the next start.
-fn current_marker() -> Option<PathBuf> {
+/// The current user's state file, beside which the marker and the telemetry choices
+/// go. When its directory cannot be found the window still works; it shows again at
+/// the next start.
+fn current_state() -> Option<PathBuf> {
     match ServerPaths::for_current_user() {
-        Ok(paths) => Some(files::marker_path(&paths.state)),
+        Ok(paths) => Some(paths.state),
         Err(error) => {
             log::warn(&format!(
                 "cannot find the state directory: {error:#}; \
@@ -146,13 +178,14 @@ fn current_marker() -> Option<PathBuf> {
 fn show(
     env: &Env,
     config_path: &Path,
-    marker: Option<PathBuf>,
+    state: Option<PathBuf>,
     when: When,
     after: Box<dyn Fn()>,
 ) -> Result<(), String> {
     let install = Box::new(move || install_service(when));
-    let called = actions(config_path.to_owned(), marker, install, after);
-    window::show(content(env, config_path), called).map_err(|error| error.to_string())
+    let shown = content(env, config_path, state.as_deref());
+    let called = actions(config_path.to_owned(), state, install, after);
+    window::show(shown, called).map_err(|error| error.to_string())
 }
 
 /// Opens the window in this process (the menu's "Setup..."). Call on the main thread
@@ -162,7 +195,7 @@ pub fn open() {
     let shown = show(
         &Env::current(),
         config.path(),
-        current_marker(),
+        current_state(),
         When::AtLogin,
         Box::new(|| {}),
     );
@@ -189,11 +222,10 @@ pub fn first_run(paths: &ServerPaths, config_path: &Path, writes: Writes, truste
     if !files::should_show(marker.exists(), trusted, config) {
         return false;
     }
-    let marker = Some(marker);
     match show(
         &Env::current(),
         config_path,
-        marker,
+        Some(paths.state.clone()),
         When::AtLogin,
         Box::new(|| {}),
     ) {
@@ -259,7 +291,7 @@ fn run_here(env: &Env) -> Result<(), String> {
     let waker = main_loop.waker();
     let config = FileConfig::from_env();
     let stop: Box<dyn Fn()> = Box::new(move || waker.stop());
-    show(env, config.path(), current_marker(), When::Now, stop)?;
+    show(env, config.path(), current_state(), When::Now, stop)?;
     main_loop.run(|| {});
     Ok(())
 }
@@ -326,7 +358,7 @@ mod tests {
         let env = env_at(home);
         let config = home.join(".config/micwm/init.lua");
 
-        let before = content(&env, &config);
+        let before = content(&env, &config, None);
         assert_eq!(before.config, ConfigFile::Missing);
         assert_eq!(before.autostart, Autostart::Missing);
         assert_eq!(before.config_display, "~/.config/micwm/init.lua");
@@ -337,7 +369,7 @@ mod tests {
         fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
         fs::write(home.join("Library/LaunchAgents/dev.micovi.micwm.plist"), "").unwrap();
 
-        let after = content(&env, &config);
+        let after = content(&env, &config, None);
         assert_eq!(after.config, ConfigFile::Present);
         assert_eq!(after.autostart, Autostart::Installed);
         assert_eq!(after.keys_note, "Read from ~/.config/micwm/init.lua");
@@ -349,7 +381,7 @@ mod tests {
         let config = temp.path().join("init.lua");
         fs::write(&config, "this is not lua").unwrap();
         assert_eq!(
-            content(&env_at(temp.path()), &config).config,
+            content(&env_at(temp.path()), &config, None).config,
             ConfigFile::Present
         );
     }
@@ -363,7 +395,7 @@ mod tests {
         let flag = Rc::clone(&ran);
         let called = actions(
             temp.path().join("init.lua"),
-            Some(marker.clone()),
+            Some(temp.path().join("state/state.json")),
             Box::new(|| Ok(())),
             Box::new(move || flag.set(true)),
         );
@@ -378,7 +410,7 @@ mod tests {
         let marker = temp.path().join("state/onboarded");
         let called = actions(
             temp.path().join("init.lua"),
-            Some(marker.clone()),
+            Some(temp.path().join("state/state.json")),
             Box::new(|| Err("no launchd here".to_owned())),
             Box::new(|| {}),
         );
@@ -388,5 +420,65 @@ mod tests {
         );
         (called.closed)();
         assert!(marker.exists());
+    }
+
+    #[test]
+    fn the_checkboxes_read_and_write_telemetry_json() {
+        let temp = TempDir::new();
+        let state = temp.path().join("state/state.json");
+        let config = temp.path().join("init.lua");
+        let shown = content(&env_at(temp.path()), &config, Some(&state));
+        let defaults = Telemetry {
+            usage: true,
+            crashes: false,
+        };
+        assert_eq!(shown.telemetry, defaults);
+        assert_eq!(
+            content(&env_at(temp.path()), &config, None).telemetry,
+            defaults
+        );
+        let called = actions(
+            config.clone(),
+            Some(state.clone()),
+            Box::new(|| Ok(())),
+            Box::new(|| {}),
+        );
+        let wanted = Telemetry {
+            usage: false,
+            crashes: true,
+        };
+        (called.set_telemetry)(wanted).unwrap();
+        assert_eq!(
+            content(&env_at(temp.path()), &config, Some(&state)).telemetry,
+            wanted
+        );
+    }
+
+    #[test]
+    fn a_checkbox_that_cannot_write_says_why() {
+        let temp = TempDir::new();
+        let wanted = Telemetry {
+            usage: false,
+            crashes: false,
+        };
+        let nowhere = actions(
+            temp.path().join("init.lua"),
+            None,
+            Box::new(|| Ok(())),
+            Box::new(|| {}),
+        );
+        assert_eq!(
+            (nowhere.set_telemetry)(wanted),
+            Err("cannot find the state directory".to_owned())
+        );
+        fs::write(temp.path().join("state"), "a file").unwrap();
+        let blocked = actions(
+            temp.path().join("init.lua"),
+            Some(temp.path().join("state/state.json")),
+            Box::new(|| Ok(())),
+            Box::new(|| {}),
+        );
+        let error = (blocked.set_telemetry)(wanted).unwrap_err();
+        assert!(error.starts_with("cannot write"), "{error}");
     }
 }

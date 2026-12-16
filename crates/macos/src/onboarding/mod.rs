@@ -9,7 +9,7 @@ pub(crate) mod pages;
 pub(crate) mod style;
 mod window;
 
-pub use self::content::{Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow};
+pub use self::content::{Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow, Telemetry};
 
 use crate::error::Error;
 
@@ -19,6 +19,8 @@ pub struct Actions {
     pub create_config: Box<dyn Fn() -> Result<(), String>>,
     /// "Turn on": installs the launch agent, or says why it could not.
     pub install_service: Box<dyn Fn() -> Result<(), String>>,
+    /// A telemetry checkbox: writes the new choices, or says why it could not.
+    pub set_telemetry: Box<dyn Fn(Telemetry) -> Result<(), String>>,
     /// Runs once when the window closes, by "Done" or the close button.
     pub closed: Box<dyn Fn()>,
 }

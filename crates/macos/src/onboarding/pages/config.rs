@@ -1,4 +1,4 @@
-//! Step 5: the config file, reloading, and autostart.
+//! Step 5: the config file, reloading, autostart, and what telemetry may send.
 
 use std::rc::Rc;
 
@@ -13,12 +13,19 @@ use super::{Dispatch, RELOAD, count, page_frame, rect};
 use crate::ffi::onboarding::{Align, Canvas, Painter, Role, Scene, text_size};
 use crate::onboarding::art::Box2;
 use crate::onboarding::content::{Autostart, ConfigFile};
-use crate::onboarding::flow::{Event, State};
+use crate::onboarding::flow::{Event, Share, State};
 use crate::onboarding::style;
 
 const STARTS_AT_LOGIN: &str = "Starts at login";
 const TURN_ON: &str = "Turn on";
 const AGENT: &str = "LaunchAgent dev.micovi.micwm";
+
+/// The telemetry checkboxes: title, and what is sent.
+const USAGE: (&str, &str) = ("Share anonymous usage", "Version, macOS, language; daily");
+const CRASHES: (&str, &str) = ("Send crash reports", "Where it crashed; failed updates");
+
+/// Between a checkbox and its texts.
+const CHECKBOX_GAP: f64 = 10.0;
 
 fn card_frame(index: u32) -> Box2 {
     let y = style::CONFIG_TOP + f64::from(index) * (style::CONFIG_CARD_HEIGHT + style::CARD_GAP);
@@ -57,11 +64,15 @@ pub fn page(mtm: MainThreadMarker, state: &Rc<State>, dispatch: &Dispatch) -> Re
     let frames = button_frames(state);
     let drawn = Rc::clone(state);
     page.on_draw(move |p| {
-        scene(p, Scene::Dusk, style::CONFIG_SCENE);
+        scene(p, Scene::Dusk, style::SETUP_SCENE);
         editor_art(p, drawn.seconds());
-        heading(p, style::CONFIG_TITLE_TOP, "Make it *yours*", None);
+        heading(p, style::SETUP_TITLE_TOP, "Make it *yours*", None);
         cards(p, &drawn, &frames);
+        privacy_card(p);
     });
+    for (share, frame) in share_frames() {
+        page.addSubview(&share_toggle(mtm, share, frame, state, dispatch));
+    }
     let [config, reload, install] = frames;
     if let Some(frame) = config {
         let label = config_label(state.config.get());
@@ -176,9 +187,91 @@ fn cards(p: &Painter, state: &State, frames: &[Option<Box2>; 3]) {
     }
 }
 
+/// The two halves of the privacy card, left then right.
+fn share_frames() -> [(Share, Box2); 2] {
+    let card = card_frame(3);
+    let half = card.w / 2.0;
+    [
+        (Share::Usage, rect(card.x, card.y, half, card.h)),
+        (Share::Crashes, rect(card.x + half, card.y, half, card.h)),
+    ]
+}
+
+/// The fourth card, with a line between its two checkboxes.
+fn privacy_card(p: &Painter) {
+    let frame = card_frame(3);
+    card(p, frame);
+    let middle = frame.x + frame.w / 2.0;
+    let inset = 10.0;
+    let ends = [
+        (middle, frame.y + inset),
+        (middle, frame.y + frame.h - inset),
+    ];
+    p.line(&ends, 1.0, Role::Separator);
+}
+
+/// A telemetry checkbox with its title and what it sends; a click flips it.
+fn share_toggle(
+    mtm: MainThreadMarker,
+    share: Share,
+    frame: Box2,
+    state: &Rc<State>,
+    dispatch: &Dispatch,
+) -> Retained<Canvas> {
+    let canvas = Canvas::new(mtm, frame);
+    let drawn = Rc::clone(state);
+    canvas.on_draw(move |p| draw_toggle(p, share, &drawn));
+    let send = Rc::clone(dispatch);
+    canvas.on_click(move || send(Event::Share(share)));
+    canvas
+}
+
+fn draw_toggle(p: &Painter, share: Share, state: &State) {
+    if p.pressed() {
+        p.set_alpha(0.6);
+    }
+    let side = style::CHECKBOX;
+    let mark = rect(style::CARD_PAD, (p.height() - side) / 2.0, side, side);
+    checkbox(p, mark, share.of(state.telemetry.get()));
+    let (title, sends) = match share {
+        Share::Usage => USAGE,
+        Share::Crashes => CRASHES,
+    };
+    let error = state.telemetry_error.borrow();
+    let line = match error.as_ref() {
+        Some((failed, reason)) if *failed == share => (reason.as_str(), Role::Red),
+        Some(_) | None => (sends, Role::Secondary),
+    };
+    let x = mark.x + side + CHECKBOX_GAP;
+    let at = (x, style::CARD_TITLE_Y);
+    p.text(title, at, (style::STRONG, Role::Label), Align::Left);
+    let room = p.width() - style::CARD_PAD - x;
+    let fitted = ellipsize(line.0, room, |text| text_size(text, style::CAPTION).0);
+    let at = (x, style::CARD_LINE_Y);
+    p.text(&fitted, at, (style::CAPTION, line.1), Align::Left);
+}
+
+/// A checkbox: filled with a check mark when on, outlined when off.
+fn checkbox(p: &Painter, frame: Box2, on: bool) {
+    let radius = style::CHECKBOX_RADIUS;
+    if !on {
+        p.fill(frame, radius, Role::Raised);
+        p.stroke(frame, radius, Role::Tertiary, 1.0);
+        return;
+    }
+    p.fill(frame, radius, Role::Accent);
+    let (x, y, s) = (frame.x, frame.y, frame.w / 16.0);
+    let mark = [
+        (x + 4.0 * s, y + 8.5 * s),
+        (x + 7.0 * s, y + 11.5 * s),
+        (x + 12.0 * s, y + 5.0 * s),
+    ];
+    p.line(&mark, 2.0 * s, Role::White);
+}
+
 /// An editor window on the dusk scene, with Lua lines and a blinking cursor.
 fn editor_art(p: &Painter, seconds: f64) {
-    let frame = rect(64.0, style::EDITOR_TOP, 150.0, 84.0);
+    let frame = style::EDITOR;
     drop_shadow(p, frame, 9.0);
     window_glyph(p, frame, Role::Night);
     let lines = [

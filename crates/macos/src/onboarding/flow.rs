@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use crate::onboarding::style;
-use crate::onboarding::{Autostart, ConfigFile, Content};
+use crate::onboarding::{Autostart, ConfigFile, Content, Telemetry};
 
 /// One screen of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +94,41 @@ pub const fn footer(step: Step, trusted: bool) -> Footer {
     }
 }
 
+/// One of the two telemetry checkboxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    /// "Share anonymous usage".
+    Usage,
+    /// "Send crash reports".
+    Crashes,
+}
+
+impl Share {
+    /// The choices with this one flipped.
+    #[must_use]
+    pub const fn flip(self, telemetry: Telemetry) -> Telemetry {
+        match self {
+            Self::Usage => Telemetry {
+                usage: !telemetry.usage,
+                ..telemetry
+            },
+            Self::Crashes => Telemetry {
+                crashes: !telemetry.crashes,
+                ..telemetry
+            },
+        }
+    }
+
+    /// Whether this one is on.
+    #[must_use]
+    pub const fn of(self, telemetry: Telemetry) -> bool {
+        match self {
+            Self::Usage => telemetry.usage,
+            Self::Crashes => telemetry.crashes,
+        }
+    }
+}
+
 /// What the user did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -111,6 +146,8 @@ pub enum Event {
     Copy,
     /// "Turn on" for starting at login.
     TurnOn,
+    /// A telemetry checkbox.
+    Share(Share),
 }
 
 /// One tick of the "Copied" countdown: `None` once it runs out.
@@ -139,6 +176,10 @@ pub struct State {
     pub autostart: Cell<Autostart>,
     /// Why "Turn on" failed.
     pub autostart_error: RefCell<Option<String>>,
+    /// The telemetry choices, updated after a checkbox.
+    pub telemetry: Cell<Telemetry>,
+    /// Which checkbox failed to write, and why.
+    pub telemetry_error: RefCell<Option<(Share, String)>>,
     /// For how many more ticks "Copy" shows "Copied".
     pub copied: Cell<Option<u32>>,
 }
@@ -214,6 +255,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_checkbox_flips_only_its_own_choice() {
+        let both = Telemetry {
+            usage: true,
+            crashes: false,
+        };
+        let usage = Share::Usage.flip(both);
+        assert!(!usage.usage && !usage.crashes);
+        let crashes = Share::Crashes.flip(both);
+        assert!(crashes.usage && crashes.crashes);
+        assert!(Share::Usage.of(both));
+        assert!(!Share::Crashes.of(both));
     }
 
     #[test]

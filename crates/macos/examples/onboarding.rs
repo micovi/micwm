@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use micwm_macos::MainLoop;
 use micwm_macos::onboarding::{
-    self, Actions, Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow,
+    self, Actions, Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow, Telemetry,
 };
 
 fn cap(text: &str) -> KeyPart {
@@ -72,6 +72,10 @@ fn sample() -> Content {
         config_display: "~/.config/micwm/init.lua".to_owned(),
         config: ConfigFile::Present,
         autostart: Autostart::Installed,
+        telemetry: Telemetry {
+            usage: true,
+            crashes: false,
+        },
     }
 }
 
@@ -102,6 +106,7 @@ fn open() -> ExitCode {
     let actions = Actions {
         create_config: Box::new(|| Ok(())),
         install_service: Box::new(|| Ok(())),
+        set_telemetry: Box::new(|_| Ok(())),
         closed: Box::new(move || waker.stop()),
     };
     if let Err(error) = onboarding::show(sample(), actions) {

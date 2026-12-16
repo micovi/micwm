@@ -8,7 +8,7 @@ use objc2_app_kit::NSApplication;
 use super::Onboarding;
 use crate::error::Error;
 use crate::ffi::onboarding as native;
-use crate::onboarding::flow::Step;
+use crate::onboarding::flow::{Share, Step};
 use crate::onboarding::style;
 use crate::onboarding::{Actions, Autostart, ConfigFile, Content};
 
@@ -45,6 +45,10 @@ const SAMPLE_ERROR: &str = "could not create /Users/someone/.config/micwm/init.l
 const SAMPLE_SERVICE_ERROR: &str = "launchctl bootstrap gui/501 \
                                     /Users/someone/Library/LaunchAgents/dev.micovi.micwm.plist \
                                     failed: Bootstrap failed: 5: Input/output error";
+
+/// What a failed telemetry checkbox says in the worst-case picture.
+const SAMPLE_TELEMETRY_ERROR: &str = "cannot write /Users/someone/.local/state/micwm/telemetry.json: \
+                                      Permission denied (os error 13)";
 
 /// Renders every step in light and dark to
 /// `dir/step<N>[-granted|-scroll|-off|-missing]-<light|dark>.png`, without showing the window
@@ -85,11 +89,14 @@ fn render(
     let actions = Actions {
         create_config: Box::new(|| Ok(())),
         install_service: Box::new(|| Ok(())),
+        set_telemetry: Box::new(|_| Ok(())),
         closed: Box::new(|| {}),
     };
     let this = Onboarding::new(mtm, content, actions, false);
     *this.state.config_error.borrow_mut() = error.map(str::to_owned);
     *this.state.autostart_error.borrow_mut() = error.map(|_| SAMPLE_SERVICE_ERROR.to_owned());
+    *this.state.telemetry_error.borrow_mut() =
+        error.map(|_| (Share::Crashes, SAMPLE_TELEMETRY_ERROR.to_owned()));
     for (dark, mode) in [(false, "light"), (true, "dark")] {
         native::set_appearance(&this.window, dark);
         for (step, granted, suffix) in shots {
