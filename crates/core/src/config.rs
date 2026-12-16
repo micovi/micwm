@@ -58,7 +58,7 @@ impl Default for BorderStyle {
     fn default() -> Self {
         Self {
             width: 3,
-            radius: 10,
+            radius: 16,
             color: BorderColor::Accent,
         }
     }
@@ -178,7 +178,7 @@ mod tests {
             BorderStyle::default(),
             BorderStyle {
                 width: 3,
-                radius: 10,
+                radius: 16,
                 color: BorderColor::Accent,
             }
         );

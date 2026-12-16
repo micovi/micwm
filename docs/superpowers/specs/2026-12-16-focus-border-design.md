@@ -8,12 +8,12 @@ A thin ring around the focused window, so the eye finds it at once.
 
   ```lua
   m.set { border = true }                                          -- defaults
-  m.set { border = { width = 4, radius = 12, color = "#ff8800" } }  -- any subset
+  m.set { border = { width = 4, radius = 20, color = "#ff8800" } }  -- any subset
   m.set { border = false }
   ```
 
   `width` is 1 to 20 points (default 3), `radius` the corner radius of the window
-  it surrounds, 0 to 40 points (default 10), `color` `"accent"` (default: the macOS
+  it surrounds, 0 to 40 points (default 16), `color` `"accent"` (default: the macOS
   accent colour, followed live when it changes) or `"#rrggbb"`.
 - Shown around the focused window of the visible workspace when that window is tiled
   or floating, zoomed included. Hidden when no managed window has focus, when the

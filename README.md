@@ -187,7 +187,7 @@ A ring around the focused window, off by default:
 
 ```lua
 m.set { border = true }                                          -- accent colour, 3 points
-m.set { border = { width = 4, radius = 12, color = "#ff8800" } }  -- any of the three
+m.set { border = { width = 4, radius = 20, color = "#ff8800" } }  -- any of the three
 ```
 
 `width` is 1 to 20 points and the ring sits outside the window, in the gap, so keep

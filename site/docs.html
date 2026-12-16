@@ -155,7 +155,7 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
         <dt><code>default_layout</code> · string</dt>
         <dd>Layout for new workspaces. The default <code>"bsp"</code> splits the available space into two rectangles at each step. Only BSP is implemented. The parser accepts <code>"niri"</code>, but a workspace created with it falls back to BSP. The command <code>layout niri</code> returns an error.</dd>
         <dt><code>border</code> · boolean or table</dt>
-        <dd>A ring around the focused window. Off by default. <code>true</code> draws it in your macOS accent colour, 3 points wide. A table sets any of <code>width</code> (1–20 points), <code>radius</code> (0–40, the corner radius of your windows, default 10) and <code>color</code> (<code>"accent"</code> or <code>"#rrggbb"</code>), for example <code>m.set { border = { width = 4, color = "#ff8800" } }</code>. The ring sits outside the window, in the gap, so keep <code>gaps</code> at least as wide. Windows in front of the focused one cover it.</dd>
+        <dd>A ring around the focused window. Off by default. <code>true</code> draws it in your macOS accent colour, 3 points wide. A table sets any of <code>width</code> (1–20 points), <code>radius</code> (0–40, the corner radius of your windows, default 16) and <code>color</code> (<code>"accent"</code> or <code>"#rrggbb"</code>), for example <code>m.set { border = { width = 4, color = "#ff8800" } }</code>. The ring sits outside the window, in the gap, so keep <code>gaps</code> at least as wide. Windows in front of the focused one cover it.</dd>
       </dl>
     </section>
 
