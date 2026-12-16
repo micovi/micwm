@@ -91,6 +91,7 @@ cask "micwm" do
   homepage "https://github.com/micovi/micwm"
 
   depends_on arch: :arm64
+  depends_on :macos
 
   app "micwm.app"
   binary "#{appdir}/micwm.app/Contents/MacOS/micwm"
