@@ -80,6 +80,7 @@ struct Out {
     focus: FocusRequest,
     close: Option<WindowId>,
     exec: Option<String>,
+    shortcuts: bool,
     events: Vec<EventKind>,
 }
 
@@ -213,6 +214,9 @@ impl World {
         }
         effects.extend(out.close.map(Effect::Close));
         effects.extend(out.exec.map(Effect::Exec));
+        if out.shortcuts {
+            effects.push(Effect::ToggleShortcuts);
+        }
         for kind in out.events {
             effects.push(Effect::Publish(Event {
                 revision: self.revision,

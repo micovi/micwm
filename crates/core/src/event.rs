@@ -72,6 +72,8 @@ pub enum Effect {
     Close(WindowId),
     /// Run a shell command line with `/bin/sh -c` without waiting for it.
     Exec(String),
+    /// Show the key binding overlay, or hide it when it is shown.
+    ToggleShortcuts,
     /// Send an event to subscribers.
     Publish(Event),
 }

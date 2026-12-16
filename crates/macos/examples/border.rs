@@ -17,7 +17,9 @@ use micwm_macos::{FocusBorder, MainLoop};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [id, x, y, w, h, rest @ ..] = args.as_slice() else {
-        return Err("usage: border <window id> <x> <y> <w> <h> [#rrggbb|accent] [seconds] [radius]".into());
+        return Err(
+            "usage: border <window id> <x> <y> <w> <h> [#rrggbb|accent] [seconds] [radius]".into(),
+        );
     };
     let frame = Rect::new(x.parse()?, y.parse()?, w.parse()?, h.parse()?);
     let mut style = BorderStyle::default();

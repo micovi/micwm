@@ -99,6 +99,8 @@ pub enum Command {
     Retile,
     /// `mode <name>`: switch the binding mode.
     Mode(String),
+    /// `shortcuts`: show the overlay with every key binding, or hide it when shown.
+    Shortcuts,
     /// `exec <shell command>`: run the rest of the line with `/bin/sh -c`, without
     /// waiting for it. The text is kept verbatim, trimmed at both ends.
     Exec(String),
@@ -135,6 +137,7 @@ impl fmt::Display for Command {
             Self::Close => f.write_str("close"),
             Self::Retile => f.write_str("retile"),
             Self::Mode(name) => write!(f, "mode {name}"),
+            Self::Shortcuts => f.write_str("shortcuts"),
             Self::Exec(line) => write!(f, "{EXEC} {line}"),
         }
     }
@@ -247,7 +250,7 @@ fn exec(rest: &str) -> Result<Command, ParseError> {
 }
 
 /// The command names, in the order of the grammar.
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "focus",
     "move",
     "swap",
@@ -261,6 +264,7 @@ const NAMES: [&str; 13] = [
     "close",
     "retile",
     "mode",
+    "shortcuts",
 ];
 
 fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, ParseError> {
@@ -279,6 +283,7 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "close" => Command::Close,
         "retile" => Command::Retile,
         "mode" => Command::Mode(arguments.name()?),
+        "shortcuts" => Command::Shortcuts,
         other => return Err(ParseError::UnknownCommand(other.to_owned())),
     };
     match arguments.words.next() {

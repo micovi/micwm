@@ -75,7 +75,11 @@ fn set_frames(effects: &[Effect]) -> Vec<(u32, Rect)> {
     for effect in effects {
         match effect {
             Effect::SetFrame { window, frame } => frames.push((window.0, *frame)),
-            Effect::Focus(_) | Effect::Close(_) | Effect::Exec(_) | Effect::Publish(_) => {}
+            Effect::Focus(_)
+            | Effect::Close(_)
+            | Effect::Exec(_)
+            | Effect::ToggleShortcuts
+            | Effect::Publish(_) => {}
         }
     }
     frames
@@ -86,7 +90,11 @@ fn focus_effect(effects: &[Effect]) -> Option<u32> {
     for effect in effects {
         match effect {
             Effect::Focus(window) => focus = Some(window.0),
-            Effect::SetFrame { .. } | Effect::Close(_) | Effect::Exec(_) | Effect::Publish(_) => {}
+            Effect::SetFrame { .. }
+            | Effect::Close(_)
+            | Effect::Exec(_)
+            | Effect::ToggleShortcuts
+            | Effect::Publish(_) => {}
         }
     }
     focus
@@ -97,7 +105,11 @@ fn events(effects: &[Effect]) -> Vec<EventKind> {
     for effect in effects {
         match effect {
             Effect::Publish(event) => events.push(event.kind.clone()),
-            Effect::SetFrame { .. } | Effect::Focus(_) | Effect::Close(_) | Effect::Exec(_) => {}
+            Effect::SetFrame { .. }
+            | Effect::Focus(_)
+            | Effect::Close(_)
+            | Effect::Exec(_)
+            | Effect::ToggleShortcuts => {}
         }
     }
     events

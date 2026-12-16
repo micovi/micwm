@@ -74,6 +74,7 @@ fn parses_every_spec_command() {
             "exec open -a Terminal",
             Command::Exec(name("open -a Terminal")),
         ),
+        ("shortcuts", Command::Shortcuts),
     ];
     for (text, expected) in cases {
         assert_eq!(parse(text), Ok(expected.clone()), "{text}");
@@ -150,6 +151,7 @@ fn errors_carry_the_offending_text() {
         ("layout grid", ParseError::InvalidLayout(name("grid"))),
         ("mode", missing("mode", "a name")),
         ("zoom now", ParseError::UnexpectedArgument(name("now"))),
+        ("shortcuts all", ParseError::UnexpectedArgument(name("all"))),
         (
             "close window:1",
             ParseError::UnexpectedArgument(name("window:1")),
@@ -241,6 +243,7 @@ fn command() -> impl Strategy<Value = Command> {
         word().prop_map(Command::MoveToWorkspaceFollow),
         prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
         Just(Command::Close),
+        Just(Command::Shortcuts),
         word().prop_map(Command::Mode),
         "[!-~]([ -~]{0,20}[!-~])?".prop_map(Command::Exec),
     ]
