@@ -302,18 +302,58 @@ fn zoom_respects_gaps() {
 fn float_toggles_between_tiled_and_floating() {
     let mut world = world_with(2);
     let effects = run(&mut world, "float");
-    assert_eq!(set_frames(&effects), vec![(1, SCREEN)]);
+    let centered = Rect::new(200, 90, 600, 420);
+    assert_eq!(set_frames(&effects), vec![(1, SCREEN), (2, centered)]);
     assert_eq!(state(&world, 2), WindowState::Floating);
     assert_eq!(world.focused_window(), Some(id(2)));
     assert_eq!(
         world.layout_frames(WorkspaceId(1)),
-        vec![(id(1), SCREEN), (id(2), RIGHT)]
+        vec![(id(1), SCREEN), (id(2), centered)]
     );
 
     let effects = run(&mut world, "float");
-    assert_eq!(set_frames(&effects), vec![(1, LEFT)]);
+    assert_eq!(set_frames(&effects), vec![(1, LEFT), (2, RIGHT)]);
     assert_eq!(state(&world, 2), WindowState::Tiled);
     assert_eq!(world.workspaces()[0].floating, vec![]);
+}
+
+#[test]
+fn a_floated_window_is_centered_within_the_gaps_and_keeps_its_minimum() {
+    let mut config = config();
+    config.settings.gaps = 10;
+    let mut world = World::new(config, SCREEN);
+    world.apply(appear(1, WindowKind::Tiled)).unwrap();
+    // The window answers a smaller request with 700 points: that is its minimum width.
+    let full = Rect::new(10, 10, 980, 580);
+    world
+        .apply(Input::FrameObserved {
+            id: id(1),
+            frame: full,
+        })
+        .unwrap();
+    world.apply(appear(2, WindowKind::Tiled)).unwrap();
+    let left = world.window(id(1)).unwrap().frame;
+    world
+        .apply(Input::FrameObserved {
+            id: id(1),
+            frame: Rect::new(left.x, left.y, 700, left.h),
+        })
+        .unwrap();
+    run(&mut world, "focus left");
+    let effects = run(&mut world, "float");
+    let floated: Vec<(u32, Rect)> = set_frames(&effects)
+        .into_iter()
+        .filter(|(window, _)| *window == 1)
+        .collect();
+    // 60% of 980 is 588, raised to the 700-point minimum; 70% of 580 is 406.
+    assert_eq!(floated, vec![(1, Rect::new(150, 97, 700, 406))]);
+}
+
+#[test]
+fn a_window_that_floats_from_the_start_keeps_its_frame() {
+    let mut world = world();
+    let effects = world.apply(appear(1, WindowKind::Floating)).unwrap();
+    assert_eq!(set_frames(&effects), vec![]);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use super::{FocusRequest, Out, Request, World};
 use crate::command::{Command, FocusTarget};
 use crate::error::Error;
 use crate::event::EventKind;
-use crate::geometry::Direction;
+use crate::geometry::{Direction, Rect, Size};
 use crate::ids::{WindowId, WorkspaceId};
 use crate::layout::{LayoutCommand, LayoutKind};
 use crate::target::Target;
@@ -243,7 +243,8 @@ impl World {
         match window.state() {
             WindowState::Tiled => {
                 window.kind = WindowKind::Floating;
-                window.floating_frame = window.requested.unwrap_or(window.info.frame);
+                let area = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
+                window.floating_frame = centered(area, window.minimum);
                 workspace.add_floating(id);
             }
             WindowState::Floating => {
@@ -337,4 +338,12 @@ enum Follow {
 enum Step {
     Next,
     Prev,
+}
+
+/// Where a window that starts to float goes: centered in `area`, 60% as wide and 70% as
+/// tall, at least its known minimum and at most the area.
+fn centered(area: Rect, minimum: Size) -> Rect {
+    let w = (area.w * 3 / 5).max(minimum.w).min(area.w);
+    let h = (area.h * 7 / 10).max(minimum.h).min(area.h);
+    Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h)
 }

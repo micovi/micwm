@@ -149,7 +149,7 @@
 //! | `swap <target>` | Exchanges the focused tiled window with another tiled window, also across workspaces. |
 //! | `resize <direction> <percent>` | Moves the focused window's edge toward the direction by a percentage of the parent split. A window without a split on that side moves its opposite edge the same way. Ratios stay within 10%..90%. |
 //! | `zoom` | Toggles zoom of the focused tiled window. |
-//! | `float` | Toggles the focused window between tiled and floating. |
+//! | `float` | Toggles the focused window between tiled and floating. A window that starts to float is centered in the screen inside the gaps, 60% wide and 70% tall, never below its known minimum. |
 //! | `split <direction>` | The next window inserted goes on that side of its anchor. |
 //! | `workspace <name>` | Shows the workspace, creating it when needed. |
 //! | `workspace back` | Shows the workspace that was visible before the current one; repeated, it toggles between the two. Without one it does nothing. `back` is reserved here: a workspace named `back` (a rule can create one) is not shown by `workspace back`; focusing one of its windows shows it, and `move-to-workspace back` still sends windows there. |

@@ -87,7 +87,7 @@ LaunchAgent (see [Autostart](#autostart)); a failure shows in red on the card.
 | `alt-shift-1` ... `alt-shift-9` | `move-to-workspace 1` ... `9` |
 | `alt-tab` | `workspace back` (the workspace shown before; again to return) |
 | `alt-f` | `zoom` (show the focused window alone; ends when focus moves) |
-| `alt-shift-space` | `float` (take the window out of, or back into, the layout) |
+| `alt-shift-space` | `float` (take the window out of the layout and center it, or put it back) |
 | `alt-shift-r` | `retile` (put windows moved or resized with the mouse back in place) |
 | `alt-r` | `mode resize` |
 | `alt-shift-/` (⌥⇧?) | `shortcuts` (every key binding, at the right edge of the screen) |
