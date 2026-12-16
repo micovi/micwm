@@ -4,7 +4,9 @@
 use std::rc::Rc;
 
 use micwm_core::target::is_name;
-use micwm_core::{Command, DEFAULT_MODE, KeyChord, LayoutKind, Rule, UpdateCheck};
+use micwm_core::{
+    BorderColor, BorderStyle, Command, DEFAULT_MODE, KeyChord, LayoutKind, Rule, UpdateCheck,
+};
 use mlua::{Lua, MultiValue, Table, Value};
 
 use crate::context::{Context, caller_line};
@@ -13,7 +15,8 @@ use crate::value::Reader;
 
 /// The name `require` accepts.
 const MODULE: &str = "micwm";
-const SET_FIELDS: &[&str] = &["gaps", "default_layout", "update_check"];
+const SET_FIELDS: &[&str] = &["gaps", "default_layout", "update_check", "border"];
+const BORDER_FIELDS: &[&str] = &["width", "radius", "color"];
 const RULE_FIELDS: &[&str] = &["app", "float", "workspace"];
 const MODE_NAME: &str = "a mode name (one word without `:`, not `focused`, no leading `#`)";
 const WORKSPACE_NAME: &str =
@@ -70,6 +73,8 @@ fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
             let expected = "a whole number from 0 to 4294967295";
             settings.gaps = u32::try_from(number)
                 .map_err(|_| reader.invalid(&what, &number.to_string(), expected))?;
+        } else if field == "border" {
+            settings.border = border(reader, &value)?;
         } else if field == "update_check" {
             let text = reader.string(&value, &what)?;
             settings.update_check = match text.as_str() {
@@ -86,6 +91,60 @@ fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
     }
     reader.ctx.builder.borrow_mut().config.settings = settings;
     Ok(())
+}
+
+/// `true`, `false`, or a table with any of `width`, `radius` and `color`.
+fn border(reader: &Reader, value: &Value) -> mlua::Result<Option<BorderStyle>> {
+    let what = "`border` in `set`";
+    if let Value::Boolean(on) = value {
+        return Ok(on.then(BorderStyle::default));
+    }
+    if !value.is_table() {
+        let found = crate::value::type_of(value);
+        return Err(reader.invalid(what, found, "a boolean or a table"));
+    }
+    let mut style = BorderStyle::default();
+    for (field, value) in reader.fields(value, "border", BORDER_FIELDS)? {
+        let what = format!("`{field}` in `border`");
+        if field == "color" {
+            let text = reader.string(&value, &what)?;
+            style.color = border_color(&text)
+                .ok_or_else(|| reader.invalid(&what, &text, "\"accent\" or \"#rrggbb\""))?;
+        } else if field == "width" {
+            style.width = ranged(reader, &value, &what, BorderStyle::WIDTHS, "1 to 20")?;
+        } else {
+            style.radius = ranged(reader, &value, &what, BorderStyle::RADII, "0 to 40")?;
+        }
+    }
+    Ok(Some(style))
+}
+
+fn ranged(
+    reader: &Reader,
+    value: &Value,
+    what: &str,
+    range: std::ops::RangeInclusive<u32>,
+    expected: &'static str,
+) -> mlua::Result<u32> {
+    let number = reader.integer(value, what)?;
+    u32::try_from(number)
+        .ok()
+        .filter(|number| range.contains(number))
+        .ok_or_else(|| reader.invalid(what, &number.to_string(), expected))
+}
+
+/// `"accent"` or `"#rrggbb"` in either case.
+fn border_color(text: &str) -> Option<BorderColor> {
+    if text == "accent" {
+        return Some(BorderColor::Accent);
+    }
+    let hex = text.strip_prefix('#').filter(|hex| hex.len() == 6)?;
+    let channel = |index: usize| u8::from_str_radix(hex.get(index..index + 2)?, 16).ok();
+    Some(BorderColor::Rgb {
+        red: channel(0)?,
+        green: channel(2)?,
+        blue: channel(4)?,
+    })
 }
 
 fn bind(reader: &Reader, key: &Value, command: &Value) -> mlua::Result<()> {

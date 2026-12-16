@@ -136,12 +136,12 @@ fn unknown_set_field() {
     let kind = ErrorKind::UnknownField {
         function: "set",
         field: "gap".to_owned(),
-        expected: &["gaps", "default_layout", "update_check"],
+        expected: &["gaps", "default_layout", "update_check", "border"],
     };
     assert_error(&error, Some(3), &kind);
     assert_eq!(
         error.to_string(),
-        "test.lua:3: unknown field `gap` in `set` (fields: gaps, default_layout, update_check)"
+        "test.lua:3: unknown field `gap` in `set` (fields: gaps, default_layout, update_check, border)"
     );
 }
 
@@ -151,7 +151,7 @@ fn positional_set_value_is_an_unknown_field() {
     let kind = ErrorKind::UnknownField {
         function: "set",
         field: "1".to_owned(),
-        expected: &["gaps", "default_layout", "update_check"],
+        expected: &["gaps", "default_layout", "update_check", "border"],
     };
     assert_error(&error, Some(2), &kind);
 }

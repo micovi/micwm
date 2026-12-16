@@ -19,6 +19,51 @@ pub enum UpdateCheck {
     Manual,
 }
 
+/// The colour of the focus border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderColor {
+    /// The accent colour chosen in System Settings, followed when it changes.
+    #[default]
+    Accent,
+    /// A fixed colour.
+    Rgb {
+        /// Red, 0 to 255.
+        red: u8,
+        /// Green, 0 to 255.
+        green: u8,
+        /// Blue, 0 to 255.
+        blue: u8,
+    },
+}
+
+/// How the ring around the focused window looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BorderStyle {
+    /// The thickness of the ring in points, drawn outside the window's frame.
+    pub width: u32,
+    /// The corner radius of the window the ring surrounds, in points.
+    pub radius: u32,
+    /// The colour.
+    pub color: BorderColor,
+}
+
+impl BorderStyle {
+    /// The thinnest and thickest ring.
+    pub const WIDTHS: std::ops::RangeInclusive<u32> = 1..=20;
+    /// The smallest and largest corner radius.
+    pub const RADII: std::ops::RangeInclusive<u32> = 0..=40;
+}
+
+impl Default for BorderStyle {
+    fn default() -> Self {
+        Self {
+            width: 3,
+            radius: 10,
+            color: BorderColor::Accent,
+        }
+    }
+}
+
 /// Global settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -28,6 +73,8 @@ pub struct Settings {
     pub default_layout: LayoutKind,
     /// When to look for new releases.
     pub update_check: UpdateCheck,
+    /// The ring around the focused window; `None` shows none.
+    pub border: Option<BorderStyle>,
 }
 
 impl Default for Settings {
@@ -36,6 +83,7 @@ impl Default for Settings {
             gaps: 8,
             default_layout: LayoutKind::Bsp,
             update_check: UpdateCheck::Daily,
+            border: None,
         }
     }
 }
@@ -123,6 +171,15 @@ mod tests {
                 gaps: 8,
                 default_layout: LayoutKind::Bsp,
                 update_check: UpdateCheck::Daily,
+                border: None,
+            }
+        );
+        assert_eq!(
+            BorderStyle::default(),
+            BorderStyle {
+                width: 3,
+                radius: 10,
+                color: BorderColor::Accent,
             }
         );
     }

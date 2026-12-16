@@ -194,7 +194,9 @@ pub mod window;
 pub mod world;
 
 pub use crate::command::{Command, FocusTarget, Percent};
-pub use crate::config::{Config, DEFAULT_MODE, Rule, Settings, UpdateCheck};
+pub use crate::config::{
+    BorderColor, BorderStyle, Config, DEFAULT_MODE, Rule, Settings, UpdateCheck,
+};
 pub use crate::error::{Error, ParseError};
 pub use crate::event::{Effect, Event, EventKind, Input, LockState};
 pub use crate::geometry::{Direction, Orientation, Ratio, RatioOutOfRange, Rect, Size};

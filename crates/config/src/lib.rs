@@ -20,7 +20,7 @@
 //!
 //! | Function | Meaning |
 //! |---|---|
-//! | `set { gaps, default_layout }` | Changes settings. `gaps` is a whole number from 0; `default_layout` is `"bsp"` or `"niri"`. |
+//! | `set { gaps, default_layout, update_check, border }` | Changes settings. `gaps` is a whole number from 0; `default_layout` is `"bsp"` or `"niri"`; `update_check` is `"daily"` or `"manual"`; `border` is `true`, `false`, or `{ width = 1..20, radius = 0..40, color = "accent" or "#rrggbb" }`. |
 //! | `bind(key, command)` | Binds a key chord (`alt-shift-h`) to the exact text of a command. Outside a `mode` callback the binding belongs to the `default` mode. |
 //! | `mode(name, fn)` | Defines a mode. `bind` calls made while `fn` runs belong to it. |
 //! | `rule { app, float, workspace }` | Adds a per-app rule. `app` is the bundle ID and is required. |
