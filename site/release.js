@@ -1,5 +1,5 @@
 // Set this to X.Y.Z only after the signed DMG is publicly downloadable.
-const publishedVersion = ''
+const publishedVersion = '0.1.1'
 const local = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const dmgVersion = publishedVersion || (local ? '0.3.8' : '')
 
