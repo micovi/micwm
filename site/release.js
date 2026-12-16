@@ -1,5 +1,5 @@
-// Set this to X.Y.Z only after the signed DMG is publicly downloadable.
-const publishedVersion = '0.1.1'
+// The Site workflow sets this to the latest release when it deploys; keep it empty here.
+const publishedVersion = ''
 const local = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const dmgVersion = publishedVersion || (local ? '0.3.8' : '')
 

@@ -21,6 +21,7 @@ jobs:
     environment: release
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -108,6 +109,13 @@ jobs:
           git add Casks/micwm.rb
           git commit -m "Update micwm to $TAG"
           git push
+
+      - name: Redeploy the landing page
+        # Workflows started with GITHUB_TOKEN by workflow_dispatch do run, unlike
+        # those a release event would start.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
 
       - name: Remove the keychain
         if: always()

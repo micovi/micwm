@@ -11,6 +11,8 @@ A release is a pushed tag. `.github/workflows/release.yml` then:
 5. publishes a GitHub release with `micwm-<version>-arm64.zip`, `micwm-<version>-arm64.dmg`,
    and a `.sha256` for each;
 6. once the repository is public, writes `Casks/micwm.rb` to `micovi/homebrew-tap`.
+7. redeploys the landing page (`.github/workflows/site.yml`), which points its download
+   links at the latest release; `site/release.js` keeps `publishedVersion` empty in git.
 
 ## Cutting a release
 
