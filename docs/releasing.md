@@ -80,6 +80,8 @@ public `micovi/homebrew-tap` repository and add `TAP_TOKEN`; from the next relea
 users install with
 
 ```sh
+brew tap micovi/tap
+brew trust micovi/tap
 brew install --cask micovi/tap/micwm
 ```
 

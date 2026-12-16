@@ -16,6 +16,8 @@ Download the DMG from the [latest release](https://github.com/micovi/micwm/relea
 (Apple Silicon), or use Homebrew:
 
 ```sh
+brew tap micovi/tap
+brew trust micovi/tap
 brew install --cask micovi/tap/micwm
 ```
 
