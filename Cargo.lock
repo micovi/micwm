@@ -343,7 +343,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "micwm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "micwm-config"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "micwm-core",
  "mlua",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "micwm-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "proptest",
  "serde",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "micwm-ipc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "micwm-macos"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "block2",
  "micwm-core",
