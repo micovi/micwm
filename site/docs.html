@@ -266,6 +266,7 @@ m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pr
         <dt><code>move-to-workspace name [--follow]</code></dt><dd>Send the focused window to a workspace. Add <code>--follow</code> to go with it.</dd>
         <dt><code>layout bsp</code></dt><dd>Choose binary splitting for the visible workspace. BSP is the only supported engine.</dd>
         <dt><code>mode name</code></dt><dd>Activate a declared binding mode or return with <code>mode default</code>.</dd>
+        <dt><code>exec shell command</code></dt><dd>Run the rest of the line with <code>/bin/sh -c</code> in your home folder, without waiting. For example, <code>m.bind("alt-return", "exec open -na Terminal")</code>. The daemon started at login has a short <code>PATH</code>, so open apps with <code>open -a</code> and give other tools by full path. Failures appear in the log.</dd>
       </dl>
       <h3>How to target a window</h3>
       <p><code>focused</code> means the current window or visible workspace. Use an ID from <code>micwm ls</code>, such as <code>window:5121</code> or <code>workspace:2</code>. A workspace ID can differ from its name.</p>

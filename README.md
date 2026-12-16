@@ -2,13 +2,15 @@
 
 A small tiling window manager for macOS, written in Rust.
 
-- One binary: a daemon (`micwm server run`) that owns all state, and a command line
-  client that talks to it over a Unix socket.
+- One binary: a daemon that owns all state, and a command line client that talks to
+  it over a Unix socket.
 - Binary split tiling on one monitor, with virtual workspaces. Windows of workspaces
   that are not shown are parked in the bottom-right corner of the screen with one
   pixel visible. Native macOS Spaces are not touched.
 - Global hotkeys with modes, configured in `~/.config/micwm/init.lua`.
 - Needs the Accessibility permission and nothing else. SIP stays enabled.
+
+Website and docs: <https://micovi.github.io/micwm/>
 
 ## Install
 
@@ -21,34 +23,21 @@ brew trust micovi/tap
 brew install --cask micovi/tap/micwm
 ```
 
-Open the app once; it moves itself to Applications and walks you through setup.
+Open micwm. From the disk image it offers to move itself to Applications (see
+[Opening micwm.app](#opening-micwmapp)), then it starts tiling and opens the setup
+window, which walks you through the Accessibility permission, your keys, and starting
+at login. Intel Macs: [build from source](#building-from-source).
 
-## Build
+### The command line
 
-Requires Rust 1.98 or later and macOS on Apple Silicon or Intel.
-
-```sh
-cargo build --release          # target/release/micwm
-scripts/bundle.sh              # also builds dist/micwm.app
-```
-
-`scripts/bundle.sh` signs the bundle with the identity in `MICWM_SIGN_IDENTITY`, or ad
-hoc when the variable is unset. macOS ties the Accessibility permission of an ad hoc
-signed app to one exact build, so the permission is lost on every rebuild. Sign with a
-certificate (a self-signed code signing certificate from Keychain Access is enough) to
-keep it:
+Homebrew puts `micwm` on your `PATH`. For the DMG, add the app's executable folder:
 
 ```sh
-MICWM_SIGN_IDENTITY="my signing certificate" scripts/bundle.sh
+export PATH="/Applications/micwm.app/Contents/MacOS:$PATH"
+micwm server status
 ```
 
-The examples below assume `micwm` is on your `PATH`, for example:
-
-```sh
-alias micwm="$PWD/target/release/micwm"
-```
-
-## The Accessibility permission
+### The Accessibility permission
 
 macOS gives the permission to the app a process belongs to:
 
@@ -60,10 +49,14 @@ may be named "Device Control and Data Access".
 
 Only `micwm server run` (without `--dry-run`) ever shows the system prompt. Without the
 permission the daemon starts, says how to grant it, touches no window, and begins to
-work once the permission is there. If nothing happens after the grant, stop it with
-Ctrl-C and start it again.
+work once the permission is there. If nothing happens after the grant, choose
+**Restart micwm** in the menu bar.
 
-## Setup window
+The permission belongs to one signed app. Keep a single copy of `micwm.app`: a second
+one (for example in both `/Applications` and `~/Applications`) needs its own grant, and
+the login service runs only the copy it was installed from.
+
+### Setup window
 
 A small window in five steps: what micwm does, workspaces and the menu bar item, the
 Accessibility permission, your keys (read from `init.lua`), and where the config is.
@@ -84,69 +77,7 @@ list) and opens the pane.
 The last step's "Starts at login" card has a "Turn on" button that installs the
 LaunchAgent (see [Autostart](#autostart)); a failure shows in red on the card.
 
-To look at it without a daemon: `cargo run -p micwm-macos --example onboarding`, or
-`-- --snapshot <dir>` to render every step to PNG in light and dark.
-
-## First run
-
-Do these in order. Each step risks a little more than the one before.
-
-### a. Look at how windows classify (changes nothing, needs no daemon)
-
-```sh
-micwm debug windows
-```
-
-```text
-ID           PID   KIND      NATIVE  FRAME             APP
-window:5121  412   tiled     normal  1280x775+0+25     com.apple.Safari
-window:88    977   floating  normal  480x320+200+200   com.apple.systempreferences
-```
-
-`tiled` windows will get a place in the layout, `floating` ones are left where they
-are, `ignored` ones are never touched. If a normal app window shows as `floating` or
-`ignored`, or a popup shows as `tiled`, save its attributes so the rule can be fixed:
-
-```sh
-micwm debug dump-window --pid <PID>     # the focused window of that app
-sleep 3; micwm debug dump-window        # the focused window of the frontmost app
-```
-
-### b. Watch what it would do (moves nothing, registers no hotkeys)
-
-```sh
-micwm server run --dry-run -v
-```
-
-The daemon reads the real windows and runs the whole pipeline, but every frame write,
-focus change, and close is only logged (`dry run: would set frame of window:5121 to
-...`). In a second terminal, try commands and watch the log:
-
-```sh
-micwm ls
-micwm workspace 2
-micwm workspace 1
-micwm server stop
-```
-
-Check that the frames it would set look sensible for your screen. A dry run keeps its
-own state and layout files (`state.json.dry-run`, `layout.json.dry-run`) and never
-asks for the permission.
-
-### c. Run it for real, in a terminal
-
-```sh
-micwm server run --no-hotkeys -v      # first: commands from the CLI only
-micwm server run -v                   # then: with hotkeys
-```
-
-Keep the terminal visible. Ctrl-C puts every parked window back and exits.
-
-Once it works, `open dist/micwm.app` starts the daemon without a terminal (the app has
-no Dock icon and no window; stop it with `micwm server stop`). The app needs its own
-Accessibility grant. To start it at every login, see [Autostart](#autostart).
-
-### d. Default keys
+## Default keys
 
 | Key | Command |
 |---|---|
@@ -172,7 +103,7 @@ the way. These are the built-in defaults: if you already have your own
 `~/.config/micwm/init.lua`, it gets `alt-tab` only once you add
 `m.bind("alt-tab", "workspace back")` to it.
 
-### e. Command line
+## Command line
 
 Window commands also work as binding values. Administration commands such as
 `update install` are available only from the CLI or menu.
@@ -188,6 +119,7 @@ micwm move-to-workspace web --follow    # send it and go along
 micwm focus finder                  # by app name, window:<id>, #<position>, focused
 micwm close
 micwm retile                        # put windows moved by hand back in place
+micwm exec open -a Notes            # run a shell command (see Running commands)
 
 micwm ls                            # windows, then workspaces
 micwm ls --json                     # the daemon's answer as one JSON line
@@ -201,12 +133,130 @@ micwm server status -v              # also lists the recent failed AX calls
 micwm sync                          # read the screen and all windows again
 micwm reload                        # load init.lua again
 micwm server stop
-micwm onboarding                    # the setup window (see below)
+micwm onboarding                    # the setup window
 micwm service status                # the LaunchAgent (see Autostart)
 micwm --help
 ```
 
 `--json` works with every command. Errors go to stderr with exit code 1.
+
+## Configuration
+
+`~/.config/micwm/init.lua` (or `$XDG_CONFIG_HOME/micwm/init.lua`), Lua 5.4, evaluated at
+start and on `micwm reload` only.
+
+- No file: the built-in defaults, which are [`examples/init.lua`](examples/init.lua).
+  Copy that file to start your own.
+- A file with errors at start: the built-in defaults are used and `micwm server status`
+  shows the error with its line.
+- A file with errors on `micwm reload`: the command fails with the error and the
+  running config stays.
+
+```lua
+local m = require("micwm")
+
+m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
+m.bind("alt-h", "focus left")
+m.mode("resize", function()
+  m.bind("h", "resize left 5")
+  m.bind("escape", "mode default")
+end)
+m.rule { app = "com.apple.finder", float = true }
+m.rule { app = "com.spotify.client", workspace = "media" }
+```
+
+The Lua state is sandboxed: no `os`, `io`, `debug`, or `package`.
+
+Environment variables, honoured by the daemon and the client:
+
+| Variable | Replaces |
+|---|---|
+| `MICWM_SOCKET` | `micwm-<uid>.sock` in the per-user temp dir (`getconf DARWIN_USER_TEMP_DIR`, the `$TMPDIR` of a login shell) |
+| `MICWM_STATE` | `~/.local/state/micwm/state.json`; `layout.json` goes in the same directory |
+| `MICWM_CONFIG` | `~/.config/micwm/init.lua` |
+
+They make a second, separate instance possible, for example a dry run next to nothing
+else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
+--dry-run`. Give each instance a directory of its own: the layout file is always
+`layout.json` next to the state file, whatever the state file is called.
+Two instances that both move windows would fight; do not run two real ones.
+
+### Running commands
+
+`exec` runs the rest of the line with `/bin/sh -c` in your home folder and does not
+wait for it:
+
+```lua
+m.bind("alt-return", "exec open -na Terminal")
+m.bind("alt-shift-n", "exec open -a Notes")
+```
+
+The daemon started at login has launchd's short `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`),
+so use `open -a <App>` for apps and full paths for other tools, for example
+`/opt/homebrew/bin/...`. A line that exits with an error is logged with its status and
+the start of its stderr (see Show Logs). On the command line, the words after `exec`
+are joined with spaces, like `ssh` does; quote the whole line to keep its quotes:
+
+```sh
+micwm exec 'open -a "Visual Studio Code"'
+```
+
+## Workspaces
+
+A workspace exists as soon as it is named in a command; nothing has to be declared.
+Names can be numbers, letters, or words: `workspace 3`, `workspace C`, `workspace web`.
+The default keys cover `1` to `9`. Lettered ones need bindings in `init.lua`:
+
+```lua
+for _, name in ipairs({ "C", "S", "T" }) do
+  local key = string.lower(name)
+  m.bind("alt-" .. key, "workspace " .. name)
+  m.bind("alt-shift-" .. key, "move-to-workspace " .. name)
+end
+```
+
+A chord can be bound once per mode, so a letter the default keymap already uses
+(`h`, `j`, `k`, `l`, `f`, `r`) needs its other binding moved first.
+
+While the daemon runs, the menu bar shows the workspaces in use. The visible one sits
+in a filled pill, the others are dimmed text next to it. A workspace without windows is
+listed only while it is the visible one. Numbers come first, then names in alphabetical
+order. A mode other than the default follows as a dimmed word, for example `resize`.
+The item follows the menu bar's light or dark appearance.
+
+A click on the item opens its menu:
+
+- The workspaces in the item, in the same order, the visible one checked. Choose one to
+  show it.
+- **Open Config** opens the config file the daemon loads (`MICWM_CONFIG` or
+  `~/.config/micwm/init.lua`) in the app macOS uses for `.lua` files, or in the
+  default text editor when there is none. A missing file is first created with the
+  default config.
+- **Reload Config** does what `micwm reload` does. When the file has an error, the
+  first line of it shows, greyed out, below this item until a reload succeeds; the
+  whole message is in the log and in `micwm server status`.
+- **Show Logs** opens `~/Library/Logs/micwm/micwm.log` in Console. It is greyed out
+  when that file does not exist (the daemon only ever ran in a terminal).
+- **Start at Login** is checked while the LaunchAgent's plist exists. Choosing it
+  writes or removes the plist; launchd reads it at the next login (see
+  [Autostart](#autostart)).
+- **Restart micwm** stops the daemon as `micwm server stop` does (parked windows go
+  back on screen, the arrangement is saved) and starts it again. Under the
+  LaunchAgent the daemon exits with status 1 and launchd starts it again; launchd
+  waits up to 10 seconds when the daemon ran for less than that. Started any other
+  way, the daemon runs its own binary again with the same arguments, in the same
+  terminal or log file.
+- **Quit micwm** is `micwm server stop`. launchd does not start it again until the
+  next login or `micwm server start`.
+
+The arrangement (workspaces, their layouts, which window is where, floating windows,
+which workspace is shown) is saved in `~/.local/state/micwm/layout.json` after each
+change and kept when the daemon stops. The next start restores it: windows that still
+exist return to their workspace and place, and the windows of hidden workspaces are
+parked again. A window is recognized by its window ID, process, and app, so after an
+app restarts its windows count as new and are tiled on the visible workspace, like any
+new window; windows that are gone are dropped. A layout file that cannot be read is
+logged and ignored. Delete it, with the daemon stopped, to start from scratch.
 
 ## Updates
 
@@ -286,104 +336,6 @@ get them back:
 If hotkeys get in the way, `micwm server stop` from any terminal releases them. If the
 daemon does not answer, `pkill -TERM -x micwm` does the same.
 
-## Configuration
-
-`~/.config/micwm/init.lua` (or `$XDG_CONFIG_HOME/micwm/init.lua`), Lua 5.4, evaluated at
-start and on `micwm reload` only.
-
-- No file: the built-in defaults, which are [`examples/init.lua`](examples/init.lua).
-  Copy that file to start your own.
-- A file with errors at start: the built-in defaults are used and `micwm server status`
-  shows the error with its line.
-- A file with errors on `micwm reload`: the command fails with the error and the
-  running config stays.
-
-```lua
-local m = require("micwm")
-
-m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
-m.bind("alt-h", "focus left")
-m.mode("resize", function()
-  m.bind("h", "resize left 5")
-  m.bind("escape", "mode default")
-end)
-m.rule { app = "com.apple.finder", float = true }
-m.rule { app = "com.spotify.client", workspace = "media" }
-```
-
-The Lua state is sandboxed: no `os`, `io`, `debug`, or `package`.
-
-Environment variables, honoured by the daemon and the client:
-
-| Variable | Replaces |
-|---|---|
-| `MICWM_SOCKET` | `micwm-<uid>.sock` in the per-user temp dir (`getconf DARWIN_USER_TEMP_DIR`, the `$TMPDIR` of a login shell) |
-| `MICWM_STATE` | `~/.local/state/micwm/state.json`; `layout.json` goes in the same directory |
-| `MICWM_CONFIG` | `~/.config/micwm/init.lua` |
-
-They make a second, separate instance possible, for example a dry run next to nothing
-else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
---dry-run`. Give each instance a directory of its own: the layout file is always
-`layout.json` next to the state file, whatever the state file is called.
-Two instances that both move windows would fight; do not run two real ones.
-
-## Workspaces
-
-A workspace exists as soon as it is named in a command; nothing has to be declared.
-Names can be numbers, letters, or words: `workspace 3`, `workspace C`, `workspace web`.
-The default keys cover `1` to `9`. Lettered ones need bindings in `init.lua`:
-
-```lua
-for _, name in ipairs({ "C", "S", "T" }) do
-  local key = string.lower(name)
-  m.bind("alt-" .. key, "workspace " .. name)
-  m.bind("alt-shift-" .. key, "move-to-workspace " .. name)
-end
-```
-
-A chord can be bound once per mode, so a letter the default keymap already uses
-(`h`, `j`, `k`, `l`, `f`, `r`) needs its other binding moved first.
-
-While the daemon runs, the menu bar shows the workspaces in use. The visible one sits
-in a filled pill, the others are dimmed text next to it. A workspace without windows is
-listed only while it is the visible one. Numbers come first, then names in alphabetical
-order. A mode other than the default follows as a dimmed word, for example `resize`.
-The item follows the menu bar's light or dark appearance.
-
-A click on the item opens its menu:
-
-- The workspaces in the item, in the same order, the visible one checked. Choose one to
-  show it.
-- **Open Config** opens the config file the daemon loads (`MICWM_CONFIG` or
-  `~/.config/micwm/init.lua`) in the app macOS uses for `.lua` files, or in the
-  default text editor when there is none. A missing file is first created with the
-  default config.
-- **Reload Config** does what `micwm reload` does. When the file has an error, the
-  first line of it shows, greyed out, below this item until a reload succeeds; the
-  whole message is in the log and in `micwm server status`.
-- **Show Logs** opens `~/Library/Logs/micwm/micwm.log` in Console. It is greyed out
-  when that file does not exist (the daemon only ever ran in a terminal).
-- **Start at Login** is checked while the LaunchAgent's plist exists. Choosing it
-  writes or removes the plist; launchd reads it at the next login (see
-  [Autostart](#autostart)).
-- **Restart micwm** stops the daemon as `micwm server stop` does (parked windows go
-  back on screen, the arrangement is saved) and starts it again. Under the
-  LaunchAgent the daemon exits with status 1 and launchd starts it again; launchd
-  waits up to 10 seconds when the daemon ran for less than that. Started any other
-  way, the daemon runs its own binary again with the same arguments, in the same
-  terminal or log file.
-- **Quit micwm** is `micwm server stop`. launchd does not start it again until the
-  next login or `micwm server start`.
-
-The arrangement (workspaces, their layouts, which window is where, floating windows,
-which workspace is shown) is saved in `~/.local/state/micwm/layout.json` after each
-change and kept when the daemon stops. The next start restores it: windows that still
-exist return to their workspace and place, and the windows of hidden workspaces are
-parked again. A window is recognized by its window ID, process, and app, so after an
-app restarts its windows count as new and are tiled on the visible workspace, like any
-new window; windows that are gone are dropped. A layout file that cannot be read is
-logged and ignored. Delete it, with the daemon stopped, to start from scratch.
-
 ## Known limits
 
 - One monitor: the primary screen. Other screens are not supported; what happens to
@@ -408,8 +360,14 @@ logged and ignored. Delete it, with the daemon stopped, to start from scratch.
   are new windows.
 - Choosing a workspace named `back` in the menu bar shows it, but `workspace back`
   typed or bound always means the previous workspace.
-- No bar, no focus border, no animations, no `exec` in bindings.
+- No bar, no focus border, no animations.
 - `micwm sync` answers at once; the window list follows within two seconds.
+
+Less tested so far: native tabs, fullscreen and minimized windows, lock, unlock and
+wake, hung apps, focus reports that arrive late (two workspace switches within a
+fraction of a second may flip back once; closing the last window of a workspace follows
+the focus macOS picks), and a window that a rule sends to a hidden workspace. Reports
+are welcome, with `micwm server status -v` and the log.
 
 ## Autostart
 
@@ -422,7 +380,7 @@ all of which end in the same code:
 - **The command line**, run as the binary inside the app:
 
   ```sh
-  ~/Applications/micwm.app/Contents/MacOS/micwm service install
+  /Applications/micwm.app/Contents/MacOS/micwm service install
   micwm service status          # installed? loaded? the daemon's pid
   micwm service uninstall       # unload and remove the plist; app, config, logs stay
   ```
@@ -456,7 +414,94 @@ decides what to do:
 
 `micwm` typed in a terminal without arguments still prints the usage hint.
 
-### From a checkout
+## Development
+
+### Building from source
+
+Requires Rust 1.98 or later and macOS on Apple Silicon or Intel.
+
+```sh
+cargo build --release          # target/release/micwm
+scripts/bundle.sh              # also builds dist/micwm.app
+```
+
+`scripts/bundle.sh` signs the bundle with the identity in `MICWM_SIGN_IDENTITY`, or ad
+hoc when the variable is unset. macOS ties the Accessibility permission of an ad hoc
+signed app to one exact build, so the permission is lost on every rebuild. Sign with a
+certificate (a self-signed code signing certificate from Keychain Access is enough) to
+keep it:
+
+```sh
+MICWM_SIGN_IDENTITY="my signing certificate" scripts/bundle.sh
+```
+
+To use this build's CLI, put it on your `PATH`, for example:
+
+```sh
+alias micwm="$PWD/target/release/micwm"
+```
+
+### Trying a build safely
+
+Do these in order. Each step risks a little more than the one before.
+
+#### Look at how windows classify (changes nothing, needs no daemon)
+
+```sh
+micwm debug windows
+```
+
+```text
+ID           PID   KIND      NATIVE  FRAME             APP
+window:5121  412   tiled     normal  1280x775+0+25     com.apple.Safari
+window:88    977   floating  normal  480x320+200+200   com.apple.systempreferences
+```
+
+`tiled` windows will get a place in the layout, `floating` ones are left where they
+are, `ignored` ones are never touched. If a normal app window shows as `floating` or
+`ignored`, or a popup shows as `tiled`, save its attributes so the rule can be fixed:
+
+```sh
+micwm debug dump-window --pid <PID>     # the focused window of that app
+sleep 3; micwm debug dump-window        # the focused window of the frontmost app
+```
+
+#### Watch what it would do (moves nothing, registers no hotkeys)
+
+```sh
+micwm server run --dry-run -v
+```
+
+The daemon reads the real windows and runs the whole pipeline, but every frame write,
+focus change, and close is only logged (`dry run: would set frame of window:5121 to
+...`). In a second terminal, try commands and watch the log:
+
+```sh
+micwm ls
+micwm workspace 2
+micwm workspace 1
+micwm server stop
+```
+
+Check that the frames it would set look sensible for your screen. A dry run keeps its
+own state and layout files (`state.json.dry-run`, `layout.json.dry-run`) and never
+asks for the permission.
+
+#### Run it for real, in a terminal
+
+```sh
+micwm server run --no-hotkeys -v      # first: commands from the CLI only
+micwm server run -v                   # then: with hotkeys
+```
+
+Keep the terminal visible. Ctrl-C puts every parked window back and exits.
+
+Once it works, `open dist/micwm.app` starts the daemon without a terminal (the app has
+no Dock icon and no window; stop it with `micwm server stop`). The app needs its own
+Accessibility grant. To install it with a LaunchAgent, see
+[Installing a build](#installing-a-build).
+
+### Installing a build
 
 `scripts/install.sh` copies `dist/micwm.app` to `~/Applications` and runs its
 `micwm service install`. It is prepared, not run for you: without `--yes` it only
@@ -503,45 +548,7 @@ scripts/uninstall.sh --yes    # runs `micwm service uninstall`; the app, config,
 After rebuilding, run `scripts/install.sh --yes` again to copy the new app; with the
 same signing identity the grant stays.
 
-## Not yet verified
-
-The daemon logic, the layout engine, the protocol, and the config loader are covered by
-tests, and the real binary's main loop, socket, signals, reload, and shutdown were run
-in a dry run without the Accessibility permission. Nothing below has ever run against
-real windows:
-
-- All Accessibility code: listing and classifying windows of real apps, per-app
-  observers, the one-second timeout, the private `_AXUIElementGetWindow` on macOS 27.
-- Frame writes (size, position, size, with `AXEnhancedUserInterface` turned off around
-  them) and whether macOS accepts the parking position or clamps it.
-- Focus (raise, then activate the app) and close (press the close button).
-- Carbon hotkeys arriving in the main loop on macOS 27.
-- The permission prompt, and the daemon noticing a grant without a restart.
-- Lock, unlock, wake, app launch and termination, and screen change notifications.
-- Native tabs, native fullscreen, minimized and hidden apps.
-- Putting windows back at quit and waiting for the apps (`flush`).
-- `micwm.app` opened from the Finder: the move from a disk image (the alert, `ditto`,
-  the quarantine removal, the swap), the setup window when the daemon runs, starting
-  the agent, and running the daemon.
-- The LaunchAgent: `micwm service install` and `uninstall` against the real launchd
-  (they are tested against a fake one), "Turn on" in the setup window, Start at Login
-  in the menu, the Accessibility grant of a launchd-started app, and
-  `AssociatedBundleIdentifiers` in System Settings > Login Items.
-- Restoring a saved layout with real windows: whether window IDs are stable across a
-  daemon restart (they should be, while the app runs).
-- The menu bar menu: choosing its items, Open Config and Show Logs opening their
-  apps, and Restart under launchd and in a terminal.
-- Focus reports that arrive late. The model ignores a report that repeats the last
-  one (macOS keeps the focus on a parked window while an empty workspace is shown)
-  and the first report after its own focus request when it names another window. Two
-  workspace switches within a fraction of a second may still flip back and forth
-  once, and closing the last window of a workspace follows the focus macOS picks,
-  which can be a window on another workspace.
-- A window that a rule sends to a hidden workspace: it is parked and the focus is
-  handed back to the visible workspace; whether macOS reports the new window's focus
-  again afterwards, which would show its workspace, is not known.
-
-## Manual test checklist
+### Manual test checklist
 
 Ordered by risk. Run the daemon with `-v` in a visible terminal, and after each step
 look at `micwm server status` (`ax errors`, `hotkeys`) and the log.
@@ -587,7 +594,7 @@ When a window is classified wrongly, send the output of
 `micwm debug dump-window --pid <PID>`: it is the fixture format of
 `crates/macos/fixtures/`.
 
-## Development
+### Checks and previews
 
 To preview the native update window without a daemon, network requests or changes
 to an installation, render the sample states in light and dark mode.
@@ -611,3 +618,6 @@ Layout: `crates/core` (model and layout, no macOS code), `crates/ipc` (protocol)
 `crates/macos` (Accessibility, hotkeys, main loop), `crates/config` (`init.lua`),
 `crates/micwm` (daemon, CLI, wiring). The design is in
 `docs/superpowers/specs/2026-12-14-micwm-design.md`.
+
+To look at the setup window without a daemon: `cargo run -p micwm-macos --example
+onboarding`, or `-- --snapshot <dir>` to render every step to PNG in light and dark.
