@@ -70,6 +70,10 @@ fn parses_every_spec_command() {
         ("close", Command::Close),
         ("retile", Command::Retile),
         ("mode resize", Command::Mode(name("resize"))),
+        (
+            "exec open -a Terminal",
+            Command::Exec(name("open -a Terminal")),
+        ),
     ];
     for (text, expected) in cases {
         assert_eq!(parse(text), Ok(expected.clone()), "{text}");
@@ -88,7 +92,9 @@ fn errors_carry_the_offending_text() {
     let cases = [
         ("", ParseError::Empty),
         ("   ", ParseError::Empty),
-        ("exec ls", ParseError::UnknownCommand(name("exec"))),
+        ("exec", missing("exec", "a shell command")),
+        ("exec   \t", missing("exec", "a shell command")),
+        ("execute ls", ParseError::UnknownCommand(name("execute"))),
         ("Focus left", ParseError::UnknownCommand(name("Focus"))),
         (
             "focus",
@@ -153,6 +159,18 @@ fn errors_carry_the_offending_text() {
     for (text, expected) in cases {
         assert_eq!(parse(text), Err(expected), "{text:?}");
     }
+}
+
+#[test]
+fn exec_keeps_the_rest_of_the_line_verbatim() {
+    let line = "  exec  open -a \"Visual  Studio Code\" ; say 'hi'  ";
+    assert_eq!(
+        parse(line),
+        Ok(Command::Exec(name(
+            "open -a \"Visual  Studio Code\" ; say 'hi'"
+        )))
+    );
+    assert_eq!(parse("exec\tls -l"), Ok(Command::Exec(name("ls -l"))));
 }
 
 #[test]
@@ -224,6 +242,7 @@ fn command() -> impl Strategy<Value = Command> {
         prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
         Just(Command::Close),
         word().prop_map(Command::Mode),
+        "[!-~]([ -~]{0,20}[!-~])?".prop_map(Command::Exec),
     ]
 }
 

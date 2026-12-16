@@ -61,6 +61,7 @@ pub fn effect(effect: &Effect) -> String {
         Effect::SetFrame { window, frame } => format!("set frame of {window} to {frame}"),
         Effect::Focus(window) => format!("focus {window}"),
         Effect::Close(window) => format!("close {window}"),
+        Effect::Exec(line) => format!("exec {line}"),
         Effect::Publish(event) => {
             format!("publish {:?} at revision {}", event.kind, event.revision.0)
         }
@@ -118,5 +119,9 @@ mod tests {
         assert_eq!(text, format!("set frame of window:2 to {frame}"));
         assert_eq!(effect(&Effect::Focus(WindowId(2))), "focus window:2");
         assert_eq!(effect(&Effect::Close(WindowId(2))), "close window:2");
+        assert_eq!(
+            effect(&Effect::Exec("open -a Notes".to_owned())),
+            "exec open -a Notes"
+        );
     }
 }

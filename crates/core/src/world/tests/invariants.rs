@@ -240,6 +240,7 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
             Effect::Focus(window) | Effect::Close(window) => {
                 world.focused_window() == Some(*window)
             }
+            Effect::Exec(line) => !line.is_empty(),
         };
         if !fine {
             return Err(format!("unexpected effect {effect:?}"));

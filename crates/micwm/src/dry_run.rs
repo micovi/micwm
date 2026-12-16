@@ -49,6 +49,11 @@ impl<P: Platform> Platform for DryRun<P> {
 }
 
 impl<P: Desktop> Desktop for DryRun<P> {
+    fn exec(&mut self, line: &str) -> Result<(), String> {
+        log::info(&format!("dry run: would run `{line}`"));
+        Ok(())
+    }
+
     fn status(&self) -> DesktopStatus {
         DesktopStatus {
             dry_run: true,

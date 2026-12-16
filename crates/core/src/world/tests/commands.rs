@@ -356,6 +356,22 @@ fn close_asks_the_platform_and_keeps_the_window_until_it_is_gone() {
 }
 
 #[test]
+fn exec_asks_the_daemon_to_run_it_and_changes_nothing() {
+    let mut world = world_with(2);
+    let revision = world.revision();
+    assert_eq!(
+        run(&mut world, "exec open -a Terminal"),
+        vec![Effect::Exec("open -a Terminal".to_owned())]
+    );
+    assert_eq!(world.revision(), revision);
+    let mut empty = World::new(config(), SCREEN);
+    assert_eq!(
+        run(&mut empty, "exec true"),
+        vec![Effect::Exec("true".to_owned())]
+    );
+}
+
+#[test]
 fn mode_switches_to_a_known_mode() {
     let mut config = config();
     config.bind("resize", "h".parse().unwrap(), Command::Zoom);

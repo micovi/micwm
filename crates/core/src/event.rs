@@ -70,6 +70,8 @@ pub enum Effect {
     Focus(WindowId),
     /// Ask a window to close. The model drops it when `WindowGone` arrives.
     Close(WindowId),
+    /// Run a shell command line with `/bin/sh -c` without waiting for it.
+    Exec(String),
     /// Send an event to subscribers.
     Publish(Event),
 }

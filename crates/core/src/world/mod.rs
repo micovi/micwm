@@ -79,6 +79,7 @@ struct Out {
     /// Whether the platform must focus the window that has focus at the end.
     focus: FocusRequest,
     close: Option<WindowId>,
+    exec: Option<String>,
     events: Vec<EventKind>,
 }
 
@@ -211,6 +212,7 @@ impl World {
             }
         }
         effects.extend(out.close.map(Effect::Close));
+        effects.extend(out.exec.map(Effect::Exec));
         for kind in out.events {
             effects.push(Effect::Publish(Event {
                 revision: self.revision,

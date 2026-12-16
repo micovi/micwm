@@ -18,6 +18,7 @@ Window commands (the same text works in init.lua bindings):
   move-to-workspace <name> [--follow]
                                    --follow: go along with the window
   layout bsp|niri                  mode <name>
+  exec <shell command>             run it with /bin/sh -c, without waiting
 
 Queries:
   ls [windows|workspaces]          list windows and workspaces
@@ -260,11 +261,16 @@ pub fn parse(args: &[String]) -> Result<Invocation, UsageError> {
     let mut format = Format::Human;
     let mut early = None;
     let mut words: Vec<&str> = Vec::new();
-    for arg in args {
+    for (index, arg) in args.iter().enumerate() {
         match arg.as_str() {
             "--json" => format = Format::Json,
             "--help" | "-h" => early = early.or(Some(Action::Help)),
             "--version" | "-V" => early = early.or(Some(Action::Version)),
+            // Everything after `exec` is the shell command, options included.
+            "exec" if words.is_empty() => {
+                words.extend(args.iter().skip(index).map(String::as_str));
+                break;
+            }
             word => words.push(word),
         }
     }
@@ -282,9 +288,10 @@ fn parse_words(words: &[&str]) -> Result<Action, UsageError> {
         Some((&"debug", rest)) => parse_debug(rest),
         Some((&"onboarding", rest)) => parse_onboarding(rest),
         Some((&"service", rest)) => parse_service(rest),
-        // Its `--follow` belongs to the command text; the daemon rejects other words
-        // that start with `--` there.
-        Some((&"move-to-workspace", _)) => Ok(Action::Command(words.join(" "))),
+        // The `--follow` of `move-to-workspace` belongs to the command text; the daemon
+        // rejects other words that start with `--` there. The words of `exec` are joined
+        // with spaces, like ssh does: quote the whole line to keep its quotes.
+        Some((&("move-to-workspace" | "exec"), _)) => Ok(Action::Command(words.join(" "))),
         Some((first, rest)) => {
             reject_options(words)?;
             parse_plain(first, rest, words)
@@ -512,6 +519,40 @@ mod tests {
                 action: Action::Command("move-to-workspace web --follow".to_owned()),
                 format: Format::Json,
             })
+        );
+    }
+
+    #[test]
+    fn exec_takes_every_word_after_it_verbatim() {
+        assert_eq!(
+            action("exec open -a Terminal"),
+            Action::Command("exec open -a Terminal".to_owned())
+        );
+        assert_eq!(
+            action("exec ls -h --json --version"),
+            Action::Command("exec ls -h --json --version".to_owned())
+        );
+        assert_eq!(
+            parse_line("--json exec say hi"),
+            Ok(Invocation {
+                action: Action::Command("exec say hi".to_owned()),
+                format: Format::Json,
+            })
+        );
+        let quoted = [
+            "exec".to_owned(),
+            "open -a \"Visual Studio Code\"".to_owned(),
+        ];
+        assert_eq!(
+            parse(&quoted).map(|invocation| invocation.action),
+            Ok(Action::Command(
+                "exec open -a \"Visual Studio Code\"".to_owned()
+            ))
+        );
+        assert_eq!(action("exec"), Action::Command("exec".to_owned()));
+        assert_eq!(
+            action("focus exec"),
+            Action::Command("focus exec".to_owned())
         );
     }
 

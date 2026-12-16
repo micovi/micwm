@@ -48,6 +48,10 @@ impl World {
                 Ok(())
             }
             Command::Mode(name) => self.set_mode(name, out),
+            Command::Exec(line) => {
+                out.exec = Some(line);
+                Ok(())
+            }
         }
     }
 

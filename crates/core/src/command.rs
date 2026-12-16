@@ -99,6 +99,9 @@ pub enum Command {
     Retile,
     /// `mode <name>`: switch the binding mode.
     Mode(String),
+    /// `exec <shell command>`: run the rest of the line with `/bin/sh -c`, without
+    /// waiting for it. The text is kept verbatim, trimmed at both ends.
+    Exec(String),
 }
 
 impl fmt::Display for FocusTarget {
@@ -132,6 +135,7 @@ impl fmt::Display for Command {
             Self::Close => f.write_str("close"),
             Self::Retile => f.write_str("retile"),
             Self::Mode(name) => write!(f, "mode {name}"),
+            Self::Exec(line) => write!(f, "{EXEC} {line}"),
         }
     }
 }
@@ -227,6 +231,21 @@ const BACK: &str = "back";
 /// The flag of `move-to-workspace` that also shows the workspace.
 const FOLLOW: &str = "--follow";
 
+/// The command that takes the rest of the line as a shell command.
+const EXEC: &str = "exec";
+
+/// The shell command after `exec`, trimmed; whitespace inside it is kept.
+fn exec(rest: &str) -> Result<Command, ParseError> {
+    let line = rest.trim();
+    if line.is_empty() {
+        return Err(ParseError::MissingArgument {
+            command: EXEC,
+            argument: "a shell command",
+        });
+    }
+    Ok(Command::Exec(line.to_owned()))
+}
+
 /// The command names, in the order of the grammar.
 const NAMES: [&str; 13] = [
     "focus",
@@ -275,6 +294,9 @@ impl FromStr for Command {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut words = s.split_whitespace();
         let first = words.next().ok_or(ParseError::Empty)?;
+        if first == EXEC {
+            return exec(s.trim_start().strip_prefix(EXEC).unwrap_or_default());
+        }
         for name in NAMES {
             if name == first {
                 return parse(name, words);

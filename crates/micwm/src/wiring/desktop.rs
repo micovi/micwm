@@ -146,6 +146,10 @@ impl Platform for MacDesktop {
 }
 
 impl Desktop for MacDesktop {
+    fn exec(&mut self, line: &str) -> Result<(), String> {
+        crate::exec::run(line)
+    }
+
     /// Asking also lets the backend notice that the permission was granted since the
     /// last look; it then starts observing apps and sends its first sweep.
     fn status(&self) -> DesktopStatus {

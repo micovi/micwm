@@ -148,9 +148,16 @@ pub enum Swept {
 }
 
 /// The window system as the daemon uses it: [`Platform`] plus what only a daemon
-/// needs. Every method has a default that suits a platform whose calls are carried out
-/// before they return, so `impl Desktop for MyPlatform {}` is enough for such a one.
+/// needs. Every method but [`Desktop::exec`] has a default that suits a platform whose
+/// calls are carried out before they return.
 pub trait Desktop: Platform {
+    /// Starts a shell command line from `exec` and returns without waiting for it.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not be started. The daemon logs it.
+    fn exec(&mut self, line: &str) -> Result<(), String>;
+
     /// How the window system is doing. Called for every `server status`.
     fn status(&self) -> DesktopStatus {
         DesktopStatus::default()

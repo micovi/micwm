@@ -204,6 +204,24 @@ fn focus_and_close_commands_reach_the_platform() {
     );
 }
 
+#[test]
+fn exec_reaches_the_platform_and_a_failure_keeps_the_daemon_going() {
+    let mut rig = Rig::with_windows(2);
+    rig.ok("exec open -a Terminal");
+    assert_eq!(
+        rig.platform.take_calls(),
+        vec![Call::Exec("open -a Terminal".to_owned())]
+    );
+    rig.platform.state().exec_error = Some("cannot start /bin/sh".to_owned());
+    rig.ok("exec   say  hi ");
+    assert_eq!(
+        rig.platform.take_calls(),
+        vec![Call::Exec("say  hi".to_owned())]
+    );
+    rig.ok("focus left");
+    assert_eq!(rig.platform.take_calls(), vec![Call::Focus(1)]);
+}
+
 // --- workspaces, parking, the state file ------------------------------------------
 
 #[test]

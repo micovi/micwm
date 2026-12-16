@@ -36,6 +36,9 @@ m.mode("resize", function()
   m.bind("escape", "mode default")
 end)
 
+-- Run a shell command with /bin/sh -c, for example:
+-- m.bind("alt-return", "exec open -na Terminal")
+
 -- Per-app rules, for example:
 -- m.rule { app = "com.apple.finder", float = true }
 -- m.rule { app = "com.spotify.client", workspace = "media" }

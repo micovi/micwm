@@ -71,6 +71,7 @@ pub enum Call {
     SetFrame(u32, Rect),
     Focus(u32),
     Close(u32),
+    Exec(String),
     Sweep,
 }
 
@@ -105,6 +106,8 @@ pub struct FakeState {
     /// How often `Desktop::flush` was called, and what it answers.
     pub flushes: usize,
     pub flush_fails: bool,
+    /// When set, `Desktop::exec` fails with it after recording the call.
+    pub exec_error: Option<String>,
     /// A file to read at every `set_frame`, and what it held each time (`None` when
     /// it did not exist). Shows what a crash right after the call would leave on disk.
     pub watched_file: Option<PathBuf>,
@@ -133,6 +136,7 @@ impl FakePlatform {
             background_sweeps: false,
             sweep_reasons: Vec::new(),
             flushes: 0,
+            exec_error: None,
             flush_fails: false,
             watched_file: None,
             watched_contents: Vec::new(),
@@ -203,6 +207,12 @@ impl Platform for FakePlatform {
 }
 
 impl Desktop for FakePlatform {
+    fn exec(&mut self, line: &str) -> Result<(), String> {
+        let mut state = self.state();
+        state.calls.push(Call::Exec(line.to_owned()));
+        state.exec_error.clone().map_or(Ok(()), Err)
+    }
+
     fn status(&self) -> DesktopStatus {
         self.state().status
     }
