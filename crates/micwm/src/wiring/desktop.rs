@@ -5,11 +5,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
-use micwm_macos::{Backend, Chip, ChipStyle, FailureRecord, MenuBarItem};
+use micwm_macos::{Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem};
 
 use super::menu::{self, Menu, MenuAction, MenuContext};
+use crate::log;
 use crate::seams::{
-    Desktop, DesktopStatus, Indicator, IndicatorApp, PlatformFailure, SweepReason, Swept,
+    Border, Desktop, DesktopStatus, Indicator, IndicatorApp, PlatformFailure, SweepReason, Swept,
 };
 
 /// The menu bar item: it shows the workspaces in use, and a click opens its menu
@@ -114,12 +115,18 @@ pub struct MacDesktop {
     backend: Backend,
     /// Where the workspaces in use are shown; `None` when the item could not be made.
     menu_bar: Option<StatusMenu>,
+    /// The ring around the focused window, made the first time one is shown.
+    border: Option<FocusBorder>,
 }
 
 impl MacDesktop {
     /// Wraps a started backend and the menu bar item that shows the workspaces.
     pub const fn new(backend: Backend, menu_bar: Option<StatusMenu>) -> Self {
-        Self { backend, menu_bar }
+        Self {
+            backend,
+            menu_bar,
+            border: None,
+        }
     }
 }
 
@@ -190,6 +197,27 @@ impl Desktop for MacDesktop {
 
     fn flush(&mut self, timeout: Duration) -> bool {
         self.backend.flush(timeout)
+    }
+
+    fn show_border(&mut self, border: Option<&Border>) {
+        let Some(border) = border else {
+            if let Some(ring) = &self.border {
+                ring.hide();
+            }
+            return;
+        };
+        if self.border.is_none() {
+            match FocusBorder::new() {
+                Ok(ring) => self.border = Some(ring),
+                Err(error) => {
+                    log::warn(&format!("cannot draw the focus border: {error}"));
+                    return;
+                }
+            }
+        }
+        if let Some(ring) = &self.border {
+            ring.show(border.window, border.frame, border.style);
+        }
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

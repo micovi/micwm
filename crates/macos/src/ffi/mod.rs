@@ -5,6 +5,7 @@
 
 pub mod appkit;
 pub mod ax;
+pub mod border;
 pub mod carbon;
 pub mod cg;
 pub mod onboarding;

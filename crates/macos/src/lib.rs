@@ -78,6 +78,7 @@ pub mod alert;
 pub mod apps;
 pub mod ax_error;
 mod backend;
+mod border;
 pub mod classify;
 pub mod coalesce;
 mod enhanced;
@@ -100,6 +101,7 @@ mod window;
 mod worker;
 
 pub use crate::backend::Backend;
+pub use crate::border::FocusBorder;
 pub use crate::classify::{
     AppException, AxAttributes, BUILTIN_EXCEPTIONS, Button, ExceptionRule, Fixture, classify,
 };
