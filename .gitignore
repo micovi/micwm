@@ -2,3 +2,6 @@
 /dist
 .claude/
 .DS_Store
+*.p12
+*.p8
+.impeccable/
