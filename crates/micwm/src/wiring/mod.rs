@@ -293,6 +293,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     // Kept for as long as the daemon runs.
     let _reopen = ReopenWatch::new(show_setup);
     let handoff = crate::update::Handoff::default();
+    let overlay_sender = sender.clone();
     let updates = Updates {
         trial,
         sender,
@@ -301,7 +302,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         writes: options.writes,
     };
 
-    let desktop = MacDesktop::new(backend, menu_bar);
+    let desktop = MacDesktop::new(backend, menu_bar, overlay_sender);
     let config = Box::new(config);
     match options.writes {
         Writes::Real => drive(

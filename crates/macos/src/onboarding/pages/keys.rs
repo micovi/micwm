@@ -37,7 +37,7 @@ pub fn list_height(rows: usize) -> f64 {
     }
 }
 
-fn part_width(part: &KeyPart) -> f64 {
+pub(crate) fn part_width(part: &KeyPart) -> f64 {
     const CAP_PAD: f64 = 12.0;
     match part {
         KeyPart::Cap(text) => (text_size(text, style::CAP).0 + CAP_PAD).max(style::CAP_MIN_WIDTH),
@@ -132,7 +132,7 @@ fn key_row(p: &Painter, row: &KeyRow, top: f64, column: f64) {
     }
 }
 
-fn keycap(p: &Painter, cap: Box2, text: &str) {
+pub(crate) fn keycap(p: &Painter, cap: Box2, text: &str) {
     const EDGE: f64 = 2.0;
     let edge = rect(cap.x, cap.y + EDGE, cap.w, cap.h);
     p.fill(edge, style::CAP_RADIUS, Role::Ledge);

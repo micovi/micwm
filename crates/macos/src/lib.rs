@@ -113,6 +113,7 @@ pub use crate::main_loop::{MainLoop, Waker};
 pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem};
 pub use crate::reopen::ReopenWatch;
 pub use crate::shared::Stats;
+pub use crate::shortcuts::ShortcutsOverlay;
 
 /// Whether this process has the Accessibility permission. Never prompts.
 #[must_use]

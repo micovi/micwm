@@ -90,6 +90,7 @@ LaunchAgent (see [Autostart](#autostart)); a failure shows in red on the card.
 | `alt-shift-space` | `float` (take the window out of, or back into, the layout) |
 | `alt-shift-r` | `retile` (put windows moved or resized with the mouse back in place) |
 | `alt-r` | `mode resize` |
+| `alt-shift-/` (⌥⇧?) | `shortcuts` (every key binding, at the right edge of the screen) |
 | in resize mode: `h` `j` `k` `l` | `resize left` / `down` / `up` / `right` by 5% |
 | in resize mode: `escape` | `mode default` |
 
@@ -120,6 +121,7 @@ micwm focus finder                  # by app name, window:<id>, #<position>, foc
 micwm close
 micwm retile                        # put windows moved by hand back in place
 micwm exec open -a Notes            # run a shell command (see Running commands)
+micwm shortcuts                     # show or hide the key binding overlay
 
 micwm ls                            # windows, then workspaces
 micwm ls --json                     # the daemon's answer as one JSON line
@@ -197,6 +199,20 @@ Appearance (followed when you change it), or `"#rrggbb"`. The ring shows around 
 or floating window of the visible workspace, zoomed ones included, and hides while
 the screen is locked or the window is fullscreen. Windows in front of the focused one
 cover it. It follows the frame the app reports, so it trails a window you drag.
+
+### Shortcuts overlay
+
+`shortcuts` shows every key binding in a panel at the right edge of the screen: the
+`default` mode first, then each other mode, with the active one marked. It takes no
+clicks and leaves the focus where it is. The same key, `escape` (unless the mode binds
+it), or any other micwm key hides it; it also hides by itself after 10 seconds. The
+built-in keys bind it to `alt-shift-slash` (⌥⇧?); with your own `init.lua`, add
+
+```lua
+m.bind("alt-shift-slash", "shortcuts")
+```
+
+To look at it without a daemon: `cargo run -p micwm --example shortcuts -- <dir>`.
 
 ### Running commands
 

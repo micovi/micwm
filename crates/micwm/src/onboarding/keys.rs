@@ -121,7 +121,17 @@ fn mode_rows(config: &Config, mode: &str) -> Vec<KeyRow> {
 pub fn cheatsheet(config: &Config, active: &str) -> Cheatsheet {
     let mut sections = Vec::new();
     for mode in config.modes() {
-        let rows = mode_rows(config, mode);
+        let mut rows = mode_rows(config, mode);
+        // A mode's keys have a section of their own; its row keeps only the chord.
+        for row in &mut rows {
+            if let Some(then) = row
+                .parts
+                .iter()
+                .position(|part| *part == KeyPart::Text("then".to_owned()))
+            {
+                row.parts.truncate(then);
+            }
+        }
         if rows.is_empty() && mode != DEFAULT_MODE {
             continue;
         }
@@ -630,9 +640,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_cheatsheet_lists_every_mode_and_marks_the_active_one() {
-        let config = config(
+    fn cheatsheet_config() -> Config {
+        config(
             r#"local m = require("micwm")
             m.bind("alt-h", "focus left") m.bind("alt-j", "focus down")
             m.bind("alt-k", "focus up") m.bind("alt-l", "focus right")
@@ -646,7 +655,12 @@ mod tests {
               m.bind("k", "resize up 5") m.bind("l", "resize right 5")
               m.bind("escape", "mode default")
             end)"#,
-        );
+        )
+    }
+
+    #[test]
+    fn the_cheatsheet_lists_every_mode_and_marks_the_active_one() {
+        let config = cheatsheet_config();
         let sheet = cheatsheet(&config, "resize");
         let titles: Vec<(&str, bool)> = sheet
             .sections
@@ -670,12 +684,18 @@ mod tests {
                 "Resize"
             ]
         );
+        assert!(cheatsheet(&config, DEFAULT_MODE).sections[0].active);
+    }
+
+    #[test]
+    fn a_mode_row_keeps_its_chord_and_the_mode_gets_a_section() {
+        let sheet = cheatsheet(&cheatsheet_config(), DEFAULT_MODE);
+        assert_eq!(sheet.sections[0].rows[5].parts, caps(&["⌥", "R"]));
         let resize = &sheet.sections[1].rows;
         assert_eq!(resize[0].label, "Resize");
         assert_eq!(resize[0].parts, caps(&["H", "J", "K", "L"]));
         assert_eq!(resize[1].label, "Back to default");
         assert_eq!(resize[1].parts, caps(&["esc"]));
-        assert!(cheatsheet(&config, DEFAULT_MODE).sections[0].active);
     }
 
     #[test]

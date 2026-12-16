@@ -3,10 +3,10 @@
 
 mod button;
 mod config;
-mod draw;
+pub(crate) mod draw;
 mod footer;
 mod intro;
-mod keys;
+pub(crate) mod keys;
 mod permission;
 pub mod update;
 

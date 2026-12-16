@@ -2,13 +2,18 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::thread;
 use std::time::Duration;
 
 use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
-use micwm_macos::{Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem};
+use micwm_macos::shortcuts::Cheatsheet;
+use micwm_macos::{
+    Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, ShortcutsOverlay,
+};
 
 use super::menu::{self, Menu, MenuAction, MenuContext};
 use crate::log;
+use crate::queue::{DaemonInput, DaemonSender};
 use crate::seams::{
     Border, Desktop, DesktopStatus, Indicator, IndicatorApp, PlatformFailure, SweepReason, Swept,
 };
@@ -107,6 +112,9 @@ fn platform_failure(record: &FailureRecord) -> PlatformFailure {
     }
 }
 
+/// How long the shortcuts overlay stays without a key press.
+const SHORTCUTS_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Owns the [`Backend`]. The daemon owns this in turn, so the backend has exactly one
 /// owner on the main thread and is dropped there together with the daemon; everything
 /// the wiring needs from it later (trust, counters, the final flush) goes through
@@ -117,15 +125,21 @@ pub struct MacDesktop {
     menu_bar: Option<StatusMenu>,
     /// The ring around the focused window, made the first time one is shown.
     border: Option<FocusBorder>,
+    /// The key binding overlay, made the first time it is shown.
+    shortcuts: Option<ShortcutsOverlay>,
+    /// Where the overlay's timeout goes.
+    daemon: DaemonSender,
 }
 
 impl MacDesktop {
     /// Wraps a started backend and the menu bar item that shows the workspaces.
-    pub const fn new(backend: Backend, menu_bar: Option<StatusMenu>) -> Self {
+    pub const fn new(backend: Backend, menu_bar: Option<StatusMenu>, daemon: DaemonSender) -> Self {
         Self {
             backend,
             menu_bar,
             border: None,
+            shortcuts: None,
+            daemon,
         }
     }
 }
@@ -217,6 +231,40 @@ impl Desktop for MacDesktop {
         }
         if let Some(ring) = &self.border {
             ring.show(border.window, border.frame, border.style);
+        }
+    }
+
+    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
+        let Some(sheet) = sheet else {
+            if let Some(overlay) = &self.shortcuts {
+                overlay.hide();
+            }
+            return;
+        };
+        if self.shortcuts.is_none() {
+            match ShortcutsOverlay::new() {
+                Ok(overlay) => self.shortcuts = Some(overlay),
+                Err(error) => {
+                    log::warn(&format!("cannot show the shortcuts: {error}"));
+                    return;
+                }
+            }
+        }
+        if let Some(overlay) = &self.shortcuts {
+            overlay.show(sheet);
+        }
+        let daemon = self.daemon.clone();
+        let timer = thread::Builder::new()
+            .name("shortcuts timeout".to_owned())
+            .spawn(move || {
+                thread::sleep(SHORTCUTS_TIMEOUT);
+                // The daemon may be gone by then; nothing is left to hide.
+                let _ = daemon.send(DaemonInput::ShortcutsExpired(generation));
+            });
+        if let Err(error) = timer {
+            log::warn(&format!(
+                "the shortcuts overlay will not hide by itself: {error}"
+            ));
         }
     }
 

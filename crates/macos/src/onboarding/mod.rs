@@ -5,8 +5,8 @@ pub mod art;
 pub use self::pages::update;
 mod content;
 mod flow;
-mod pages;
-mod style;
+pub(crate) mod pages;
+pub(crate) mod style;
 mod window;
 
 pub use self::content::{Autostart, Checker, ConfigFile, Content, KeyPart, KeyRow};
