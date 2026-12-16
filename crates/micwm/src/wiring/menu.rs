@@ -51,6 +51,25 @@ pub enum MenuAction {
     Quit,
 }
 
+impl MenuAction {
+    /// Whether the action flips a checkmark the menu reads from a file, so the menu
+    /// must be built again at once to show it.
+    #[must_use]
+    pub const fn changes_checkmark(&self) -> bool {
+        match self {
+            Self::StartAtLogin | Self::Share(_) => true,
+            Self::Workspace(_)
+            | Self::Check
+            | Self::Review(_)
+            | Self::OpenConfig
+            | Self::ReloadConfig
+            | Self::ShowLogs
+            | Self::Restart
+            | Self::Quit => false,
+        }
+    }
+}
+
 /// Whether the log file exists, so "Show Logs" has something to open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Logs {
@@ -867,6 +886,30 @@ mod tests {
         );
         let saved = settings::read(&context.telemetry);
         assert!(!saved.usage && saved.crashes);
+    }
+
+    #[test]
+    fn the_menu_is_rebuilt_after_a_choice_that_changes_a_checkmark() {
+        let rebuilt = [
+            MenuAction::StartAtLogin,
+            MenuAction::Share(Sharing::Usage),
+            MenuAction::Share(Sharing::Crashes),
+        ];
+        for action in rebuilt {
+            assert!(action.changes_checkmark(), "{action:?}");
+        }
+        let kept = [
+            MenuAction::Check,
+            MenuAction::OpenConfig,
+            MenuAction::ReloadConfig,
+            MenuAction::ShowLogs,
+            MenuAction::Restart,
+            MenuAction::Quit,
+            MenuAction::Workspace("1".to_owned()),
+        ];
+        for action in kept {
+            assert!(!action.changes_checkmark(), "{action:?}");
+        }
     }
 
     #[test]

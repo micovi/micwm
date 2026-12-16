@@ -11,7 +11,7 @@ use micwm_macos::{
     Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, ShortcutsOverlay,
 };
 
-use super::menu::{self, Menu, MenuAction, MenuContext};
+use super::menu::{self, Menu, MenuContext};
 use crate::log;
 use crate::queue::{DaemonInput, DaemonSender};
 use crate::seams::{
@@ -25,7 +25,7 @@ pub struct StatusMenu {
     /// The menu last shown. The select handler reads it; both run on the main thread,
     /// never at the same time.
     menu: Rc<RefCell<Menu>>,
-    /// The indicator last shown, to build the menu again after "Start at Login".
+    /// The indicator last shown, to build the menu again after a checkmark changes.
     indicator: Rc<RefCell<Indicator>>,
     context: Rc<MenuContext>,
 }
@@ -48,9 +48,9 @@ impl StatusMenu {
             let Some(action) = action else {
                 return;
             };
-            let rebuild = action == MenuAction::StartAtLogin;
+            let rebuild = action.changes_checkmark();
             acting.perform(action);
-            // The checkmark follows the plist at once, not at the next change.
+            // The checkmark follows the file at once, not at the next change.
             if rebuild && let Some(item) = weak.upgrade() {
                 let menu = Menu::build(&last.borrow(), acting.files(), &app_name);
                 item.borrow_mut().set_menu(menu.entries());
