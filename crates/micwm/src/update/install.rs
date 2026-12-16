@@ -45,6 +45,20 @@ pub enum Restart {
     HandOff,
 }
 
+/// The progress line while the archive downloads.
+pub const DOWNLOADING: &str = "Downloading update…";
+/// The progress line while the download is checked.
+pub const VERIFYING: &str = "Verifying update…";
+
+/// The stage a progress line starts, as telemetry names it.
+pub fn stage(progress: &str) -> &'static str {
+    match progress {
+        DOWNLOADING => "download",
+        VERIFYING => "verify",
+        _ => "install",
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Notice {
     Progress(String),
@@ -207,9 +221,9 @@ impl Installer {
         if version <= current {
             return Ok(view);
         }
-        self.send(&Notice::Progress("Downloading update…".into()))?;
+        self.send(&Notice::Progress(DOWNLOADING.into()))?;
         let bytes = archive::download(&Curl, version)?;
-        self.send(&Notice::Progress("Verifying update…".into()))?;
+        self.send(&Notice::Progress(VERIFYING.into()))?;
         let id = self.auth.operation.id;
         let dir = lock.stage(id);
         ensure!(!dir.try_exists()?, "update stage already exists");
@@ -374,6 +388,13 @@ pub fn recover_backup() -> Result<()> {
 mod tests {
     use super::*;
     use std::net::Shutdown;
+
+    #[test]
+    fn progress_names_the_stage_for_telemetry() {
+        assert_eq!(stage(DOWNLOADING), "download");
+        assert_eq!(stage(VERIFYING), "verify");
+        assert_eq!(stage("Installing…"), "install");
+    }
 
     #[test]
     fn handoff_requires_an_explicit_successful_shutdown() -> Result<()> {

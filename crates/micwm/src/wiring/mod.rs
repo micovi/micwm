@@ -35,6 +35,9 @@
 //! - **One per app** (inside the backend): all Accessibility calls for that app.
 //! - **`micwm-grant`:** only while the permission is missing; looks once a second
 //!   whether it was granted and then wakes the main thread.
+//! - **`micwm-telemetry`:** sends anonymous usage and, with consent, crash reports
+//!   ([`crate::telemetry`]); real runs of the official app only. Never touches the
+//!   model.
 //!
 //! Every send on the queue wakes the main loop through its [`Waker`].
 //!
@@ -267,6 +270,8 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         paths.state.display(),
         config.path().display(),
     ));
+    // Inert in a dry run and in builds without an app key.
+    crate::telemetry::start(&paths.state, options.writes);
     let platform_inputs = sender
         .platform_inputs()
         .context("starting the input thread")?;

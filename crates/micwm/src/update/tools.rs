@@ -1,5 +1,5 @@
 //! Run one fixed system tool with a bounded pipe and deadline.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -14,6 +14,25 @@ pub enum Pipe {
 }
 
 pub fn run(command: &mut Command, pipe: Pipe, limit: u64, seconds: u64) -> Result<Vec<u8>> {
+    run_with(command, pipe, (limit, seconds), None)
+}
+
+/// The most a tool may be given on stdin: it is written before the output is read,
+/// so it has to fit the pipe's buffer (16 KiB on macOS) and never block.
+pub const INPUT_LIMIT: usize = 16 << 10;
+
+/// Like [`run`], with `input` on the tool's stdin instead of `/dev/null`.
+pub fn run_input(command: &mut Command, input: &[u8], limit: u64, seconds: u64) -> Result<Vec<u8>> {
+    ensure!(input.len() <= INPUT_LIMIT, "input exceeds size limit");
+    run_with(command, Pipe::Output, (limit, seconds), Some(input))
+}
+
+fn run_with(
+    command: &mut Command,
+    pipe: Pipe,
+    (limit, seconds): (u64, u64),
+    input: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let program = command.get_program().to_string_lossy().into_owned();
     command
         .env_clear()
@@ -27,15 +46,29 @@ pub fn run(command: &mut Command, pipe: Pipe, limit: u64, seconds: u64) -> Resul
         command.stderr(writer.try_clone()?);
     }
     command.stdout(writer);
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     let spawned = command.spawn();
-    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let mut child = spawned.with_context(|| format!("starting {program}"))?;
-    let result = collect(&mut child, reader, limit, Duration::from_secs(seconds));
+    let result = feed(&mut child, input)
+        .and_then(|()| collect(&mut child, reader, limit, Duration::from_secs(seconds)));
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
     result.with_context(|| format!("running {program}"))
+}
+
+/// Writes the input and closes stdin, so the tool sees its end.
+fn feed(child: &mut std::process::Child, input: Option<&[u8]>) -> Result<()> {
+    let Some(input) = input else { return Ok(()) };
+    let mut stdin = child.stdin.take().context("missing stdin")?;
+    stdin.write_all(input).context("writing the input")
 }
 
 fn collect(
@@ -156,6 +189,14 @@ mod tests {
         anyhow::ensure!(run(Command::new("/bin/sleep").arg("1"), Pipe::Output, 2, 0).is_err());
         anyhow::ensure!(run(&mut Command::new("/usr/bin/false"), Pipe::Diagnostic, 10, 1).is_err());
         anyhow::ensure!(run(&mut Command::new("/no-such-tool"), Pipe::Output, 1, 1).is_err());
+        Ok(())
+    }
+    #[test]
+    fn input_reaches_stdin_and_is_bounded() -> Result<()> {
+        anyhow::ensure!(run_input(&mut Command::new("/bin/cat"), b"[1]", 8, 2)? == b"[1]");
+        let big = vec![b'a'; INPUT_LIMIT + 1];
+        anyhow::ensure!(run_input(&mut Command::new("/bin/cat"), &big, 8, 2).is_err());
+        anyhow::ensure!(run_input(&mut Command::new("/no-such-tool"), b"x", 8, 2).is_err());
         Ok(())
     }
 }

@@ -296,11 +296,17 @@ impl Worker {
                 }
                 view
             }),
-            UpdateAction::Install => match self.install(job) {
-                Ok(Some(view)) => Ok(view),
-                Ok(None) => return,
-                Err(error) => Err(error),
-            },
+            UpdateAction::Install => {
+                let mut stage = "prepare";
+                match self.install(job, &mut stage) {
+                    Ok(Some(view)) => Ok(view),
+                    Ok(None) => return,
+                    Err(error) => {
+                        crate::telemetry::update_failed(stage, &format!("{error:#}"));
+                        Err(error)
+                    }
+                }
+            }
         };
         if let Ok(view) = &result {
             self.cache.latest = Some(view.latest.clone());
@@ -319,7 +325,8 @@ impl Worker {
             .send(DaemonInput::Update(Event::Finished(result)));
     }
 
-    fn install(&self, job: &Job) -> Result<Option<UpdateView>> {
+    /// Runs the installer; `stage` follows its progress, for telemetry.
+    fn install(&self, job: &Job, stage: &mut &'static str) -> Result<Option<UpdateView>> {
         let mut session = Session::start(job.operation, job.origin, job.offer.clone())?;
         loop {
             match session.next()? {
@@ -329,15 +336,18 @@ impl Worker {
                     return Ok(None);
                 }
                 Notice::Done => {
+                    *stage = "install";
                     let answer = job.operation.wait()?.into_result()?;
                     let Reply::Update(view) = answer else {
                         bail!("unexpected update response")
                     };
                     return Ok(Some(view));
                 }
-                Notice::Progress(text) => self
-                    .daemon
-                    .send(DaemonInput::Update(Event::Progress(text)))?,
+                Notice::Progress(text) => {
+                    *stage = super::install::stage(&text);
+                    self.daemon
+                        .send(DaemonInput::Update(Event::Progress(text)))?;
+                }
                 Notice::Restart(_) => bail!("unexpected restart request"),
             }
         }

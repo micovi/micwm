@@ -22,6 +22,7 @@ pub mod service;
 pub mod signals;
 pub mod state_file;
 mod sys;
+mod telemetry;
 #[cfg(test)]
 mod testing;
 mod update;

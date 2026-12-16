@@ -127,3 +127,11 @@ pub fn accessibility_trusted() -> bool {
 pub fn request_accessibility() -> bool {
     ffi::ax::request_trust()
 }
+
+/// The user's first preferred language as macOS stores it, such as `en-US` or
+/// `zh-Hans-CN`; `None` when the list is empty.
+#[must_use]
+pub fn preferred_language() -> Option<String> {
+    let languages = objc2_foundation::NSLocale::preferredLanguages();
+    languages.firstObject().map(|tag| tag.to_string())
+}
