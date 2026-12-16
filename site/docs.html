@@ -69,6 +69,12 @@
           <li>Open <strong>micwm</strong> from Applications. It starts the window manager and opens <a href="#first-run">Setup</a>.</li>
         </ol>
         <p>If you open micwm from the disk image, accept the offer to move it to Applications. To run it automatically when you sign in, choose <a href="#autostart">Start at login</a> in Setup.</p>
+        <h2 class="subheading" id="install-with-homebrew">Install with Homebrew</h2>
+        <p>Homebrew installs the same signed app and puts <code>micwm</code> on your <code>PATH</code>. Third-party taps must be trusted once.</p>
+        <pre><code>brew tap micovi/tap
+brew trust micovi/tap
+brew install --cask micovi/tap/micwm</code></pre>
+        <p>Update with <code>brew upgrade --cask micovi/tap/micwm</code>.</p>
       </template>
       <h2 class="subheading" id="build-from-source">Build from source</h2>
       <p>You’ll need Git and Rust 1.98 or later on an Apple Silicon or Intel Mac. micwm supports one display. Already have the source? Open the micwm folder in Terminal and skip to <a href="#install-the-app">installation</a>.</p>
@@ -93,7 +99,7 @@ scripts/install.sh --yes</code></pre>
       <h3 id="use-the-command-line">Use the command line</h3>
       <p>The app includes a <a href="#cli">command-line client</a>. To use <code>micwm</code> in this terminal, add the app’s executable directory to your <code>PATH</code> and check that the server is running.</p>
       <template data-dmg>
-        <p>For the DMG installed in <code>/Applications</code>, use this path.</p>
+        <p>Homebrew already did this for you. For the DMG installed in <code>/Applications</code>, use this path.</p>
         <pre><code>export PATH="/Applications/micwm.app/Contents/MacOS:$PATH"
 micwm server status</code></pre>
         <p>For the source installer in <code>~/Applications</code>, use this path.</p>
