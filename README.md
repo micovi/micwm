@@ -181,6 +181,23 @@ else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
 `layout.json` next to the state file, whatever the state file is called.
 Two instances that both move windows would fight; do not run two real ones.
 
+### Focus border
+
+A ring around the focused window, off by default:
+
+```lua
+m.set { border = true }                                          -- accent colour, 3 points
+m.set { border = { width = 4, radius = 12, color = "#ff8800" } }  -- any of the three
+```
+
+`width` is 1 to 20 points and the ring sits outside the window, in the gap, so keep
+`gaps` at least as wide. `radius` (0 to 40, default 10) is the corner radius of the
+windows it surrounds. `color` is `"accent"`, the accent colour from System Settings >
+Appearance (followed when you change it), or `"#rrggbb"`. The ring shows around a tiled
+or floating window of the visible workspace, zoomed ones included, and hides while
+the screen is locked or the window is fullscreen. Windows in front of the focused one
+cover it. It follows the frame the app reports, so it trails a window you drag.
+
 ### Running commands
 
 `exec` runs the rest of the line with `/bin/sh -c` in your home folder and does not
@@ -360,7 +377,7 @@ daemon does not answer, `pkill -TERM -x micwm` does the same.
   are new windows.
 - Choosing a workspace named `back` in the menu bar shows it, but `workspace back`
   typed or bound always means the previous workspace.
-- No bar, no focus border, no animations.
+- No bar, no animations.
 - `micwm sync` answers at once; the window list follows within two seconds.
 
 Less tested so far: native tabs, fullscreen and minimized windows, lock, unlock and

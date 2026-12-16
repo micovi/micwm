@@ -36,6 +36,12 @@ m.mode("resize", function()
   m.bind("escape", "mode default")
 end)
 
+-- A ring around the focused window; off by default. `true` uses the macOS accent
+-- colour, 3 points wide; a table sets any of width (1-20), radius (0-40) and
+-- color ("accent" or "#rrggbb"):
+-- m.set { border = true }
+-- m.set { border = { width = 4, radius = 12, color = "#ff8800" } }
+
 -- Run a shell command with /bin/sh -c, for example:
 -- m.bind("alt-return", "exec open -na Terminal")
 
