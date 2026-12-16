@@ -28,6 +28,7 @@ m.bind("alt-f", "zoom")
 m.bind("alt-shift-space", "float")
 m.bind("alt-shift-r", "retile")
 m.bind("alt-r", "mode resize")
+m.bind("alt-shift-slash", "shortcuts") -- alt-shift-? shows every key
 
 m.mode("resize", function()
   for key, direction in pairs(directions) do

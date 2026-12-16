@@ -303,6 +303,73 @@ fn a_reload_turns_the_border_on_and_off() {
     assert_eq!(rig.platform.take_borders(), vec![None]);
 }
 
+// --- the shortcuts overlay ---------------------------------------------------------
+
+fn overlay_keys() -> Config {
+    config(&[
+        ("default", "alt-h", "focus left"),
+        ("default", "alt-slash", "shortcuts"),
+    ])
+}
+
+#[test]
+fn shortcuts_toggles_the_overlay_and_escape_while_it_shows() {
+    let mut rig = Rig::started(overlay_keys());
+    rig.ok("shortcuts");
+    assert_eq!(
+        rig.platform.take_shortcuts(),
+        vec![Some((vec!["Keys".to_owned()], 1))]
+    );
+    assert_eq!(rig.hotkeys.chords(), vec!["alt-h", "alt-slash", "escape"]);
+    let escape = rig.hotkeys.id_of("escape");
+    rig.daemon.handle(DaemonInput::Hotkey(escape));
+    assert_eq!(rig.platform.take_shortcuts(), vec![None]);
+    assert_eq!(rig.hotkeys.chords(), vec!["alt-h", "alt-slash"]);
+    let toggle = rig.hotkeys.id_of("alt-slash");
+    rig.daemon.handle(DaemonInput::Hotkey(toggle));
+    rig.daemon
+        .handle(DaemonInput::Hotkey(rig.hotkeys.id_of("alt-slash")));
+    assert_eq!(
+        rig.platform.take_shortcuts(),
+        vec![Some((vec!["Keys".to_owned()], 2)), None]
+    );
+}
+
+#[test]
+fn another_hotkey_hides_the_overlay_and_still_runs() {
+    let mut rig = Rig::started(overlay_keys());
+    rig.input(Input::WindowAppeared(info(1, "a")));
+    rig.input(Input::WindowAppeared(info(2, "b")));
+    rig.platform.take_calls();
+    rig.ok("shortcuts");
+    rig.daemon
+        .handle(DaemonInput::Hotkey(rig.hotkeys.id_of("alt-h")));
+    assert_eq!(rig.platform.take_shortcuts().last(), Some(&None));
+    assert_eq!(rig.platform.take_calls(), vec![Call::Focus(1)]);
+    assert_eq!(rig.hotkeys.chords(), vec!["alt-h", "alt-slash"]);
+}
+
+#[test]
+fn the_overlay_expires_only_for_its_own_generation_and_hides_at_shutdown() {
+    let mut rig = Rig::started(overlay_keys());
+    rig.ok("shortcuts");
+    rig.ok("shortcuts");
+    rig.ok("shortcuts");
+    rig.platform.take_shortcuts();
+    rig.daemon.handle(DaemonInput::ShortcutsExpired(1));
+    assert_eq!(
+        rig.platform.take_shortcuts(),
+        vec![],
+        "a stale timer does nothing"
+    );
+    rig.daemon.handle(DaemonInput::ShortcutsExpired(2));
+    assert_eq!(rig.platform.take_shortcuts(), vec![None]);
+    rig.ok("shortcuts");
+    rig.platform.take_shortcuts();
+    rig.daemon.shutdown();
+    assert_eq!(rig.platform.take_shortcuts(), vec![None]);
+}
+
 // --- workspaces, parking, the state file ------------------------------------------
 
 #[test]

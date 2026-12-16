@@ -51,6 +51,9 @@ pub fn input(input: &DaemonInput) -> String {
         DaemonInput::Request { request, .. } => format!("request: {request:?}"),
         DaemonInput::Rejected { message, .. } => format!("rejected line: {message}"),
         DaemonInput::Subscribe { .. } => "a client subscribed to events".to_owned(),
+        DaemonInput::ShortcutsExpired(generation) => {
+            format!("shortcuts overlay {generation} timed out")
+        }
         DaemonInput::Shutdown => "shutdown (signal)".to_owned(),
     }
 }
@@ -62,6 +65,7 @@ pub fn effect(effect: &Effect) -> String {
         Effect::Focus(window) => format!("focus {window}"),
         Effect::Close(window) => format!("close {window}"),
         Effect::Exec(line) => format!("exec {line}"),
+        Effect::ToggleShortcuts => "toggle the shortcuts overlay".to_owned(),
         Effect::Publish(event) => {
             format!("publish {:?} at revision {}", event.kind, event.revision.0)
         }

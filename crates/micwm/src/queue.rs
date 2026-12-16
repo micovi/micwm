@@ -48,6 +48,8 @@ pub enum DaemonInput {
         /// Where the response goes.
         reply: Sender<Response>,
     },
+    /// The shortcuts overlay shown with this generation timed out.
+    ShortcutsExpired(u64),
     /// Put parked windows back and stop (SIGINT, SIGTERM).
     Shutdown,
 }

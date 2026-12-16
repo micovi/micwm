@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use micwm_core::{Effect, Error, Input, Rect, World};
+use micwm_core::{Command, Effect, Error, Input, Rect, World};
 use micwm_ipc::{ErrorKind, Reply, Response};
 
 pub use self::hotkeys::HotkeyTable;
@@ -96,6 +96,10 @@ pub struct Daemon<P: Desktop> {
     indicator: Option<Indicator>,
     /// The border last given to [`Desktop::show_border`].
     border: Option<Border>,
+    /// The generation of the shortcuts overlay on screen, if it is.
+    shortcuts: Option<u64>,
+    /// The generation the next overlay gets.
+    next_shortcuts: u64,
     /// Where the arrangement is kept, and whether it is restored or saved now.
     layout: LayoutFile,
     arrangement: Arrangement,
@@ -146,6 +150,8 @@ impl<P: Desktop> Daemon<P> {
             shutdown_saved: false,
             indicator: None,
             border: None,
+            shortcuts: None,
+            next_shortcuts: 1,
             layout: LayoutFile::new(options.layout_path),
             arrangement: Arrangement::Waiting(None),
             failures_logged: BTreeSet::new(),
@@ -250,6 +256,12 @@ impl<P: Desktop> Daemon<P> {
                 let _ = reply.send(Response::ok(self.revision(), Reply::Done));
                 Flow::Continue
             }
+            DaemonInput::ShortcutsExpired(generation) => {
+                if self.shortcuts == Some(generation) {
+                    self.hide_shortcuts();
+                }
+                Flow::Continue
+            }
             DaemonInput::Shutdown => {
                 self.shutdown();
                 Flow::Stop
@@ -336,6 +348,31 @@ impl<P: Desktop> Daemon<P> {
         if self.border.take().is_some() {
             self.platform.show_border(None);
         }
+        if self.shortcuts.take().is_some() {
+            self.platform.show_shortcuts(None, 0);
+        }
+    }
+
+    /// Shows the shortcuts overlay, or hides it when it is shown.
+    pub(super) fn toggle_shortcuts(&mut self) {
+        if self.shortcuts.is_some() {
+            self.hide_shortcuts();
+            return;
+        }
+        let generation = self.next_shortcuts;
+        self.next_shortcuts = generation.wrapping_add(1).max(1);
+        let sheet = crate::onboarding::keys::cheatsheet(self.world.config(), self.world.mode());
+        self.platform.show_shortcuts(Some(&sheet), generation);
+        self.shortcuts = Some(generation);
+        self.hotkeys.set_dismiss(true);
+        self.hotkeys.sync(&self.world);
+    }
+
+    fn hide_shortcuts(&mut self) {
+        self.shortcuts = None;
+        self.platform.show_shortcuts(None, 0);
+        self.hotkeys.set_dismiss(false);
+        self.hotkeys.sync(&self.world);
     }
 
     /// Whether the daemon stopped. A stopped daemon handles nothing.
@@ -434,6 +471,10 @@ impl<P: Desktop> Daemon<P> {
         };
         let text = command.to_string();
         log::debug(|| format!("hotkey {id}: {text}"));
+        // Any other key closes the overlay before it does its own work.
+        if self.shortcuts.is_some() && command != Command::Shortcuts {
+            self.hide_shortcuts();
+        }
         if let Err(error) = self.apply(Input::Command(command)) {
             log::warn(&format!("hotkey `{text}` failed: {error}"));
         }

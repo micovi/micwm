@@ -59,12 +59,17 @@ fn default_keymap_workspaces() {
 #[test]
 fn default_keymap_single_keys() {
     let config = default_config();
-    assert_eq!(command(&config, DEFAULT_MODE, "alt-tab"), "workspace back");
-    assert_eq!(command(&config, DEFAULT_MODE, "alt-f"), "zoom");
-    assert_eq!(command(&config, DEFAULT_MODE, "alt-shift-space"), "float");
-    assert_eq!(command(&config, DEFAULT_MODE, "alt-r"), "mode resize");
-    assert_eq!(command(&config, "resize", "escape"), "mode default");
-    assert_eq!(config.bindings[DEFAULT_MODE].len(), 31);
+    for (mode, key, expected) in [
+        (DEFAULT_MODE, "alt-tab", "workspace back"),
+        (DEFAULT_MODE, "alt-f", "zoom"),
+        (DEFAULT_MODE, "alt-shift-space", "float"),
+        (DEFAULT_MODE, "alt-r", "mode resize"),
+        (DEFAULT_MODE, "alt-shift-slash", "shortcuts"),
+        ("resize", "escape", "mode default"),
+    ] {
+        assert_eq!(command(&config, mode, key), expected, "{key}");
+    }
+    assert_eq!(config.bindings[DEFAULT_MODE].len(), 32);
     assert_eq!(config.bindings["resize"].len(), 5);
 }
 

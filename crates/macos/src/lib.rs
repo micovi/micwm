@@ -97,6 +97,7 @@ pub mod probe;
 pub mod registry;
 mod reopen;
 mod shared;
+pub mod shortcuts;
 mod window;
 mod worker;
 

@@ -7,6 +7,7 @@ use std::time::Duration;
 use micwm_core::{
     BorderStyle, Config, KeyChord, Platform, PlatformError, Rect, WindowId, WindowInfo,
 };
+use micwm_macos::shortcuts::Cheatsheet;
 
 /// How the window system is doing, for `server status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +202,14 @@ pub trait Desktop: Platform {
     /// calls it when what should be shown changes. The default draws nothing.
     fn show_border(&mut self, border: Option<&Border>) {
         let _ = border;
+    }
+
+    /// Shows the key binding overlay, or hides it with `None`. A platform that hides
+    /// it by itself after a while sends
+    /// [`DaemonInput::ShortcutsExpired`](crate::queue::DaemonInput::ShortcutsExpired)
+    /// with `generation`. The default shows nothing.
+    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
+        let _ = (sheet, generation);
     }
 }
 

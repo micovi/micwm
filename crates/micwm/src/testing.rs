@@ -11,6 +11,8 @@ use micwm_core::{
     Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
 };
 
+use micwm_macos::shortcuts::Cheatsheet;
+
 use crate::seams::{
     Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure,
     SweepReason, Swept,
@@ -85,6 +87,8 @@ pub struct FakeState {
     pub indicator: Option<Indicator>,
     /// Every border given to `show_border`, oldest first.
     pub borders: Vec<Option<Border>>,
+    /// Every overlay given to `show_shortcuts` as its section titles and generation.
+    pub shortcuts: Vec<Option<(Vec<String>, u64)>>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -128,6 +132,7 @@ impl FakePlatform {
             indicators: Vec::new(),
             indicator: None,
             borders: Vec::new(),
+            shortcuts: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
@@ -153,6 +158,11 @@ impl FakePlatform {
     /// The calls so far, emptying the record.
     pub fn take_calls(&self) -> Vec<Call> {
         std::mem::take(&mut self.state().calls)
+    }
+
+    /// The overlays given to `show_shortcuts` since the last call.
+    pub fn take_shortcuts(&self) -> Vec<Option<(Vec<String>, u64)>> {
+        std::mem::take(&mut self.state().shortcuts)
     }
 
     /// The borders given to `show_border` since the last call.
@@ -245,6 +255,14 @@ impl Desktop for FakePlatform {
 
     fn show_border(&mut self, border: Option<&Border>) {
         self.state().borders.push(border.copied());
+    }
+
+    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
+        let shown = sheet.map(|sheet| {
+            let titles = sheet.sections.iter().map(|s| s.title.clone()).collect();
+            (titles, generation)
+        });
+        self.state().shortcuts.push(shown);
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

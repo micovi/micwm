@@ -6,6 +6,7 @@ use micwm_core::{
     Command, Config, DEFAULT_MODE, Direction, FocusTarget, KeyChord, Modifier, Modifiers,
 };
 use micwm_macos::onboarding::{KeyPart, KeyRow};
+use micwm_macos::shortcuts::{Cheatsheet, Section};
 
 /// The symbol of a modifier, as macOS menus print it.
 #[must_use]
@@ -33,6 +34,21 @@ fn key_symbol(key: &str) -> String {
         "return" => "↩",
         "backspace" => "⌫",
         "delete" => "⌦",
+        "home" => "↖",
+        "end" => "↘",
+        "pageup" => "⇞",
+        "pagedown" => "⇟",
+        "minus" => "-",
+        "equal" => "=",
+        "comma" => ",",
+        "period" => ".",
+        "slash" => "/",
+        "backslash" => "\\",
+        "semicolon" => ";",
+        "quote" => "'",
+        "leftbracket" => "[",
+        "rightbracket" => "]",
+        "backtick" => "`",
         other => {
             if other.chars().count() == 1 || is_function_key(other) {
                 return other.to_uppercase();
@@ -88,20 +104,107 @@ const DIRECTIONS: [Direction; 4] = [
 /// order; nothing bound is left out.
 #[must_use]
 pub fn key_rows(config: &Config) -> Vec<KeyRow> {
+    mode_rows(config, DEFAULT_MODE)
+}
+
+fn mode_rows(config: &Config, mode: &str) -> Vec<KeyRow> {
     let mut rows = Vec::new();
-    for grouped in group(config) {
+    for grouped in group(config, mode) {
         rows.push(grouped.row);
     }
     rows
 }
 
-fn group(config: &Config) -> Vec<Grouped> {
-    let mut left = config
-        .bindings
-        .get(DEFAULT_MODE)
-        .cloned()
-        .unwrap_or_default();
+/// Every mode's bindings for the shortcuts overlay: `default` first as `Keys`, then
+/// the other modes by name, `active` marking the mode in use.
+#[must_use]
+pub fn cheatsheet(config: &Config, active: &str) -> Cheatsheet {
+    let mut sections = Vec::new();
+    for mode in config.modes() {
+        let rows = mode_rows(config, mode);
+        if rows.is_empty() && mode != DEFAULT_MODE {
+            continue;
+        }
+        let title = if mode == DEFAULT_MODE {
+            "Keys".to_owned()
+        } else {
+            format!("{} mode", capitalized(mode))
+        };
+        sections.push(Section {
+            title,
+            active: mode == active,
+            rows,
+        });
+    }
+    Cheatsheet { sections }
+}
+
+/// A short label for an `exec` line: `Open <App>` for `open -a <App>`, else `Run`
+/// and the line, cut at a word to fit.
+#[must_use]
+fn exec_label(line: &str) -> String {
+    const LIMIT: usize = 24;
+    let mut words = line.split_whitespace();
+    if words.next() == Some("open")
+        && let Some(flag) = words.next()
+        && flag.starts_with('-')
+        && flag.contains('a')
+    {
+        let app: Vec<&str> = words.collect();
+        let app = app.join(" ");
+        let app = app.trim_matches(|c| c == '"' || c == '\'');
+        if !app.is_empty() {
+            return format!("Open {app}");
+        }
+    }
+    let mut shown = String::new();
+    for word in line.split_whitespace() {
+        let extra = usize::from(!shown.is_empty()) + word.chars().count();
+        if shown.chars().count() + extra > LIMIT {
+            return format!("Run {shown}…");
+        }
+        if !shown.is_empty() {
+            shown.push(' ');
+        }
+        shown.push_str(word);
+    }
+    format!("Run {shown}")
+}
+
+fn exec_line(command: &Command) -> Option<&str> {
+    if let Command::Exec(line) = command {
+        Some(line)
+    } else {
+        None
+    }
+}
+
+/// One row per `exec` binding, labelled by what it runs.
+fn execs(left: &mut Bindings) -> Vec<Grouped> {
+    let mut entries = Vec::new();
+    for (chord, command) in left.iter() {
+        if let Some(line) = exec_line(command) {
+            entries.push((chord.clone(), exec_label(line)));
+        }
+    }
     let mut out = Vec::new();
+    for (chord, label) in entries {
+        left.remove(&chord);
+        out.push(Grouped {
+            row: KeyRow {
+                label,
+                parts: chord_caps(&chord),
+            },
+            chords: vec![chord],
+        });
+    }
+    out
+}
+
+fn group(config: &Config, mode: &str) -> Vec<Grouped> {
+    let mut left = config.bindings.get(mode).cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    out.extend(directional(&mut left, "Resize", resize_direction));
     out.extend(directional(&mut left, "Focus", focus_direction));
     out.extend(directional(&mut left, "Move window", move_direction));
     out.extend(named(&mut left, "Workspace", workspace_name));
@@ -112,6 +215,13 @@ fn group(config: &Config) -> Vec<Grouped> {
     }));
     out.extend(singles(&mut left, "Zoom", |c| *c == Command::Zoom));
     out.extend(singles(&mut left, "Float", |c| *c == Command::Float));
+    out.extend(singles(&mut left, "Shortcuts", |c| {
+        *c == Command::Shortcuts
+    }));
+    out.extend(execs(&mut left));
+    out.extend(singles(&mut left, "Back to default", |c| {
+        *c == Command::Mode(DEFAULT_MODE.to_owned())
+    }));
     out.extend(modes(&mut left, config));
     for (chord, command) in left {
         out.push(Grouped {
@@ -446,7 +556,10 @@ mod tests {
             ("h", "H"),
             ("1", "1"),
             ("f5", "F5"),
-            ("comma", "comma"),
+            ("comma", ","),
+            ("slash", "/"),
+            ("backslash", "\\"),
+            ("pageup", "⇞"),
         ] {
             assert_eq!(key_symbol(key), symbol, "{key}");
         }
@@ -479,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_config_groups_into_nine_rows() {
+    fn the_default_config_groups_into_ten_rows() {
         let rows = key_rows(&config(micwm_config::DEFAULT_INIT_LUA));
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(
@@ -492,14 +605,16 @@ mod tests {
                 "Previous workspace",
                 "Zoom",
                 "Float",
+                "Shortcuts",
                 "Resize",
                 "Retile"
             ]
         );
         assert_eq!(rows[0].parts, caps(&["⌥", "~+", "H", "J", "K", "L"]));
         assert_eq!(rows[2].parts, caps(&["⌥", "~+", "1–9"]));
+        assert_eq!(rows[7].parts, caps(&["⌥", "⇧", "/"]));
         assert_eq!(
-            rows[7].parts,
+            rows[8].parts,
             caps(&[
                 "⌥",
                 "R",
@@ -513,6 +628,67 @@ mod tests {
                 "~to finish"
             ])
         );
+    }
+
+    #[test]
+    fn the_cheatsheet_lists_every_mode_and_marks_the_active_one() {
+        let config = config(
+            r#"local m = require("micwm")
+            m.bind("alt-h", "focus left") m.bind("alt-j", "focus down")
+            m.bind("alt-k", "focus up") m.bind("alt-l", "focus right")
+            m.bind("alt-return", "exec open -na Terminal")
+            m.bind("alt-shift-b", "exec open -a 'Google Chrome'")
+            m.bind("alt-shift-x", "exec say a very long line that keeps going on")
+            m.bind("alt-shift-slash", "shortcuts")
+            m.bind("alt-r", "mode resize")
+            m.mode("resize", function()
+              m.bind("h", "resize left 5") m.bind("j", "resize down 5")
+              m.bind("k", "resize up 5") m.bind("l", "resize right 5")
+              m.bind("escape", "mode default")
+            end)"#,
+        );
+        let sheet = cheatsheet(&config, "resize");
+        let titles: Vec<(&str, bool)> = sheet
+            .sections
+            .iter()
+            .map(|section| (section.title.as_str(), section.active))
+            .collect();
+        assert_eq!(titles, [("Keys", false), ("Resize mode", true)]);
+        let labels: Vec<&str> = sheet.sections[0]
+            .rows
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Focus",
+                "Shortcuts",
+                "Open Terminal",
+                "Open Google Chrome",
+                "Run say a very long line…",
+                "Resize"
+            ]
+        );
+        let resize = &sheet.sections[1].rows;
+        assert_eq!(resize[0].label, "Resize");
+        assert_eq!(resize[0].parts, caps(&["H", "J", "K", "L"]));
+        assert_eq!(resize[1].label, "Back to default");
+        assert_eq!(resize[1].parts, caps(&["esc"]));
+        assert!(cheatsheet(&config, DEFAULT_MODE).sections[0].active);
+    }
+
+    #[test]
+    fn exec_lines_get_short_labels() {
+        for (line, label) in [
+            ("open -a Notes", "Open Notes"),
+            ("open -na Terminal", "Open Terminal"),
+            ("open -a \"Visual Studio Code\"", "Open Visual Studio Code"),
+            ("open https://example.com", "Run open https://example.com"),
+            ("ls", "Run ls"),
+        ] {
+            assert_eq!(exec_label(line), label, "{line}");
+        }
     }
 
     #[test]
@@ -597,7 +773,7 @@ mod tests {
                 config.bind(DEFAULT_MODE, chord, command);
             }
             let mut seen = Vec::new();
-            for grouped in group(&config) {
+            for grouped in group(&config, DEFAULT_MODE) {
                 seen.extend(grouped.chords);
             }
             seen.sort();

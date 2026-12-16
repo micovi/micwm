@@ -26,6 +26,8 @@ pub struct HotkeyTable {
     registered: bool,
     /// Why the sink did not take the current set, if it did not.
     error: Option<String>,
+    /// Whether `escape` also hides the shortcuts overlay, when the mode leaves it free.
+    dismiss: bool,
 }
 
 impl HotkeyTable {
@@ -39,7 +41,14 @@ impl HotkeyTable {
             next_id: 1,
             registered: false,
             error: None,
+            dismiss: false,
         }
+    }
+
+    /// Binds `escape` to `shortcuts` on top of the mode's bindings while the overlay
+    /// is shown, unless the mode binds `escape` itself. Takes effect at the next sync.
+    pub const fn set_dismiss(&mut self, dismiss: bool) {
+        self.dismiss = dismiss;
     }
 
     /// Makes the next [`HotkeyTable::sync`] register again even when nothing changed.
@@ -53,27 +62,37 @@ impl HotkeyTable {
     pub fn sync(&mut self, world: &World) {
         let none = BTreeMap::new();
         let bindings = world.config().bindings.get(world.mode()).unwrap_or(&none);
-        if self.registered && self.mode == world.mode() && self.holds(bindings) {
+        let mut wanted: Vec<(KeyChord, Command)> = Vec::new();
+        for (chord, command) in bindings {
+            wanted.push((chord.clone(), command.clone()));
+        }
+        if self.dismiss
+            && let Ok(escape) = "escape".parse::<KeyChord>()
+            && !bindings.contains_key(&escape)
+        {
+            wanted.push((escape, Command::Shortcuts));
+        }
+        if self.registered && self.mode == world.mode() && self.holds(&wanted) {
             return;
         }
         world.mode().clone_into(&mut self.mode);
         self.entries.clear();
-        for (chord, command) in bindings {
+        for (chord, command) in wanted {
             self.entries.push(Entry {
-                chord: chord.clone(),
+                chord,
                 id: self.next_id,
-                command: command.clone(),
+                command,
             });
             self.next_id = self.next_id.wrapping_add(1).max(1);
         }
         self.register();
     }
 
-    fn holds(&self, bindings: &BTreeMap<KeyChord, Command>) -> bool {
-        if bindings.len() != self.entries.len() {
+    fn holds(&self, wanted: &[(KeyChord, Command)]) -> bool {
+        if wanted.len() != self.entries.len() {
             return false;
         }
-        for ((chord, command), entry) in bindings.iter().zip(&self.entries) {
+        for ((chord, command), entry) in wanted.iter().zip(&self.entries) {
             if *chord != entry.chord || *command != entry.command {
                 return false;
             }
@@ -164,6 +183,41 @@ mod tests {
             table.command(sink.id_of("h")),
             Some(&"resize left 5".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn dismiss_adds_escape_unless_the_mode_binds_it() {
+        let sink = FakeHotkeys::default();
+        let mut table = HotkeyTable::new(Box::new(sink.clone()));
+        let mut world = World::new(
+            config(&[
+                ("default", "alt-h", "focus left"),
+                ("default", "alt-r", "mode resize"),
+                ("resize", "escape", "mode default"),
+            ]),
+            SCREEN,
+        );
+        table.set_dismiss(true);
+        table.sync(&world);
+        assert_eq!(sink.chords(), vec!["alt-h", "alt-r", "escape"]);
+        assert_eq!(
+            table.command(sink.id_of("escape")),
+            Some(&Command::Shortcuts)
+        );
+        world
+            .apply(Input::Command("mode resize".parse().unwrap()))
+            .unwrap();
+        table.sync(&world);
+        assert_eq!(
+            table.command(sink.id_of("escape")),
+            Some(&"mode default".parse().unwrap())
+        );
+        world
+            .apply(Input::Command("mode default".parse().unwrap()))
+            .unwrap();
+        table.set_dismiss(false);
+        table.sync(&world);
+        assert_eq!(sink.chords(), vec!["alt-h", "alt-r"]);
     }
 
     #[test]

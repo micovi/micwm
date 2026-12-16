@@ -19,6 +19,7 @@ impl<P: Desktop> Daemon<P> {
                 }
                 Effect::Focus(window) => report("focus", window, self.platform.focus(window)),
                 Effect::Close(window) => report("close", window, self.platform.close(window)),
+                Effect::ToggleShortcuts => self.toggle_shortcuts(),
                 Effect::Exec(line) => {
                     if let Err(error) = self.platform.exec(&line) {
                         log::warn(&format!("exec `{line}` failed: {error}"));
