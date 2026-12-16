@@ -75,7 +75,8 @@ list) and opens the pane.
 - Opening `micwm.app` while the daemon runs opens it too.
 
 The last step's "Starts at login" card has a "Turn on" button that installs the
-LaunchAgent (see [Autostart](#autostart)); a failure shows in red on the card.
+LaunchAgent (see [Autostart](#autostart)); a failure shows in red on the card. Below
+it, two checkboxes choose what telemetry may send (see [Privacy](#privacy)).
 
 ## Default keys
 
@@ -137,6 +138,8 @@ micwm reload                        # load init.lua again
 micwm server stop
 micwm onboarding                    # the setup window
 micwm service status                # the LaunchAgent (see Autostart)
+micwm telemetry status              # what may be sent (see Privacy)
+micwm telemetry usage off           # or on; crashes on|off likewise
 micwm --help
 ```
 
@@ -174,8 +177,11 @@ Environment variables, honoured by the daemon and the client:
 | Variable | Replaces |
 |---|---|
 | `MICWM_SOCKET` | `micwm-<uid>.sock` in the per-user temp dir (`getconf DARWIN_USER_TEMP_DIR`, the `$TMPDIR` of a login shell) |
-| `MICWM_STATE` | `~/.local/state/micwm/state.json`; `layout.json` goes in the same directory |
+| `MICWM_STATE` | `~/.local/state/micwm/state.json`; `layout.json`, `updates.json`, `telemetry.json` (the telemetry choices) and `crash.json` (a pending crash report) go in the same directory |
 | `MICWM_CONFIG` | `~/.config/micwm/init.lua` |
+
+`DO_NOT_TRACK` (any non-empty value but `0`) or `MICWM_TELEMETRY=0` in the daemon's
+environment turns telemetry off (see [Privacy](#privacy)).
 
 They make a second, separate instance possible, for example a dry run next to nothing
 else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
@@ -446,6 +452,41 @@ decides what to do:
    setup window.
 
 `micwm` typed in a terminal without arguments still prints the usage hint.
+
+## Privacy
+
+The official signed app sends anonymous events to [Aptabase](https://aptabase.com)
+(EU region), so we can see how many people run micwm, on which versions, and what
+breaks. Nothing else leaves your Mac.
+
+| Event | When | Extra data | Setting |
+|---|---|---|---|
+| `first_run` | the first start with usage sharing on | none | usage, on by default |
+| `active` | at most once a day while micwm runs | none | usage |
+| `updated` | the first start on a new version | the previous version | usage |
+| `crash` | the start after micwm crashed | source file and line, the panic message (at most 180 characters, paths removed), the version | crash reports, off by default |
+| `update_failed` | an update install failed | the stage, the reason (at most 180 characters, paths removed) | crash reports |
+
+Every event also carries the micwm version, the macOS version, your language code
+(such as `en`), the architecture (`arm64`), and a random number that is new for every
+request. Never sent: window titles, app names or bundle IDs, keys you press, commands,
+your config, file paths, your user name, or anything that identifies you or your Mac
+across requests. Aptabase counts users with a daily-rotating hash it computes on its
+side.
+
+Turn it off, or crash reports on, any of these ways:
+
+- `micwm telemetry usage off`, `micwm telemetry crashes on`; `micwm telemetry status`
+  shows the choices. No restart needed: the daemon reads the file before every send.
+- **Share Anonymous Usage** and **Send Crash Reports** in the menu bar menu.
+- The two checkboxes on the last step of the setup window.
+- `DO_NOT_TRACK=1` (any non-empty value but `0`) or `MICWM_TELEMETRY=0` in the
+  daemon's environment turns everything off, whatever the choices say.
+
+The choices are kept in `~/.local/state/micwm/telemetry.json`. A crash leaves
+`crash.json` next to it; the next start sends it when crash reports are on and
+deletes it either way. Dry runs, builds from source (they have no Aptabase key) and
+copies that are not the official signed app send nothing.
 
 ## Development
 

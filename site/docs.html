@@ -47,6 +47,7 @@
     <a href="#cli">Command line</a>
     <a href="#environment">Paths &amp; environment</a>
     <a href="#autostart">Start at login</a>
+    <a href="#privacy">Privacy</a>
     <a href="#troubleshooting">Troubleshooting</a>
   </nav>
 
@@ -301,6 +302,7 @@ micwm swap finder</code></pre>
         <dt><code>micwm server stop</code></dt><dd>Restore parked windows, save the layout and exit.</dd>
         <dt><code>micwm sync</code></dt><dd>Request a fresh scan of the screen and windows. Allow up to two seconds for the list to update.</dd>
         <dt><code>micwm reload</code></dt><dd>Read the current Lua file again.</dd>
+        <dt><code>micwm telemetry status</code></dt><dd>Show what may be sent. <code>micwm telemetry usage on|off</code> and <code>micwm telemetry crashes on|off</code> change it without a restart; see <a href="#privacy">Privacy</a>.</dd>
         <dt><code>micwm onboarding [--here]</code></dt><dd>Open the setup window in the app when possible. Use <code>--here</code> to check permissions in this process.</dd>
       </dl>
     </section>
@@ -312,12 +314,14 @@ micwm swap finder</code></pre>
         <dt><code>MICWM_CONFIG</code></dt><dd>Full path to your Lua file. Overrides <code>$XDG_CONFIG_HOME/micwm/init.lua</code>, which defaults to <code>~/.config/micwm/init.lua</code>.</dd>
         <dt><code>MICWM_STATE</code></dt><dd>Full path to the recovery file. Overrides <code>$XDG_STATE_HOME/micwm/state.json</code>, normally <code>~/.local/state/micwm/state.json</code>. Both XDG paths must be absolute to take effect.</dd>
         <dt><code>MICWM_SOCKET</code></dt><dd>Path to the Unix socket. Use the same value in the daemon and the client. The default is <code>micwm-&lt;uid&gt;.sock</code> in the per-user temporary directory reported by <code>getconf DARWIN_USER_TEMP_DIR</code>.</dd>
+        <dt><code>DO_NOT_TRACK</code></dt><dd>Any non-empty value except <code>0</code> turns telemetry off in the daemon, whatever the saved choices say. <code>MICWM_TELEMETRY=0</code> does the same.</dd>
         <dt><code>MICWM_SIGN_IDENTITY</code></dt><dd>Code signing identity for <code>scripts/bundle.sh</code>. This affects builds only.</dd>
       </dl>
       <h3>Saved state</h3>
       <p><code>state.json</code> stores positions for crash recovery. Beside it, <code>layout.json</code> remembers workspaces, tiling, floating windows and the visible workspace. Windows that still have the same ID, process and app can return to their old places. Restarted apps create new windows.</p>
       <p>A dry run uses <code>state.json.dry-run</code> and <code>layout.json.dry-run</code> by default. Give each separate instance its own state directory and socket. Run only one instance that moves windows.</p>
       <p>The <code>onboarded</code> file beside the state file records that setup has closed. Remove just that marker to show the setup again at the next eligible start.</p>
+      <p><code>telemetry.json</code> beside it holds your telemetry choices. <code>crash.json</code> appears only after a crash and is deleted at the next start.</p>
     </section>
 
     <section id="autostart">
@@ -336,6 +340,12 @@ micwm swap finder</code></pre>
       <p>The default ad hoc signature changes with every build, so you may have to grant access again. For a stable signature, use <code>security find-identity -v -p codesigning</code> to find a signing identity. Replace the quoted name below and run these commands from the repository root.</p>
       <pre><code>MICWM_SIGN_IDENTITY="Your signing identity" scripts/bundle.sh &amp;&amp;
 scripts/install.sh --yes</code></pre>
+    </section>
+
+    <section id="privacy">
+      <h2>Privacy</h2>
+      <p>The official signed app sends anonymous events to Aptabase (EU region): <code>first_run</code>, <code>active</code> at most once a day, and <code>updated</code> with the previous version. Each carries only the micwm and macOS versions, your language code, the architecture and a random number that is new for every request. With crash reports on, which they are not by default, it also sends where micwm crashed and why an update failed, at most 180 characters each with paths removed. Window titles, app names, keys, commands, your config, paths and your user name are never sent.</p>
+      <p>Turn usage off, or crash reports on, with <code>micwm telemetry usage off</code> and <code>micwm telemetry crashes on</code>, with <strong>Share Anonymous Usage</strong> and <strong>Send Crash Reports</strong> in the menu bar, or with the checkboxes on the last setup step. <code>DO_NOT_TRACK=1</code> in the daemon’s environment turns everything off. Builds from source and dry runs send nothing.</p>
     </section>
 
     <section id="troubleshooting">
