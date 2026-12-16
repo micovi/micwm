@@ -10,9 +10,16 @@ A small tiling window manager for macOS, written in Rust.
 - Global hotkeys with modes, configured in `~/.config/micwm/init.lua`.
 - Needs the Accessibility permission and nothing else. SIP stays enabled.
 
-Status: version 0.1.0 has **never been run against real windows**. Everything is
-tested against a fake window system; see [Not yet verified](#not-yet-verified) and use
-the first-run steps below in order.
+## Install
+
+Download the DMG from the [latest release](https://github.com/micovi/micwm/releases/latest)
+(Apple Silicon), or use Homebrew:
+
+```sh
+brew install --cask micovi/tap/micwm
+```
+
+Open the app once; it moves itself to Applications and walks you through setup.
 
 ## Build
 
