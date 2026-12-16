@@ -13,6 +13,7 @@ use super::tools::{Fetch, Resource};
 const EXPANDED: u64 = 256 << 20;
 const ENTRIES: usize = 256;
 const BIN: &str = "micwm.app/Contents/MacOS/micwm";
+const ICON: &str = "micwm.app/Contents/Resources/micwm.icns";
 
 pub fn download(fetch: &dyn Fetch, version: Version) -> Result<Vec<u8>> {
     let url = version.download();
@@ -73,6 +74,7 @@ fn destination(name: &str, directory: bool) -> Result<Option<&str>> {
                 "micwm.app/",
                 "micwm.app/Contents/",
                 "micwm.app/Contents/MacOS/",
+                "micwm.app/Contents/Resources/",
                 "micwm.app/Contents/_CodeSignature/"
             ]
             .contains(&name),
@@ -83,6 +85,7 @@ fn destination(name: &str, directory: bool) -> Result<Option<&str>> {
     ensure!(
         [
             BIN,
+            ICON,
             "micwm.app/Contents/Info.plist",
             "micwm.app/Contents/CodeResources",
             "micwm.app/Contents/_CodeSignature/CodeResources"
@@ -106,7 +109,7 @@ fn unpack(bytes: &[u8], staging: &Path, limit: u64) -> Result<()> {
     std::fs::create_dir(&root)?;
     let contents = root.join("Contents");
     std::fs::create_dir(&contents)?;
-    for dir in ["MacOS", "_CodeSignature"] {
+    for dir in ["MacOS", "Resources", "_CodeSignature"] {
         std::fs::create_dir(contents.join(dir))?;
     }
     let mut remaining = limit;
@@ -272,6 +275,7 @@ mod tests {
             "micwm.app/Contents/Info.plist",
             "micwm.app/Contents/CodeResources",
             "micwm.app/Contents/_CodeSignature/CodeResources",
+            ICON,
         ] {
             let path = base.join(name);
             std::fs::create_dir_all(path.parent().context("parent")?)?;
@@ -288,6 +292,7 @@ mod tests {
         ensure!(
             std::fs::read(target.path().join("micwm.app/Contents/CodeResources"))? == b"fixture"
         );
+        ensure!(std::fs::read(target.path().join(ICON))? == b"fixture");
         Ok(())
     }
 
