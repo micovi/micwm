@@ -2,11 +2,12 @@
 
 use proptest::prelude::*;
 
+use super::monitors::two;
 use super::*;
 use crate::geometry::{Orientation, Ratio, Size};
 use crate::ids::Pid;
 use crate::layout::LayoutTree;
-use crate::snapshot::{SNAPSHOT_VERSION, Snapshot, SnapshotError};
+use crate::snapshot::{MonitorSnapshot, SNAPSHOT_VERSION, Snapshot, SnapshotError};
 
 /// The description of every window the world knows, as a sweep would list it.
 fn present(world: &World) -> Vec<WindowInfo> {
@@ -265,10 +266,242 @@ fn malformed_snapshots_are_rejected() {
     });
 }
 
-/// Inputs for one monitor: a snapshot does not hold the monitors.
+/// A world that knows monitors A and B and nothing else.
+fn fresh_two() -> World {
+    let mut world = World::new(config(), a());
+    world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    world
+}
+
+fn shown(id: &str, visible: &str) -> MonitorSnapshot {
+    MonitorSnapshot {
+        id: id.to_owned(),
+        visible: visible.to_owned(),
+    }
+}
+
+fn homes(snapshot: &Snapshot) -> Vec<Option<&str>> {
+    let workspaces = snapshot.workspaces.iter();
+    workspaces
+        .map(|workspace| workspace.home.as_deref())
+        .collect()
+}
+
+#[test]
+fn a_snapshot_lists_homes_and_what_each_monitor_shows() {
+    let mut world = two();
+    run(&mut world, "move-to-monitor right");
+    let snapshot = world.snapshot();
+    assert_eq!(snapshot.version, SNAPSHOT_VERSION);
+    assert_eq!(homes(&snapshot), vec![Some("a"), Some("b")]);
+    assert_eq!(snapshot.monitors, vec![shown("a", "1"), shown("b", "2")]);
+    assert_eq!(snapshot.visible, "2");
+}
+
+#[test]
+fn monitors_and_homes_survive_a_restart() {
+    let mut world = two();
+    run(&mut world, "move-to-monitor right");
+    let snapshot = world.snapshot();
+    let mut back = fresh_two();
+    let effects = back.restore(&snapshot, &present(&world)).unwrap();
+    // Both windows report the frame they appeared with.
+    assert_eq!(set_frames(&effects), vec![(1, A), (2, B)]);
+    assert_eq!(focus_effect(&effects), None);
+    assert_eq!(arrangement(&back), arrangement(&world));
+    assert_eq!(back.monitors(), world.monitors());
+    assert_eq!(back.focused_monitor().info.id.0, "b");
+    assert_eq!(back.snapshot(), snapshot);
+}
+
+#[test]
+fn a_moved_workspace_keeps_its_new_home_across_a_restart() {
+    let mut world = two();
+    run(&mut world, "move-workspace-to-monitor right");
+    let snapshot = world.snapshot();
+    assert_eq!(homes(&snapshot), vec![Some("b"), Some("b"), Some("a")]);
+    assert_eq!(snapshot.monitors, vec![shown("a", "3"), shown("b", "1")]);
+    let mut back = fresh_two();
+    let effects = back.restore(&snapshot, &present(&world)).unwrap();
+    // Laid out in the area of B, its host.
+    assert_eq!(
+        set_frames(&effects),
+        vec![
+            (1, Rect::new(1000, 0, 400, 600)),
+            (2, Rect::new(1400, 0, 400, 600))
+        ]
+    );
+    assert_eq!(arrangement(&back), arrangement(&world));
+    assert_eq!(back.monitors(), world.monitors());
+}
+
+/// The snapshot of a world as a file written before monitors were saved has it.
+fn without_monitors(world: &World) -> Snapshot {
+    let mut json = serde_json::to_value(world.snapshot()).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("monitors").is_some());
+    for workspace in json["workspaces"].as_array_mut().unwrap() {
+        assert!(workspace.as_object_mut().unwrap().remove("home").is_some());
+    }
+    serde_json::from_value(json).unwrap()
+}
+
+/// Two tiled windows restored from a file without monitors, with B listed before A:
+/// the primary monitor is the one marked, not the first.
+fn restored_without_monitors() -> (World, World) {
+    let world = world_with(2);
+    let mut back = World::new(config(), a());
+    back.apply(monitors_changed(vec![b(), a()])).unwrap();
+    back.restore(&without_monitors(&world), &present(&world))
+        .unwrap();
+    (world, back)
+}
+
+#[test]
+fn a_file_without_monitors_parses_with_nothing_in_their_place() {
+    let snapshot = without_monitors(&world_with(2));
+    assert_eq!(snapshot.monitors, vec![]);
+    assert_eq!(homes(&snapshot), vec![None]);
+    assert_eq!(snapshot.validate(), Ok(()));
+}
+
+#[test]
+fn a_file_without_monitors_restores_on_the_primary_monitor() {
+    let (world, back) = restored_without_monitors();
+    assert_eq!(tiled(&back, 1), vec![1, 2]);
+    let first = WorkspaceId(1);
+    assert_eq!(back.layout_frames(first), world.layout_frames(first));
+    assert_eq!(back.focused_monitor().info.id.0, "a");
+    assert_eq!(current(&back), first);
+    assert_eq!(back.workspace_by_id(first).unwrap().monitor.0, "a");
+}
+
+#[test]
+fn a_file_without_monitors_leaves_the_other_monitors_a_new_workspace() {
+    let (_, back) = restored_without_monitors();
+    assert_eq!(back.monitors().len(), 2);
+    assert_eq!(back.monitors()[0].visible, WorkspaceId(2));
+    assert_eq!(back.workspace_by_id(WorkspaceId(2)).unwrap().name, "2");
+    assert_eq!(super::invariants::check(&back), Ok(()));
+}
+
+/// The world of [`two`] after `move-to-monitor right`, and its snapshot restored
+/// while only A is connected.
+fn restored_without_b() -> (World, World, Vec<Effect>) {
+    let mut world = two();
+    run(&mut world, "move-to-monitor right");
+    let mut back = World::new(config(), a());
+    let effects = back.restore(&world.snapshot(), &present(&world)).unwrap();
+    (world, back, effects)
+}
+
+#[test]
+fn a_home_that_is_not_connected_waits_on_the_primary_monitor() {
+    let (_, back, effects) = restored_without_b();
+    // Window 2 is on B's workspace, which is hidden on A: laid out for A and parked
+    // in its corner. A shows what it showed, although B had the focus.
+    assert_eq!(
+        set_frames(&effects),
+        vec![(1, A), (2, Rect::new(999, 599, 1000, 600))]
+    );
+    assert_eq!(current(&back), WorkspaceId(1));
+    let view = back.workspace_by_id(WorkspaceId(2)).unwrap();
+    assert_eq!((view.monitor.0.as_str(), view.visible), ("a", false));
+    assert_eq!(super::invariants::check(&back), Ok(()));
+}
+
+#[test]
+fn a_home_that_is_not_connected_is_kept_until_it_connects() {
+    let (world, mut back, _) = restored_without_b();
+    // The next snapshot still has the home, and what B showed.
+    assert_eq!(homes(&back.snapshot()), vec![Some("a"), Some("b")]);
+    assert_eq!(back.snapshot().monitors, world.snapshot().monitors);
+    back.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(back.monitors(), world.monitors());
+    assert_eq!(back.workspaces(), world.workspaces());
+}
+
+#[test]
+fn a_monitor_that_is_gone_shows_its_workspace_again_after_a_restart() {
+    // B has workspaces 2 and 3 and shows 3 when it is unplugged.
+    let mut world = two();
+    run(&mut world, "focus-monitor right");
+    run(&mut world, "workspace 3");
+    world.apply(monitors_changed(vec![a()])).unwrap();
+    let snapshot = world.snapshot();
+    assert_eq!(snapshot.monitors, vec![shown("a", "1"), shown("b", "3")]);
+    let mut back = World::new(config(), a());
+    back.restore(&snapshot, &present(&world)).unwrap();
+    back.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(back.monitors()[1].visible, WorkspaceId(3));
+}
+
+#[test]
+fn a_workspace_is_listed_for_one_monitor_only() {
+    // B is unplugged while it shows workspace 2, which is then shown on A.
+    let mut world = two();
+    world.apply(monitors_changed(vec![a()])).unwrap();
+    run(&mut world, "workspace 2");
+    let snapshot = world.snapshot();
+    assert_eq!(snapshot.monitors, vec![shown("a", "2")]);
+    assert_eq!(snapshot.validate(), Ok(()));
+    let mut back = World::new(config(), a());
+    back.restore(&snapshot, &present(&world)).unwrap();
+    assert_eq!(arrangement(&back), arrangement(&world));
+    assert_eq!(back.monitors(), world.monitors());
+    assert_eq!(super::invariants::check(&back), Ok(()));
+}
+
+#[test]
+fn a_restore_gives_a_monitor_without_workspaces_a_new_one() {
+    let world = world_with(2);
+    let mut back = fresh_two();
+    back.restore(&world.snapshot(), &present(&world)).unwrap();
+    // The file is from a world with the monitor `primary`, which is not connected:
+    // its workspace waits on A, the primary monitor now, and is shown there.
+    assert_eq!(current(&back), WorkspaceId(1));
+    assert_eq!(back.focused_monitor().info.id.0, "a");
+    assert_eq!(back.monitors()[1].visible, WorkspaceId(2));
+    assert_eq!(homes(&back.snapshot()), vec![Some("primary"), Some("b")]);
+    assert_eq!(super::invariants::check(&back), Ok(()));
+}
+
+fn malformed_monitors(change: impl Fn(&mut Snapshot)) -> String {
+    let mut snapshot = two().snapshot();
+    change(&mut snapshot);
+    let mut back = fresh_two();
+    let before = (back.revision(), back.workspaces(), back.monitors().to_vec());
+    let Err(SnapshotError::Malformed(text)) = back.restore(&snapshot, &[]) else {
+        panic!("accepted");
+    };
+    let after = (back.revision(), back.workspaces(), back.monitors().to_vec());
+    assert_eq!(before, after);
+    assert_eq!(
+        snapshot.validate(),
+        Err(SnapshotError::Malformed(text.clone()))
+    );
+    text
+}
+
+#[test]
+fn a_snapshot_that_shows_a_workspace_twice_is_malformed() {
+    let text = malformed_monitors(|s| s.monitors[1].visible = s.monitors[0].visible.clone());
+    assert_eq!(text, "workspace `1` is shown on two monitors");
+}
+
+#[test]
+fn a_snapshot_that_names_a_monitor_twice_is_malformed() {
+    let text = malformed_monitors(|s| s.monitors[1].id = s.monitors[0].id.clone());
+    assert_eq!(text, "monitor `a` is listed twice");
+}
+
+#[test]
+fn a_snapshot_whose_monitor_shows_an_unknown_workspace_is_malformed() {
+    let text = malformed_monitors(|s| s.monitors[1].visible = "nowhere".to_owned());
+    assert_eq!(text, "no workspace `nowhere`");
+}
+
 fn no_native_changes() -> impl Strategy<Value = Vec<Input>> {
-    use super::invariants::{input_with, one_monitor};
-    prop::collection::vec(input_with(one_monitor()), 0..60).prop_map(|inputs| {
+    prop::collection::vec(super::invariants::input(), 0..60).prop_map(|inputs| {
         let mut kept = Vec::new();
         for input in inputs {
             match input {
@@ -296,9 +529,14 @@ proptest! {
             let _ = world.apply(input);
         }
         let snapshot = world.snapshot();
+        prop_assert_eq!(snapshot.validate(), Ok(()));
         let text = serde_json::to_string(&snapshot).unwrap();
         let snapshot: Snapshot = serde_json::from_str(&text).unwrap();
-        let mut back = World::new(world.config().clone(), MonitorInfo::primary(screen_of(&world)));
+        // A fresh world starts with the primary monitor and is told about the others.
+        let monitors = world.infos();
+        let primary = monitors[crate::monitor::primary(&monitors)].clone();
+        let mut back = World::new(world.config().clone(), primary);
+        back.apply(Input::MonitorsChanged(monitors)).unwrap();
         back.restore(&snapshot, &present(&world)).unwrap();
         prop_assert_eq!(super::invariants::check(&back), Ok(()));
         // An ignored window joins again as new and its rule may create a workspace
@@ -309,6 +547,8 @@ proptest! {
             prop_assert!(extra.order().is_empty());
         }
         prop_assert_eq!(arrangement(&back), arrangement(&world));
+        prop_assert_eq!(back.monitors(), world.monitors());
+        prop_assert_eq!(&back.focused, &world.focused);
         prop_assert_eq!(current(&back), current(&world));
     }
 }

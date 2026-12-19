@@ -1,23 +1,25 @@
 //! Snapshots: the arrangement as plain data, and a world rebuilt from one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::workspace::Workspace;
 use super::{Echo, Out, Window, World};
 use crate::event::Effect;
 use crate::geometry::Rect;
 use crate::ids::{WindowId, WorkspaceId};
+use crate::monitor::MonitorId;
 use crate::snapshot::{
-    SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
+    MonitorSnapshot, SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
 };
 use crate::window::{NativeState, WindowInfo, WindowKind};
 
 impl World {
-    /// The arrangement as plain data: workspaces with their layout trees, floating
-    /// windows, focus, and zoom; which workspace is visible and which was before; and
-    /// for every window that is not ignored its workspace, kind, floating frame, and
-    /// learned minimum size. The daemon saves it after each change (serde, any
-    /// format) and hands it to [`World::restore`] after a restart.
+    /// The arrangement as plain data: workspaces with their home monitor, layout
+    /// trees, floating windows, focus, and zoom; which workspace has the focus and
+    /// which had it before; what each monitor shows; and for every window that is not
+    /// ignored its workspace, kind, floating frame, and learned minimum size. The
+    /// daemon saves it after each change (serde, any format) and hands it to
+    /// [`World::restore`] after a restart.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let mut workspaces = Vec::new();
@@ -29,6 +31,7 @@ impl World {
                 floating: workspace.floating.clone(),
                 focused: workspace.focused,
                 zoomed: workspace.zoomed,
+                home: Some(workspace.home.0.clone()),
             });
         }
         let mut windows = Vec::new();
@@ -53,7 +56,41 @@ impl World {
             visible: self.name_of(self.current()),
             previous: self.previous.map(|id| self.name_of(id)),
             windows,
+            monitors: self.monitor_snapshots(),
         }
+    }
+
+    /// What each monitor shows: the connected ones in platform order, then the ones
+    /// that are gone with what they showed last. A snapshot lists a workspace once, so
+    /// a monitor that is gone is left out when its workspace is listed already: shown
+    /// on a connected monitor now, or remembered for its home monitor.
+    fn monitor_snapshots(&self) -> Vec<MonitorSnapshot> {
+        let at_home = |id: &MonitorId, workspace: WorkspaceId| {
+            self.workspace(workspace)
+                .is_some_and(|workspace| workspace.home == *id)
+        };
+        let mut entries = Vec::new();
+        for monitor in &self.monitors {
+            entries.push((&monitor.info.id, monitor.visible));
+        }
+        for home in [true, false] {
+            for (id, workspace) in &self.last_visible {
+                if at_home(id, *workspace) == home {
+                    entries.push((id, *workspace));
+                }
+            }
+        }
+        let mut listed = BTreeSet::new();
+        let mut monitors = Vec::new();
+        for (id, workspace) in entries {
+            if self.workspaces.contains_key(&workspace) && listed.insert(workspace) {
+                monitors.push(MonitorSnapshot {
+                    id: id.0.clone(),
+                    visible: self.name_of(workspace),
+                });
+            }
+        }
+        monitors
     }
 
     fn name_of(&self, id: WorkspaceId) -> String {
@@ -64,8 +101,10 @@ impl World {
 
     /// Replaces all workspaces and windows with the arrangement of `snapshot`, for the
     /// windows in `present` (what [`Platform::sweep`](crate::Platform::sweep) lists
-    /// now). Meant for a fresh world at start, in place of the first
-    /// [`Input::Sweep`](crate::Input::Sweep); config, screen, mode, and lock stay.
+    /// now) and the monitors connected now. Meant for a fresh world at start, after
+    /// [`Input::MonitorsChanged`](crate::Input::MonitorsChanged) and in place of the
+    /// first [`Input::Sweep`](crate::Input::Sweep); config, monitors, mode, and lock
+    /// stay.
     ///
     /// - A window of the snapshot comes back on its workspace, in its place, only when
     ///   a present window has the same ID, pid, and app ID (IDs are reused once an app
@@ -74,6 +113,18 @@ impl World {
     /// - A window of the snapshot that is not present is dropped and its split
     ///   collapses. A workspace may end up empty; it is kept.
     /// - A present window that is not restored joins as a new window would, with rules.
+    /// - A workspace keeps its home monitor, connected or not; one without a home in
+    ///   the snapshot is at home on the primary monitor. It is laid out in the area
+    ///   of its host: its home when connected, else the primary monitor.
+    /// - A connected monitor shows the workspace the snapshot lists for it. One the
+    ///   snapshot does not list shows the snapshot's focused workspace when it hosts
+    ///   it. Without either, or when the workspace is hosted on another monitor now,
+    ///   it shows another workspace it hosts, else a new empty one, as a monitor that
+    ///   connects does.
+    /// - What the snapshot lists for a monitor that is not connected is remembered for
+    ///   when it connects.
+    /// - The monitor that shows the snapshot's focused workspace has the focus; when
+    ///   that workspace is hidden, because its home is not connected, the primary one.
     ///
     /// Returns `SetFrame` for every window whose present frame is not the one it
     /// should have (parked windows included), then `Publish` for the new windows. No
@@ -91,21 +142,6 @@ impl World {
         snapshot.validate()?;
         let kept = kept_windows(snapshot, present);
         let ids = workspace_ids(snapshot);
-        // Every restored workspace belongs to the primary monitor.
-        let primary = crate::monitor::primary(&self.infos());
-        let monitor = self.monitors.get(primary);
-        let home = monitor.map_or_else(|| self.focused.clone(), |m| m.info.id.clone());
-        let screen = monitor.map_or(Rect::new(0, 0, 0, 0), |m| m.info.usable);
-        let gaps = self.gaps();
-        let mut workspaces = BTreeMap::new();
-        for (index, saved) in (1u32..).zip(&snapshot.workspaces) {
-            let id = WorkspaceId(index);
-            let workspace = Workspace::new(id, saved.name.clone(), saved.layout, home.clone());
-            workspaces.insert(
-                id,
-                restored_workspace(workspace, saved, &kept, screen, gaps),
-            );
-        }
         let mut windows = BTreeMap::new();
         for (info, saved) in kept.values() {
             let workspace = ids.get(saved.workspace.as_str()).copied();
@@ -114,19 +150,11 @@ impl World {
                 restored_window(info, saved, workspace.unwrap_or(WorkspaceId(1))),
             );
         }
-        self.workspaces = workspaces;
+        self.workspaces = self.restored_workspaces(snapshot, &kept);
         self.windows = windows;
         self.next_workspace = u32::try_from(snapshot.workspaces.len())
             .unwrap_or(u32::MAX)
             .saturating_add(1);
-        let shown = ids
-            .get(snapshot.visible.as_str())
-            .copied()
-            .unwrap_or(WorkspaceId(1));
-        if let Some(monitor) = self.monitors.get_mut(primary) {
-            monitor.visible = shown;
-            self.focused = monitor.info.id.clone();
-        }
         self.previous = snapshot
             .previous
             .as_ref()
@@ -135,6 +163,7 @@ impl World {
         self.echo = Echo::Nothing;
         let mut out = Out::default();
         out.touch();
+        self.restore_monitors(snapshot, &ids, &mut out);
         self.place_out_of_layout(&kept);
         for info in present {
             if !kept.contains_key(&info.id) {
@@ -143,6 +172,79 @@ impl World {
         }
         self.sync_frames(&mut out);
         Ok(self.finish(out))
+    }
+
+    /// The workspaces of a snapshot, numbered in its order, each with its home and
+    /// its tree laid out in the area of its host.
+    fn restored_workspaces(
+        &self,
+        snapshot: &Snapshot,
+        kept: &BTreeMap<WindowId, (&WindowInfo, &WindowSnapshot)>,
+    ) -> BTreeMap<WorkspaceId, Workspace> {
+        let primary = crate::monitor::primary(&self.infos());
+        let primary_id = self
+            .monitors
+            .get(primary)
+            .map_or_else(|| self.focused.clone(), |m| m.info.id.clone());
+        let gaps = self.gaps();
+        let mut workspaces = BTreeMap::new();
+        for (index, saved) in (1u32..).zip(&snapshot.workspaces) {
+            let id = WorkspaceId(index);
+            let home = saved
+                .home
+                .clone()
+                .map_or_else(|| primary_id.clone(), MonitorId);
+            let host = self.connected(&home).unwrap_or(primary);
+            let area = self
+                .monitors
+                .get(host)
+                .map_or(Rect::new(0, 0, 0, 0), |m| m.info.usable);
+            let workspace = Workspace::new(id, saved.name.clone(), saved.layout, home);
+            workspaces.insert(id, restored_workspace(workspace, saved, kept, area, gaps));
+        }
+        workspaces
+    }
+
+    /// Gives every connected monitor a workspace to show and one of them the focus,
+    /// and remembers what the monitors that are not connected showed. The restored
+    /// workspaces are in place.
+    fn restore_monitors(
+        &mut self,
+        snapshot: &Snapshot,
+        ids: &BTreeMap<&str, WorkspaceId>,
+        out: &mut Out,
+    ) {
+        self.last_visible.clear();
+        let mut wanted = vec![None; self.monitors.len()];
+        for saved in &snapshot.monitors {
+            let Some(workspace) = ids.get(saved.visible.as_str()).copied() else {
+                continue;
+            };
+            let monitor = MonitorId(saved.id.clone());
+            match self.connected(&monitor) {
+                Some(index) => {
+                    if let Some(slot) = wanted.get_mut(index) {
+                        *slot = Some(workspace);
+                    }
+                }
+                None => {
+                    self.last_visible.insert(monitor, workspace);
+                }
+            }
+        }
+        let focused = ids.get(snapshot.visible.as_str()).copied();
+        let focused = focused.unwrap_or(WorkspaceId(1));
+        if let Some(slot) = wanted.get_mut(self.host(focused))
+            && slot.is_none()
+        {
+            *slot = Some(focused);
+        }
+        self.assign_visible(&wanted, out);
+        let shows = self.monitors.iter().position(|m| m.visible == focused);
+        let index = shows.unwrap_or_else(|| crate::monitor::primary(&self.infos()));
+        if let Some(monitor) = self.monitors.get(index) {
+            self.focused = monitor.info.id.clone();
+        }
     }
 
     /// Puts restored windows that were in no list (minimized or fullscreen at the

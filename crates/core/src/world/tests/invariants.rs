@@ -243,20 +243,7 @@ fn monitor_list() -> impl Strategy<Value = Vec<MonitorInfo>> {
     })
 }
 
-/// The one monitor of [`world`] with another usable area.
-pub(super) fn one_monitor() -> impl Strategy<Value = Vec<MonitorInfo>> {
-    (0i32..100, 0i32..100, 1i32..3000, 1i32..2000)
-        .prop_map(|(x, y, w, h)| vec![MonitorInfo::primary(Rect::new(x, y, w, h))])
-}
-
 pub(super) fn input() -> impl Strategy<Value = Input> {
-    input_with(monitor_list())
-}
-
-/// Any input, with monitor lists taken from `monitors`.
-pub(super) fn input_with(
-    monitors: impl Strategy<Value = Vec<MonitorInfo>>,
-) -> impl Strategy<Value = Input> {
     let native = prop::sample::select(vec![
         NativeState::Normal,
         NativeState::Fullscreen,
@@ -269,7 +256,7 @@ pub(super) fn input_with(
         3 => (0u32..7).prop_map(|n| Input::WindowFocused(id(n))),
         3 => (0u32..7, native).prop_map(|(n, state)| Input::NativeStateChanged { id: id(n), state }),
         2 => (0u32..7, rect()).prop_map(|(n, frame)| Input::FrameObserved { id: id(n), frame }),
-        1 => monitors.prop_map(Input::MonitorsChanged),
+        1 => monitor_list().prop_map(Input::MonitorsChanged),
         1 => prop::collection::vec(window_info(), 0..6).prop_map(Input::Sweep),
         1 => lock.prop_map(Input::LockChanged),
         12 => command_text().prop_map(|text| command(&text)),

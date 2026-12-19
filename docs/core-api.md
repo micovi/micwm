@@ -144,11 +144,14 @@ reads back after each write, as it does.
 ```rust
 const SNAPSHOT_VERSION: u32 = 1;
 #[derive(Serialize, Deserialize)] struct Snapshot {
-    version: u32, workspaces: Vec<WorkspaceSnapshot>, visible: String,
+    version: u32, workspaces: Vec<WorkspaceSnapshot>, visible: String,   // the focused one
     previous: Option<String>, windows: Vec<WindowSnapshot>,
+    #[serde(default)] monitors: Vec<MonitorSnapshot>,
 }
 struct WorkspaceSnapshot { name, layout: LayoutKind, tree: Option<LayoutTree>,
-    floating: Vec<WindowId>, focused: Option<WindowId>, zoomed: Option<WindowId> }
+    floating: Vec<WindowId>, focused: Option<WindowId>, zoomed: Option<WindowId>,
+    #[serde(default)] home: Option<String> }   // monitor ID; None: the primary monitor
+struct MonitorSnapshot { id: String, visible: String }   // monitor ID, workspace name
 struct WindowSnapshot { id, pid, app_id, workspace: String, kind: WindowKind,
     floating_frame: Rect, minimum: Size }
 enum LayoutTree { Window(WindowId), Split { orientation, ratio: Ratio, first, second } }
@@ -179,6 +182,33 @@ back in its workspace's layout; the platform reports its native state again. Eff
 `Publish` for new windows, no `Focus`. Workspace IDs are renumbered in snapshot order
 (creation order, so usually the same). Ignored windows are not in snapshots. Ratios
 serialize as thousandths; one outside 100..=900 fails to deserialize.
+
+Monitors in a snapshot: `home` is the ID of each workspace's home monitor, and
+`monitors` lists what each monitor shows, the connected ones first and then the ones
+that are gone with what they showed last. No monitor and no workspace is listed twice:
+a monitor that is gone is left out when its workspace is listed already (shown on a
+connected monitor, or remembered for its home monitor), and gets a workspace like a
+new monitor when it connects after a restart. `validate` rejects a monitor listed
+twice, a workspace listed for two monitors, and a `visible` that names no workspace.
+The version is still 1; a file without the two fields parses.
+
+`restore` and monitors, for the monitors connected at the call (apply
+`MonitorsChanged` first):
+
+- A workspace keeps its home, connected or not; without one in the file its home is the
+  primary monitor. It is laid out in the area of its host.
+- A connected monitor shows the workspace listed for it. One that is not listed shows
+  the snapshot's `visible` workspace when it hosts it. Otherwise, or when the listed
+  workspace is hosted elsewhere now, it shows another workspace it hosts, else a new
+  empty one, by the rules of `MonitorsChanged`.
+- What is listed for a monitor that is not connected is remembered and shown when it
+  connects.
+- The monitor showing the `visible` workspace has the focus. When that workspace is
+  hidden because its home is not connected, the primary monitor has it and keeps
+  showing its own workspace.
+
+So a file without the fields restores every workspace on the primary monitor with
+`visible` shown there, and every other monitor gets a new empty workspace.
 
 ## World
 

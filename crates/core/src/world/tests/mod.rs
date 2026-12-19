@@ -13,7 +13,7 @@ use super::*;
 use crate::command::Command;
 use crate::config::Settings;
 use crate::layout::LayoutKind;
-use crate::monitor::MonitorInfo;
+use crate::monitor::{MonitorId, MonitorInfo};
 use crate::testing::info;
 
 const SCREEN: Rect = Rect::new(0, 0, 1000, 600);
@@ -45,6 +45,30 @@ fn screen_of(world: &World) -> Rect {
 /// The workspace on the focused monitor.
 fn current(world: &World) -> WorkspaceId {
     world.focused_monitor().visible
+}
+
+/// The frame of monitor [`a`].
+const A: Rect = Rect::new(0, 0, 1000, 600);
+/// The frame of monitor [`b`], to the right of A.
+const B: Rect = Rect::new(1000, 0, 800, 600);
+
+/// A monitor whose usable area is its frame.
+fn mon(id: &str, frame: Rect, primary: bool) -> MonitorInfo {
+    MonitorInfo {
+        id: MonitorId(id.to_owned()),
+        name: id.to_owned(),
+        frame,
+        usable: frame,
+        primary,
+    }
+}
+
+fn a() -> MonitorInfo {
+    mon("a", A, true)
+}
+
+fn b() -> MonitorInfo {
+    mon("b", B, false)
 }
 
 fn monitors_changed(list: Vec<MonitorInfo>) -> Input {

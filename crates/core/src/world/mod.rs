@@ -273,10 +273,13 @@ impl World {
     /// connected, else the primary one.
     fn host(&self, workspace: WorkspaceId) -> usize {
         let home = self.workspace(workspace).map(|ws| &ws.home);
-        self.monitors
-            .iter()
-            .position(|m| Some(&m.info.id) == home)
+        home.and_then(|home| self.connected(home))
             .unwrap_or_else(|| crate::monitor::primary(&self.infos()))
+    }
+
+    /// The index of a monitor, `None` when it is not connected.
+    fn connected(&self, id: &MonitorId) -> Option<usize> {
+        self.monitors.iter().position(|m| m.info.id == *id)
     }
 
     /// The usable area a workspace is laid out in.

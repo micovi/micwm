@@ -96,10 +96,11 @@
 //!
 //! # Snapshots
 //!
-//! [`World::snapshot`] returns a serde-serialisable [`Snapshot`] of workspaces, layout
-//! trees, floating windows, focus, zoom, the visible and previous workspace, and per
-//! window its workspace, kind, floating frame, and minimum. [`World::restore`] rebuilds
-//! that arrangement for the windows present now; see its docs for the rules.
+//! [`World::snapshot`] returns a serde-serialisable [`Snapshot`] of workspaces with
+//! their home monitor, layout trees, floating windows, focus, and zoom; the focused and
+//! the previous workspace; what each monitor shows; and per window its workspace, kind,
+//! floating frame, and minimum. [`World::restore`] rebuilds that arrangement for the
+//! windows present and the monitors connected now; see its docs for the rules.
 //!
 //! # Workspaces and parking
 //!
@@ -241,7 +242,7 @@ pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind, Layo
 pub use crate::monitor::{MonitorId, MonitorInfo};
 pub use crate::platform::{Platform, PlatformError};
 pub use crate::snapshot::{
-    SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
+    MonitorSnapshot, SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
 };
 pub use crate::target::{ObjectId, Resolved, Target};
 pub use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};

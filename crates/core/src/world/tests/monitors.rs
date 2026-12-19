@@ -2,28 +2,6 @@ use proptest::prelude::*;
 
 use super::minimums::{app, settle};
 use super::*;
-use crate::monitor::MonitorId;
-
-const A: Rect = Rect::new(0, 0, 1000, 600);
-const B: Rect = Rect::new(1000, 0, 800, 600);
-
-fn mon(id: &str, frame: Rect, primary: bool) -> MonitorInfo {
-    MonitorInfo {
-        id: MonitorId(id.to_owned()),
-        name: id.to_owned(),
-        frame,
-        usable: frame,
-        primary,
-    }
-}
-
-fn a() -> MonitorInfo {
-    mon("a", A, true)
-}
-
-fn b() -> MonitorInfo {
-    mon("b", B, false)
-}
 
 /// Monitor A with tiled windows 1 and 2 on workspace 1, monitor B to its right.
 pub(super) fn two() -> World {
