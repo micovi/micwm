@@ -1,0 +1,222 @@
+# Settings panel
+
+A settings window for micwm, drawn in the style of the setup window, with an optional
+page that assigns apps to workspaces by drag and drop.
+
+The workspace overlay shown while the workspace modifier is held is a separate spec.
+
+## Goals
+
+- Change the common settings without editing Lua: gaps, focus border, update check,
+  start at login, telemetry.
+- Assign an app to a workspace by dragging its icon; the assignment is remembered.
+  The feature is off by default.
+- `init.lua` keeps working unchanged and keeps the last word.
+
+## Not in this spec
+
+- Editing key bindings in the window. Keys are shown read-only.
+- Learning placements automatically from where windows are moved.
+- The hold-modifier workspace overlay.
+
+## The settings file
+
+`~/.config/micwm/settings.json`, next to `init.lua` (same `XDG_CONFIG_HOME` rule). The
+window writes it; it can also be edited by hand or by a script, followed by
+`micwm reload`.
+
+```json
+{
+  "version": 1,
+  "gaps": 8,
+  "default_layout": "bsp",
+  "update_check": "daily",
+  "border": { "width": 3, "radius": 10, "color": "accent" },
+  "app_workspaces": {
+    "enabled": false,
+    "apps": { "com.spotify.client": "9" }
+  }
+}
+```
+
+- `version` is required and must be `1`.
+- Every other key is optional. A missing key means the built-in default.
+- `border: null` or no `border` key means no border. Its fields have the ranges
+  `init.lua` accepts: width 1-20, radius 0-40, color `"accent"` or `"#rrggbb"`.
+- `app_workspaces.apps` maps a bundle ID (compared without case) to a workspace name.
+- An unknown key, a wrong type, a value out of range, or another `version` is an error.
+- Telemetry choices and the login item stay where they are today (the state directory
+  and the LaunchAgent). The window calls the existing functions.
+
+## Loading and precedence
+
+Order: built-in defaults, then `settings.json`, then `init.lua`.
+
+- Settings in `settings.json` replace defaults. `m.set` in `init.lua` replaces both.
+- With `app_workspaces.enabled` true, each entry of `apps` becomes a
+  `Rule { app, float: None, workspace: Some(name) }`, placed before the rules of
+  `init.lua`. Later rules win, so `m.rule` in `init.lua` wins.
+- With `enabled` false the entries stay in the file and produce no rules.
+- A missing `settings.json` is not an error.
+- An invalid `settings.json` fails the load in the same way an invalid `init.lua`
+  does: the error is reported the same way and the previous configuration stays
+  active.
+
+Loading also returns what `init.lua` set, so the window can show it as locked:
+
+```rust
+pub struct Loaded {
+    pub config: Config,
+    pub locked: Locked,
+}
+
+pub struct Locked {
+    /// Settings that `m.set` assigned.
+    pub settings: BTreeSet<SettingKey>,
+    /// Lower-cased bundle IDs with an `m.rule` that names a workspace.
+    pub apps: BTreeSet<String>,
+}
+
+pub enum SettingKey { Gaps, DefaultLayout, UpdateCheck, Border }
+```
+
+## Applying a change
+
+There is no Save button.
+
+1. The window changes its in-memory `SettingsFile`.
+2. It writes the file atomically: a temporary file in the same directory, then rename.
+3. It triggers the daemon's existing reload.
+
+Sliders write on mouse up. If the write fails, the window shows the error in a red
+banner and puts the previous value back.
+
+If `settings.json` is invalid when the window opens, the window does not write over
+it. It shows the error and a "Reset settings" button, which writes a file with only
+`version`.
+
+## Assigning an app
+
+Dropping an app on a workspace:
+
+1. Sets `app_workspaces.apps[bundle] = workspace` and applies the change as above.
+2. Runs `move-app <bundle> <workspace>` once, so the app's open windows go there now.
+
+Removing an app deletes its entry. Its windows stay where they are.
+
+### `move-app`
+
+A new command in `micwm-core`:
+
+```
+move-app <bundle-id> <workspace>
+```
+
+It moves every managed window of the app to the workspace, keeping each window's
+tiled or floating state. Focus follows the same rule as `move-to-workspace`. An app
+with no windows is not an error. It is available from the command line and in
+bindings like every other command.
+
+## The window
+
+720 x 460 points, fixed size, one instance. It runs in the daemon process and uses the
+canvas, painter, palette and fonts of the setup window.
+
+Opened by "Settings…" in the menu bar menu, and by `micwm settings`.
+
+Layout: a 168-point sidebar on a scene (sky over meadow) with the pages as raised
+buttons and the version at the bottom; the page to its right, with a title whose last
+word is in the serif italic accent style.
+
+### General
+
+- Gaps: a slider.
+- Focus border: a toggle; when on, sliders for width and radius and swatches for the
+  color (accent, a few presets, a hex field).
+- Start at login: a toggle that installs or removes the LaunchAgent.
+- Telemetry: the two existing choices.
+- Default layout: shown only when more than one layout exists.
+
+A setting in `Locked.settings` is drawn dimmed with the note "set in init.lua" and does
+not react.
+
+### Workspaces
+
+The advanced page.
+
+- A toggle for `app_workspaces.enabled` beside the subtitle.
+- A 3 x 3 grid of cards for workspaces 1-9, each showing its number and the icons of
+  the apps assigned to it. Other workspace names used by an assignment or a rule
+  follow as more rows; the grid scrolls.
+- A tray under the grid with the running apps that have no assignment, and a "+" that
+  opens a file panel at `/Applications` to pick any app.
+- An app in `Locked.apps` is shown on the workspace its rule names, with a lock, and
+  cannot be dragged.
+- An assigned app that is not installed is shown with a generic icon; its bundle ID
+  is its tooltip.
+- With the toggle off, the grid is dimmed and takes no drops.
+
+Dragging:
+
+- Mouse down on an icon, then moving more than 4 points, starts a drag. A ghost of the
+  icon follows the pointer.
+- The card under the pointer is the target and is drawn with a dashed accent outline.
+- Releasing on a card assigns. Releasing elsewhere removes the assignment when the
+  icon came from a card, and does nothing when it came from the tray.
+- Escape cancels.
+
+Keyboard: a click selects an icon; 1-9 assigns it to that workspace; Delete removes
+its assignment; Escape clears the selection.
+
+The interaction is a state machine:
+
+```rust
+enum Drag {
+    Idle,
+    Pressed { app: AppId, from: Origin, at: Point },
+    Dragging { app: AppId, from: Origin, pointer: Point, target: Option<WorkspaceName> },
+    Selected { app: AppId, from: Origin },
+}
+```
+
+### Keys
+
+The key list of the setup window, read-only, with an "Open init.lua" button.
+
+### Updates
+
+The current version, the daily or manual choice (`update_check`), and "Check now".
+
+## Code
+
+- `crates/config/src/settings_file.rs`: `SettingsFile` (serde), `load`, `save`
+  (atomic), and applying it to a `Config`. `load` in `lib.rs` returns `Loaded`.
+  `Context` records which keys `m.set` assigned and which apps `m.rule` sent to a
+  workspace.
+- `crates/core`: the `move-app` command, its parser entry, and its `World` method.
+- `crates/macos/src/settings/`: `mod.rs` (the model and the apply step), `layout.rs`
+  (rectangles and hit-testing, pure), `drag.rs` (the state machine, pure), and
+  `pages/{general,workspaces,keys,updates}.rs`.
+- `crates/macos/src/ffi/`: the canvas gains `on_drag` (mouse dragged) and `on_move`
+  (mouse moved); the painter gains drawing an app's icon from `NSWorkspace`; a
+  `settings` window module beside the onboarding one.
+- `crates/macos/src/menu_bar.rs`: the "Settings…" item.
+- `crates/micwm`: the `settings` subcommand.
+- `crates/macos/examples/settings.rs`: opens the window on sample data.
+- `README.md` and the docs site: the settings window, `settings.json`, `move-app`.
+
+No new dependencies.
+
+## Tests
+
+- Property test: `save` then `load` returns the same `SettingsFile`.
+- Precedence: defaults, `settings.json`, `m.set`; rules from `apps` come before
+  `m.rule`; `enabled: false` produces no rules; `Locked` lists what `init.lua` set.
+- Each error path: invalid JSON, unknown key, wrong type, out-of-range border, unknown
+  version, a write to a directory that cannot be written.
+- A missing `settings.json` loads the defaults.
+- `move-app` in `world/tests`: tiled and floating windows, an app with no windows, the
+  target being the shown workspace, and the existing invariants.
+- `layout.rs`: which card or icon a point hits, with and without scrolling.
+- `drag.rs`: every transition, including the 4-point threshold, Escape, release on a
+  card, release outside from a card and from the tray, and a locked app.
