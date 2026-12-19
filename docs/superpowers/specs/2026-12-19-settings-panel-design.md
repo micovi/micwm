@@ -41,6 +41,8 @@ window writes it; it can also be edited by hand or by a script, followed by
 
 - `version` is required and must be `1`.
 - Every other key is optional. A missing key means the built-in default.
+- `gaps` is a whole number from 0; `default_layout` is `"bsp"` or `"niri"`;
+  `update_check` is `"daily"` or `"manual"`.
 - `border: null` or no `border` key means no border. Its fields have the ranges
   `init.lua` accepts: width 1-20, radius 0-40, color `"accent"` or `"#rrggbb"`.
 - `app_workspaces.apps` maps a bundle ID (compared without case) to a workspace name.
@@ -130,12 +132,13 @@ word is in the serif italic accent style.
 
 ### General
 
-- Gaps: a slider.
+- Gaps: a slider from 0 to 48 points. The file accepts any whole number from 0; a
+  larger one is shown at the slider's end.
+- Default layout: a choice between `bsp` and `niri`.
 - Focus border: a toggle; when on, sliders for width and radius and swatches for the
-  color (accent, a few presets, a hex field).
+  color: accent, the palette's tomato, amber, leaf and mint, and a hex field.
 - Start at login: a toggle that installs or removes the LaunchAgent.
 - Telemetry: the two existing choices.
-- Default layout: shown only when more than one layout exists.
 
 A setting in `Locked.settings` is drawn dimmed with the note "set in init.lua" and does
 not react.
