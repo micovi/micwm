@@ -2,19 +2,20 @@
 
 use std::path::Path;
 
-use micwm_core::{BorderColor, BorderStyle};
+use micwm_core::{BorderColor, BorderStyle, UpdateCheck};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWindow};
 
 use super::Settings;
 use crate::error::Error;
 use crate::ffi::onboarding::{self as native, Align, Canvas, Role};
+use crate::onboarding::KeyPart;
 use crate::onboarding::pages::draw::card;
 use crate::onboarding::pages::rect;
 use crate::onboarding::style;
 use crate::settings::controls::{self, SliderHandlers, Switch};
 use crate::settings::drag::{Drag, Origin};
-use crate::settings::{Actions, Content, Page, layout};
+use crate::settings::{Actions, Content, KeyRow, Page, layout};
 
 /// A picture [`snapshot`] takes.
 struct Shot {
@@ -43,6 +44,9 @@ const CUSTOM: BorderColor = BorderColor::Rgb {
     green: 0x5c,
     blue: 0xf6,
 };
+
+/// Rows added to the key list in the picture of a list that scrolls.
+const EXTRA_KEYS: u8 = 9;
 
 /// Renders every page in light and dark to `dir/<page>-<light|dark>.png`, and the
 /// variants [`crate::settings::snapshot`] lists.
@@ -123,6 +127,21 @@ fn shots(content: Content) -> Vec<Shot> {
     let mut off = content.clone();
     off.snapshot.values.assignments_enabled = false;
     shots.push(shot("workspaces-off", Page::Workspaces, off));
+    let mut long = content.clone();
+    for number in 1..=EXTRA_KEYS {
+        long.keys.push(KeyRow {
+            label: format!("Workspace {number}"),
+            parts: vec![
+                KeyPart::Cap("⌥".to_owned()),
+                KeyPart::Cap(number.to_string()),
+            ],
+        });
+    }
+    shots.push(shot("keys-scroll", Page::Keys, long));
+    let mut manual = content.clone();
+    manual.snapshot.values.update_check = UpdateCheck::Manual;
+    manual.snapshot.locks.update_check = false;
+    shots.push(shot("updates-manual", Page::Updates, manual));
     for (name, content) in general_variants(content) {
         shots.push(shot(name, Page::General, content));
     }

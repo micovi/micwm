@@ -39,10 +39,8 @@ pub struct State {
     page: Cell<Page>,
     refresh: RefCell<Option<RefreshFn>>,
     /// The key list of the Keys page.
-    #[expect(dead_code, reason = "read by the Keys page, added next")]
     pub keys: Vec<KeyRow>,
     /// Where the keys were read from, shown under the list.
-    #[expect(dead_code, reason = "read by the Keys page, added next")]
     pub keys_note: String,
     /// The version, shown in the sidebar and on the Updates page.
     pub version: String,

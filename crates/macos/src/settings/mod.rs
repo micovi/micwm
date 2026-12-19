@@ -173,8 +173,9 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 /// settings locked), `general-custom-*.png` (values written by hand: gaps beyond the
 /// slider, a colour that is no swatch; telemetry refused by the environment),
 /// `general-plain-*.png` (no border, nothing locked), `general-error-*.png` (a file
-/// error with the reset button under the fullest page: all four settings locked) and
-/// `controls-*.png` (the controls on, off and locked).
+/// error with the reset button under the fullest page: all four settings locked),
+/// `keys-scroll-*.png` (more keys than fit), `updates-manual-*.png` (the policy
+/// unlocked and manual) and `controls-*.png` (the controls on, off and locked).
 ///
 /// # Errors
 ///
