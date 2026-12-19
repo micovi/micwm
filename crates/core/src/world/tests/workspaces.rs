@@ -372,7 +372,10 @@ fn move_app_leaves_ignored_windows_and_takes_minimized_ones() {
     world
         .apply(app_window(1, "com.example.editor", WindowKind::Ignored))
         .unwrap();
+    let revision = world.revision();
     assert_eq!(run(&mut world, "move-app com.example.editor web"), vec![]);
+    assert_eq!(world.revision(), revision);
+    assert_eq!(world.workspaces().len(), 1);
 
     world
         .apply(app_window(2, "com.example.editor", WindowKind::Tiled))
@@ -388,4 +391,55 @@ fn move_app_leaves_ignored_windows_and_takes_minimized_ones() {
     assert_eq!(world.window(id(2)).unwrap().workspace, web.id);
     assert_eq!(world.window(id(1)).unwrap().workspace, WorkspaceId(1));
     assert_eq!(focus_effect(&effects), None);
+}
+
+fn native_state(world: &mut World, window: u32, state: NativeState) -> Vec<Effect> {
+    world
+        .apply(Input::NativeStateChanged {
+            id: id(window),
+            state,
+        })
+        .unwrap()
+}
+
+#[test]
+fn move_app_leaves_a_fullscreen_window_where_it_is_and_focused() {
+    let mut world = world();
+    for window in [1, 2] {
+        world
+            .apply(app_window(window, "com.example.editor", WindowKind::Tiled))
+            .unwrap();
+    }
+    native_state(&mut world, 2, NativeState::Fullscreen);
+    world.apply(Input::WindowFocused(id(2))).unwrap();
+    assert_eq!(world.focused_window(), Some(id(2)));
+
+    run(&mut world, "move-app com.example.editor web");
+    let web = workspace_named(&world, "web");
+    assert_eq!(world.window(id(1)).unwrap().workspace, web.id);
+    assert_eq!(world.window(id(2)).unwrap().workspace, WorkspaceId(1));
+    assert_eq!(state(&world, 2), WindowState::Fullscreen);
+    assert_eq!(world.focused_window(), Some(id(2)));
+}
+
+#[test]
+fn move_app_does_not_focus_a_minimized_window_that_arrives() {
+    let mut world = world_with(1);
+    run(&mut world, "workspace 2");
+    world
+        .apply(app_window(2, "com.example.editor", WindowKind::Tiled))
+        .unwrap();
+    native_state(&mut world, 2, NativeState::Minimized);
+    run(&mut world, "workspace 1");
+    assert_eq!(world.focused_window(), Some(id(1)));
+
+    let effects = run(&mut world, "move-app com.example.editor 1");
+    assert_eq!(focus_effect(&effects), None);
+    assert_eq!(world.focused_window(), Some(id(1)));
+    assert_eq!(world.window(id(2)).unwrap().workspace, WorkspaceId(1));
+    assert_eq!(tiled(&world, 1), vec![1]);
+
+    native_state(&mut world, 2, NativeState::Normal);
+    assert_eq!(state(&world, 2), WindowState::Tiled);
+    assert_eq!(tiled(&world, 1), vec![1, 2]);
 }

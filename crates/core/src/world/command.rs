@@ -300,12 +300,7 @@ impl World {
     /// The windows `move-app` has to move: those of the app that are tiled, floating or
     /// minimized and not on the workspace with this name, each with its workspace.
     fn app_windows_outside(&self, app: &str, name: &str) -> Vec<(WindowId, WorkspaceId, Arranged)> {
-        let mut target = None;
-        for workspace in self.workspaces.values() {
-            if workspace.name == name {
-                target = Some(workspace.id);
-            }
-        }
+        let target = self.workspace_named(name);
         let mut moving = Vec::new();
         for (id, window) in &self.windows {
             if !window.info.app_id.eq_ignore_ascii_case(app) || Some(window.workspace) == target {
