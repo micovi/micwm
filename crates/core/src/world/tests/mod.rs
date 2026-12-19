@@ -79,6 +79,7 @@ fn set_frames(effects: &[Effect]) -> Vec<(u32, Rect)> {
             | Effect::Close(_)
             | Effect::Exec(_)
             | Effect::ToggleShortcuts
+            | Effect::OpenSettings
             | Effect::Publish(_) => {}
         }
     }
@@ -94,6 +95,7 @@ fn focus_effect(effects: &[Effect]) -> Option<u32> {
             | Effect::Close(_)
             | Effect::Exec(_)
             | Effect::ToggleShortcuts
+            | Effect::OpenSettings
             | Effect::Publish(_) => {}
         }
     }
@@ -109,7 +111,8 @@ fn events(effects: &[Effect]) -> Vec<EventKind> {
             | Effect::Focus(_)
             | Effect::Close(_)
             | Effect::Exec(_)
-            | Effect::ToggleShortcuts => {}
+            | Effect::ToggleShortcuts
+            | Effect::OpenSettings => {}
         }
     }
     events

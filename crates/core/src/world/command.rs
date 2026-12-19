@@ -56,6 +56,10 @@ impl World {
                 out.shortcuts = true;
                 Ok(())
             }
+            Command::Settings => {
+                out.settings = true;
+                Ok(())
+            }
             Command::Exec(line) => {
                 out.exec = Some(line);
                 Ok(())

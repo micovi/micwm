@@ -109,6 +109,8 @@ pub enum Command {
     Mode(String),
     /// `shortcuts`: show the overlay with every key binding, or hide it when shown.
     Shortcuts,
+    /// `settings`: open the settings window.
+    Settings,
     /// `exec <shell command>`: run the rest of the line with `/bin/sh -c`, without
     /// waiting for it. The text is kept verbatim, trimmed at both ends.
     Exec(String),
@@ -147,6 +149,7 @@ impl fmt::Display for Command {
             Self::Retile => f.write_str("retile"),
             Self::Mode(name) => write!(f, "mode {name}"),
             Self::Shortcuts => f.write_str("shortcuts"),
+            Self::Settings => f.write_str("settings"),
             Self::Exec(line) => write!(f, "{EXEC} {line}"),
         }
     }
@@ -266,7 +269,7 @@ fn exec(rest: &str) -> Result<Command, ParseError> {
 }
 
 /// The command names, in the order of the grammar.
-const NAMES: [&str; 15] = [
+const NAMES: [&str; 16] = [
     "focus",
     "move",
     "swap",
@@ -282,6 +285,7 @@ const NAMES: [&str; 15] = [
     "retile",
     "mode",
     "shortcuts",
+    "settings",
 ];
 
 fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, ParseError> {
@@ -302,6 +306,7 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "retile" => Command::Retile,
         "mode" => Command::Mode(arguments.name()?),
         "shortcuts" => Command::Shortcuts,
+        "settings" => Command::Settings,
         other => return Err(ParseError::UnknownCommand(other.to_owned())),
     };
     match arguments.words.next() {

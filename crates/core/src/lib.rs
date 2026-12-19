@@ -52,7 +52,8 @@
 //! `apply` returns effects in this order: [`Effect::SetFrame`] for windows of the
 //! visible workspace, `SetFrame` for windows being parked, at most one
 //! [`Effect::Focus`], at most one [`Effect::Close`], at most one [`Effect::Exec`], at
-//! most one [`Effect::ToggleShortcuts`], then [`Effect::Publish`] events.
+//! most one [`Effect::ToggleShortcuts`], at most one [`Effect::OpenSettings`], then
+//! [`Effect::Publish`] events.
 //! A `SetFrame` is emitted only when the frame differs from the last one requested for
 //! that window.
 //!
@@ -133,6 +134,7 @@
 //!           | "layout" ("bsp" | "niri")
 //!           | "mode" name
 //!           | "shortcuts"
+//!           | "settings"
 //!           | "exec" shell-line
 //! direction = "left" | "right" | "up" | "down"
 //! percent   = whole number, -100..100, not 0
@@ -163,6 +165,7 @@
 //! | `retile` | Requests the layout frame of every tiled window of the visible workspace again and forgets their learned minimum sizes, so windows moved or resized with the mouse go back. Floating windows and hidden workspaces are left alone. |
 //! | `mode <name>` | Switches the binding mode; unknown names fail with [`Error::UnknownMode`]. |
 //! | `shortcuts` | Emits [`Effect::ToggleShortcuts`]; the world does not change. |
+//! | `settings` | Emits [`Effect::OpenSettings`]; the world does not change. |
 //! | `exec <shell command>` | Emits [`Effect::Exec`] with the rest of the line; the world does not change. |
 //!
 //! Targets are described at [`Target`]. Queries (`ls`, `inspect`, `whoami`) are not

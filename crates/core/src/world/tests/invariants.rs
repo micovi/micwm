@@ -243,7 +243,7 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
                 world.focused_window() == Some(*window)
             }
             Effect::Exec(line) => !line.is_empty(),
-            Effect::ToggleShortcuts => true,
+            Effect::ToggleShortcuts | Effect::OpenSettings => true,
         };
         if !fine {
             return Err(format!("unexpected effect {effect:?}"));

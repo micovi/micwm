@@ -74,6 +74,8 @@ pub enum Effect {
     Exec(String),
     /// Show the key binding overlay, or hide it when it is shown.
     ToggleShortcuts,
+    /// Open the settings window, or bring it to the front.
+    OpenSettings,
     /// Send an event to subscribers.
     Publish(Event),
 }

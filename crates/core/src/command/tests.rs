@@ -277,6 +277,7 @@ fn command() -> impl Strategy<Value = Command> {
         prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
         Just(Command::Close),
         Just(Command::Shortcuts),
+        Just(Command::Settings),
         word().prop_map(Command::Mode),
         "[!-~]([ -~]{0,20}[!-~])?".prop_map(Command::Exec),
     ]
@@ -292,4 +293,14 @@ proptest! {
     fn parsing_never_panics(text in "\\PC{0,40}") {
         let _ = text.parse::<Command>();
     }
+}
+
+#[test]
+fn settings_takes_no_argument() {
+    assert_eq!(parse("settings"), Ok(Command::Settings));
+    assert_eq!(Command::Settings.to_string(), "settings");
+    assert_eq!(
+        parse("settings now"),
+        Err(ParseError::UnexpectedArgument(name("now")))
+    );
 }
