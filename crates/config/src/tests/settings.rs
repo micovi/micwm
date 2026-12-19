@@ -1,10 +1,15 @@
 //! `settings.json`: its JSON form, saving, and its place under `init.lua`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::{env, fs, process};
 
+use micwm_core::target::is_name;
 use micwm_core::{BorderColor, BorderStyle, LayoutKind, UpdateCheck};
+use proptest::prelude::*;
 
-use crate::{AppWorkspaces, SettingsErrorKind, SettingsFile};
+use crate::{AppWorkspaces, SettingsError, SettingsErrorKind, SettingsFile};
 
 fn parse(text: &str) -> Result<SettingsFile, SettingsErrorKind> {
     SettingsFile::from_json(text)
@@ -141,4 +146,132 @@ fn printing_then_parsing_returns_the_same_settings() {
         SettingsFile::default().to_json().unwrap(),
         "{\n  \"version\": 1\n}\n"
     );
+}
+
+/// A directory that is removed when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "micwm-config-test-{}-{}",
+            process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = env::temp_dir().join(name);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_missing_file_is_not_found() {
+    let dir = TempDir::new();
+    let error = SettingsFile::load(&dir.0.join("settings.json")).unwrap_err();
+    assert!(error.is_not_found(), "{error}");
+}
+
+#[test]
+fn a_broken_file_names_its_path() {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.json");
+    fs::write(&path, r#"{ "version": 3 }"#).unwrap();
+    let error = SettingsFile::load(&path).unwrap_err();
+    assert!(!error.is_not_found());
+    assert_eq!(
+        error,
+        SettingsError {
+            path: path.display().to_string(),
+            kind: SettingsErrorKind::Version(3),
+        }
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with(&format!("{}: version 3", path.display()))
+    );
+}
+
+#[test]
+fn saving_creates_the_directory_and_leaves_no_temporary_file() {
+    let dir = TempDir::new();
+    let folder = dir.0.join("micwm");
+    let path = folder.join("settings.json");
+    let file = SettingsFile {
+        gaps: Some(4),
+        ..SettingsFile::default()
+    };
+    file.save(&path).unwrap();
+    assert_eq!(SettingsFile::load(&path), Ok(file));
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&folder).unwrap() {
+        names.push(entry.unwrap().file_name());
+    }
+    assert_eq!(names, vec!["settings.json"]);
+}
+
+#[test]
+fn a_failed_save_says_why_and_keeps_the_old_file() {
+    let dir = TempDir::new();
+    // A regular file where the directory should be.
+    let blocker = dir.0.join("blocker");
+    fs::write(&blocker, "x").unwrap();
+    let error = SettingsFile::default()
+        .save(&blocker.join("settings.json"))
+        .unwrap_err();
+    let SettingsErrorKind::Write { .. } = error.kind else {
+        panic!("not a write error: {error}");
+    };
+    assert!(error.to_string().contains("cannot write the file"));
+    assert_eq!(fs::read_to_string(&blocker).unwrap(), "x");
+}
+
+fn settings_file() -> impl Strategy<Value = SettingsFile> {
+    let layout = prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]);
+    let check = prop::sample::select(vec![UpdateCheck::Daily, UpdateCheck::Manual]);
+    let color = prop_oneof![
+        Just(BorderColor::Accent),
+        any::<(u8, u8, u8)>().prop_map(|(red, green, blue)| BorderColor::Rgb { red, green, blue }),
+    ];
+    let border = (1u32..=20, 0u32..=40, color).prop_map(|(width, radius, color)| BorderStyle {
+        width,
+        radius,
+        color,
+    });
+    let workspace = "[a-z0-9]{1,8}".prop_filter("a workspace name", |name| is_name(name));
+    let apps = prop::collection::btree_map("[a-z][a-z0-9.]{0,20}", workspace, 0..5);
+    (
+        prop::option::of(any::<u32>()),
+        prop::option::of(layout),
+        prop::option::of(check),
+        prop::option::of(border),
+        any::<bool>(),
+        apps,
+    )
+        .prop_map(
+            |(gaps, default_layout, update_check, border, enabled, apps)| SettingsFile {
+                gaps,
+                default_layout,
+                update_check,
+                border,
+                app_workspaces: AppWorkspaces { enabled, apps },
+            },
+        )
+}
+
+proptest! {
+    #[test]
+    fn saving_then_loading_returns_the_same_settings(file in settings_file()) {
+        let dir = TempDir::new();
+        let path = dir.0.join("settings.json");
+        file.save(&path).unwrap();
+        prop_assert_eq!(SettingsFile::load(&path), Ok(file));
+    }
 }

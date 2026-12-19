@@ -3,7 +3,8 @@
 //! The file is the base `init.lua` is evaluated over. See [`crate::load_pair`].
 
 use std::collections::BTreeMap;
-use std::io;
+use std::path::Path;
+use std::{fs, io, process};
 
 use micwm_core::target::is_name;
 use micwm_core::{BorderColor, BorderStyle, Config, LayoutKind, Rule, UpdateCheck};
@@ -236,6 +237,14 @@ fn apps(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, Setti
     Ok(apps)
 }
 
+fn write_then_rename(path: &Path, temporary: &Path, text: &str) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(temporary, text)?;
+    fs::rename(temporary, path)
+}
+
 impl SettingsFile {
     /// Reads the text of a `settings.json`.
     ///
@@ -305,6 +314,52 @@ impl SettingsFile {
             .map_err(|error| SettingsErrorKind::Json(error.to_string()))?;
         text.push('\n');
         Ok(text)
+    }
+
+    /// Reads the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsErrorKind::Read`] when the file cannot be read (see
+    /// [`SettingsError::is_not_found`]), otherwise as [`SettingsFile::from_json`].
+    pub fn load(path: &Path) -> Result<Self, SettingsError> {
+        let fail = |kind| SettingsError {
+            path: path.display().to_string(),
+            kind,
+        };
+        let text = fs::read_to_string(path).map_err(|error| {
+            fail(SettingsErrorKind::Read {
+                kind: error.kind(),
+                message: error.to_string(),
+            })
+        })?;
+        Self::from_json(&text).map_err(fail)
+    }
+
+    /// Writes the file at `path`, creating its directory. The text goes to a temporary
+    /// file in the same directory that is then renamed, so a reader sees the old file
+    /// or the new one and never a part of it.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsErrorKind::Write`] when the directory or the file cannot be written;
+    /// the file at `path` is then as it was.
+    pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
+        let fail = |kind| SettingsError {
+            path: path.display().to_string(),
+            kind,
+        };
+        let text = self.to_json().map_err(fail)?;
+        let temporary = path.with_extension(format!("json.tmp-{}", process::id()));
+        let written = write_then_rename(path, &temporary, &text);
+        if written.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        written.map_err(|error| {
+            fail(SettingsErrorKind::Write {
+                message: error.to_string(),
+            })
+        })
     }
 
     /// The rules the assignments stand for: none unless they are enabled.
