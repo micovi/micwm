@@ -265,8 +265,10 @@ fn malformed_snapshots_are_rejected() {
     });
 }
 
+/// Inputs for one monitor: a snapshot does not hold the monitors.
 fn no_native_changes() -> impl Strategy<Value = Vec<Input>> {
-    prop::collection::vec(super::invariants::input(), 0..60).prop_map(|inputs| {
+    use super::invariants::{input_with, one_monitor};
+    prop::collection::vec(input_with(one_monitor()), 0..60).prop_map(|inputs| {
         let mut kept = Vec::new();
         for input in inputs {
             match input {

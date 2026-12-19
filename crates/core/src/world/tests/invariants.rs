@@ -3,6 +3,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::config::Rule;
 use crate::geometry::Size;
+use crate::monitor::MonitorId;
 use crate::testing::check_tiling;
 
 fn windows_in(world: &World, workspace: WorkspaceId, state: WindowState) -> Vec<WindowId> {
@@ -216,22 +217,55 @@ fn config_input() -> impl Strategy<Value = Config> {
     })
 }
 
+/// Up to three monitors side by side, one of them primary. An empty list is generated
+/// on purpose.
+fn monitor_list() -> impl Strategy<Value = Vec<MonitorInfo>> {
+    let ids = prop::sample::subsequence(vec!["a", "b", "c"], 0..=3);
+    (ids, 0usize..3, 600i32..2000, 400i32..1200).prop_map(|(ids, primary, w, h)| {
+        let count = ids.len().max(1);
+        ids.into_iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let frame = Rect::new(i32::try_from(index).unwrap() * w, 0, w, h);
+                MonitorInfo {
+                    id: MonitorId(id.to_owned()),
+                    name: id.to_owned(),
+                    frame,
+                    usable: Rect::new(frame.x, 25, w, h - 25),
+                    primary: index == primary % count,
+                }
+            })
+            .collect()
+    })
+}
+
+/// The one monitor of [`world`] with another usable area.
+pub(super) fn one_monitor() -> impl Strategy<Value = Vec<MonitorInfo>> {
+    (0i32..100, 0i32..100, 1i32..3000, 1i32..2000)
+        .prop_map(|(x, y, w, h)| vec![MonitorInfo::primary(Rect::new(x, y, w, h))])
+}
+
 pub(super) fn input() -> impl Strategy<Value = Input> {
+    input_with(monitor_list())
+}
+
+/// Any input, with monitor lists taken from `monitors`.
+pub(super) fn input_with(
+    monitors: impl Strategy<Value = Vec<MonitorInfo>>,
+) -> impl Strategy<Value = Input> {
     let native = prop::sample::select(vec![
         NativeState::Normal,
         NativeState::Fullscreen,
         NativeState::Minimized,
     ]);
     let lock = prop::sample::select(vec![LockState::Locked, LockState::Unlocked]);
-    let screen = (0i32..100, 0i32..100, 1i32..3000, 1i32..2000)
-        .prop_map(|(x, y, w, h)| Rect::new(x, y, w, h));
     prop_oneof![
         6 => window_info().prop_map(Input::WindowAppeared),
         2 => (0u32..7).prop_map(|n| Input::WindowGone(id(n))),
         3 => (0u32..7).prop_map(|n| Input::WindowFocused(id(n))),
         3 => (0u32..7, native).prop_map(|(n, state)| Input::NativeStateChanged { id: id(n), state }),
         2 => (0u32..7, rect()).prop_map(|(n, frame)| Input::FrameObserved { id: id(n), frame }),
-        1 => screen.prop_map(|rect| Input::MonitorsChanged(vec![MonitorInfo::primary(rect)])),
+        1 => monitors.prop_map(Input::MonitorsChanged),
         1 => prop::collection::vec(window_info(), 0..6).prop_map(Input::Sweep),
         1 => lock.prop_map(Input::LockChanged),
         12 => command_text().prop_map(|text| command(&text)),
@@ -317,5 +351,24 @@ proptest! {
             let kept = world.windows().iter().filter(|view| (1..=3).contains(&view.id.0)).count();
             prop_assert_eq!(kept, 3);
         }
+    }
+
+    #[test]
+    fn unplug_and_replug_changes_nothing(inputs in prop::collection::vec(input(), 0..40)) {
+        let mut world = world();
+        for input in inputs {
+            let _ = world.apply(input);
+        }
+        let before = (world.windows(), world.workspaces(), world.monitors().to_vec());
+        let all = world.infos();
+        let primary = crate::monitor::primary(&all);
+        world.apply(Input::MonitorsChanged(vec![all[primary].clone()])).unwrap();
+        check(&world).map_err(TestCaseError::fail)?;
+        world.apply(Input::MonitorsChanged(all)).unwrap();
+        check(&world).map_err(TestCaseError::fail)?;
+        let after = (world.windows(), world.workspaces(), world.monitors().to_vec());
+        prop_assert_eq!(before.1, after.1);
+        prop_assert_eq!(before.2, after.2);
+        prop_assert_eq!(before.0.len(), after.0.len());
     }
 }

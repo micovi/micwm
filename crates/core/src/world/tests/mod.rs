@@ -3,6 +3,7 @@ mod focus_loss;
 mod inputs;
 mod invariants;
 mod minimums;
+mod monitors;
 mod queries;
 mod races;
 mod snapshot;
