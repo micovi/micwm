@@ -1,7 +1,9 @@
 //! `settings.json`: its JSON form, saving, and its place under `init.lua`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, process};
 
@@ -171,6 +173,16 @@ impl Drop for TempDir {
     }
 }
 
+/// The names of the entries of a directory, sorted.
+fn names_in(folder: &Path) -> Vec<OsString> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        names.push(entry.unwrap().file_name());
+    }
+    names.sort();
+    names
+}
+
 #[test]
 fn a_missing_file_is_not_found() {
     let dir = TempDir::new();
@@ -210,11 +222,62 @@ fn saving_creates_the_directory_and_leaves_no_temporary_file() {
     };
     file.save(&path).unwrap();
     assert_eq!(SettingsFile::load(&path), Ok(file));
-    let mut names = Vec::new();
-    for entry in fs::read_dir(&folder).unwrap() {
-        names.push(entry.unwrap().file_name());
-    }
-    assert_eq!(names, vec!["settings.json"]);
+    assert_eq!(names_in(&folder), vec!["settings.json"]);
+}
+
+#[test]
+fn saving_through_a_symlink_writes_the_file_it_points_to() {
+    let dir = TempDir::new();
+    let (real, link) = (dir.0.join("real"), dir.0.join("link"));
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(&link).unwrap();
+    let target = real.join("settings.json");
+    fs::write(&target, r#"{ "version": 1 }"#).unwrap();
+    let path = link.join("settings.json");
+    symlink(&target, &path).unwrap();
+    let file = SettingsFile {
+        gaps: Some(4),
+        ..SettingsFile::default()
+    };
+    file.save(&path).unwrap();
+    assert!(
+        fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(SettingsFile::load(&target), Ok(file));
+    assert_eq!(names_in(&real), vec!["settings.json"]);
+    assert_eq!(names_in(&link), vec!["settings.json"]);
+}
+
+#[test]
+fn saving_through_a_symlink_to_nothing_replaces_the_link() {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.json");
+    symlink(dir.0.join("missing.json"), &path).unwrap();
+    let file = SettingsFile::default();
+    file.save(&path).unwrap();
+    assert!(fs::symlink_metadata(&path).unwrap().file_type().is_file());
+    assert_eq!(SettingsFile::load(&path), Ok(file));
+    assert_eq!(names_in(&dir.0), vec!["settings.json"]);
+}
+
+#[test]
+fn a_save_that_cannot_rename_removes_its_temporary_file() {
+    let dir = TempDir::new();
+    // A directory that is not empty where the file should be.
+    let path = dir.0.join("settings.json");
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("kept"), "x").unwrap();
+    let error = SettingsFile::default().save(&path).unwrap_err();
+    assert_eq!(error.path, path.display().to_string());
+    let SettingsErrorKind::Write { .. } = error.kind else {
+        panic!("not a write error: {error}");
+    };
+    assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "x");
+    assert_eq!(names_in(&path), vec!["kept"]);
+    assert_eq!(names_in(&dir.0), vec!["settings.json"]);
 }
 
 #[test]

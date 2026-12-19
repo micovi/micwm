@@ -3,7 +3,7 @@
 //! The file is the base `init.lua` is evaluated over. See [`crate::load_pair`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io, process};
 
 use micwm_core::target::is_name;
@@ -237,12 +237,32 @@ fn apps(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, Setti
     Ok(apps)
 }
 
-fn write_then_rename(path: &Path, temporary: &Path, text: &str) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
+/// The file a save to `path` has to replace: the one `path` resolves to when it exists,
+/// so that a symbolic link is followed, and `path` itself when nothing is there.
+fn save_target(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Ok(resolved) => Ok(resolved),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes `text` to a temporary file next to the file `path` stands for and renames it
+/// over that file. The temporary file is removed when a step fails.
+fn write_then_rename(path: &Path, text: &str) -> io::Result<()> {
+    let target = save_target(path)?;
+    if let Some(folder) = target.parent() {
         fs::create_dir_all(folder)?;
     }
-    fs::write(temporary, text)?;
-    fs::rename(temporary, path)
+    let temporary = target.with_extension(format!("json.tmp-{}", process::id()));
+    let mut written = fs::write(&temporary, text);
+    if written.is_ok() {
+        written = fs::rename(&temporary, &target);
+    }
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 impl SettingsFile {
@@ -340,22 +360,21 @@ impl SettingsFile {
     /// file in the same directory that is then renamed, so a reader sees the old file
     /// or the new one and never a part of it.
     ///
+    /// When `path` is a symbolic link to a file, the file it points to is replaced and
+    /// the link stays: the temporary file is written next to that file. A link whose
+    /// target does not exist counts as no file, and the new file takes its place.
+    ///
     /// # Errors
     ///
     /// [`SettingsErrorKind::Write`] when the directory or the file cannot be written;
-    /// the file at `path` is then as it was.
+    /// the file at `path` is then as it was. The error names `path` as given.
     pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
         let fail = |kind| SettingsError {
             path: path.display().to_string(),
             kind,
         };
         let text = self.to_json().map_err(fail)?;
-        let temporary = path.with_extension(format!("json.tmp-{}", process::id()));
-        let written = write_then_rename(path, &temporary, &text);
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        written.map_err(|error| {
+        write_then_rename(path, &text).map_err(|error| {
             fail(SettingsErrorKind::Write {
                 message: error.to_string(),
             })
