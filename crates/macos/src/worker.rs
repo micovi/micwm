@@ -51,6 +51,9 @@ pub enum Request {
     ReportFocus,
     /// Shortly, compare the app's window list with the known windows.
     Recheck,
+    /// The pointer was released while this app was in front: report where its
+    /// focused window is, then that the pointer was released.
+    PointerReleased,
     /// Dump the focused window's attributes as a fixture.
     Dump(Sender<Result<String, PlatformError>>),
     /// Signal once every pending frame write was carried out.
@@ -252,6 +255,7 @@ impl Worker {
             }
             Request::ReportFocus => self.report_focus(),
             Request::Recheck => self.recheck = true,
+            Request::PointerReleased => self.pointer_released(),
             Request::Dump(reply) => {
                 let _ = reply.send(self.dump().map_err(PlatformError::from));
             }
@@ -591,6 +595,23 @@ impl Worker {
             Ok(None) => {}
             Err(error) => self.note(error),
         }
+    }
+
+    /// The pointer was released while this app was in front. The window the user
+    /// dragged, if any, is its focused one, and the notification about where it was
+    /// dropped may not be here yet: its frame is read and reported first, so the
+    /// daemon knows where the window is when it learns that the drag is over.
+    fn pointer_released(&mut self) {
+        match self.app.element(names::FOCUSED_WINDOW) {
+            Ok(Some(element)) => {
+                if let Ok(id) = element.window_id() {
+                    self.on_frame_changed(WindowId(id));
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.note(error),
+        }
+        self.send(Input::PointerReleased);
     }
 
     fn refresh_known(&mut self, id: WindowId) {

@@ -7,14 +7,19 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use micwm_core::{Input, LockState, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{
+    Input, LockState, MonitorId, MonitorInfo, Pid, Platform, PlatformError, Rect, WindowId,
+    WindowInfo,
+};
 
 use crate::apps::{AppInfo, should_manage};
 use crate::classify::BUILTIN_EXCEPTIONS;
 use crate::error::Error;
 use crate::failures::{FailureLog, FailureRecord};
-use crate::ffi::appkit::{self, ClickMonitor, Observation, Signal};
-use crate::ffi::ax;
+use crate::ffi::appkit::{self, ClickMonitor, Observation, ScreenInfo, Signal};
+use crate::ffi::{ax, display};
+#[cfg(test)]
+use crate::geometry::FloatRect;
 use crate::geometry::cocoa_to_ax;
 use crate::main_loop::Waker;
 use crate::registry::Registry;
@@ -116,17 +121,6 @@ impl Backend {
         self.shared.failures()
     }
 
-    /// The full frame of the primary screen, menu bar and Dock included, in
-    /// Accessibility coordinates: its origin is (0, 0). [`Platform::screen`] gives the
-    /// visible part. Main thread only.
-    ///
-    /// # Errors
-    ///
-    /// [`PlatformError::Failed`] off the main thread or without a screen.
-    pub fn screen_frame(&self) -> Result<Rect, PlatformError> {
-        crate::probe::screen_frame()
-    }
-
     /// Starts a sweep in the background. When every app has answered or
     /// the deadline of two seconds has passed, [`Input::Sweep`] is sent, then
     /// [`Input::WindowFocused`] for the frontmost window. The backend does this itself
@@ -226,27 +220,42 @@ impl Platform for Backend {
         Ok(windows)
     }
 
-    /// The visible frame of the primary screen (without menu bar and Dock) in
-    /// Accessibility coordinates. Main thread only.
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        crate::probe::screen()
+    /// Every screen macOS gives a UUID, the primary one first, in Accessibility
+    /// coordinates. Main thread only.
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        crate::probe::monitors()
     }
 }
 
-/// The visible frame of the primary screen in Accessibility coordinates. Main thread
-/// only.
-pub fn screen_rect() -> Option<Rect> {
+/// Every connected monitor in Accessibility coordinates, the primary one first. Main
+/// thread only: `None` elsewhere and without a screen. A screen macOS gives no UUID
+/// is skipped.
+pub fn monitor_list() -> Option<Vec<MonitorInfo>> {
     let mtm = appkit::main_thread()?;
-    let (frame, visible) = appkit::primary_screen(mtm)?;
-    Some(cocoa_to_ax(visible, frame.h))
+    monitors_of(&appkit::screens(mtm), display::uuid)
 }
 
-/// The full frame of the primary screen in Accessibility coordinates. Main thread
-/// only.
-pub fn screen_frame_rect() -> Option<Rect> {
-    let mtm = appkit::main_thread()?;
-    let (frame, _visible) = appkit::primary_screen(mtm)?;
-    Some(cocoa_to_ax(frame, frame.h))
+/// The monitors of a list of screens whose first entry is the primary one. `None`
+/// for an empty list.
+fn monitors_of(
+    screens: &[ScreenInfo],
+    uuid: impl Fn(u32) -> Option<String>,
+) -> Option<Vec<MonitorInfo>> {
+    let primary_height = screens.first()?.frame.h;
+    let mut monitors = Vec::with_capacity(screens.len());
+    for (index, screen) in screens.iter().enumerate() {
+        let Some(uuid) = uuid(screen.display) else {
+            continue;
+        };
+        monitors.push(MonitorInfo {
+            id: MonitorId(uuid),
+            name: screen.name.clone(),
+            frame: cocoa_to_ax(screen.frame, primary_height),
+            usable: cocoa_to_ax(screen.visible, primary_height),
+            primary: index == 0,
+        });
+    }
+    Some(monitors)
 }
 
 /// Starts the app threads once the Accessibility permission is there.
@@ -317,19 +326,32 @@ fn on_signal(shared: &Arc<Shared>, signal: Signal, app: Option<&AppInfo>) {
             request_sweep(shared);
         }
         Signal::ScreenParametersChanged => {
-            if let Some(rect) = screen_rect() {
-                shared.sink.send(Input::ScreenChanged(rect));
+            if let Some(list) = monitor_list() {
+                shared.sink.send(Input::MonitorsChanged(list));
             }
         }
     }
 }
 
-/// The user clicked somewhere in another app. A window closed with its close button
-/// while it was not focused often goes without a destroyed notification, so every
-/// app is asked to compare its window list with what is known.
+/// The user released the left mouse button somewhere in another app.
+///
+/// A window closed with its close button while it was not focused often goes
+/// without a destroyed notification, so every app is asked to compare its window
+/// list with what is known.
+///
+/// The release also ends a drag. The app in front reports it, after the frame of
+/// its focused window; when that app has no thread the input is sent from here.
 fn on_click(shared: &Arc<Shared>) {
-    if shared.active.load(Ordering::SeqCst) {
-        let _ = ask_all(shared, || Request::Recheck);
+    if !shared.active.load(Ordering::SeqCst) {
+        return;
+    }
+    let _ = ask_all(shared, || Request::Recheck);
+    let pid = shared.frontmost.load(Ordering::SeqCst);
+    let asked = lock(&shared.apps)
+        .get(&pid)
+        .is_some_and(|handle| handle.send(Request::PointerReleased));
+    if !asked {
+        shared.sink.send(Input::PointerReleased);
     }
 }
 
@@ -436,6 +458,80 @@ mod tests {
         let started = Instant::now();
         assert!(!wait_for(&rx, 2, Duration::from_millis(30)));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    fn screen(display: u32, name: &str, frame: FloatRect, visible: FloatRect) -> ScreenInfo {
+        ScreenInfo {
+            display,
+            name: name.to_owned(),
+            frame,
+            visible,
+            scale: 2.0,
+        }
+    }
+
+    fn float(x: f64, y: f64, w: f64, h: f64) -> FloatRect {
+        FloatRect { x, y, w, h }
+    }
+
+    /// A 1440x900 primary screen with a 25 pt menu bar, and a 1920x1080 screen to
+    /// its left with the bottoms aligned.
+    fn two_screens() -> Vec<ScreenInfo> {
+        vec![
+            screen(
+                1,
+                "Built-in",
+                float(0.0, 0.0, 1440.0, 900.0),
+                float(0.0, 0.0, 1440.0, 875.0),
+            ),
+            screen(
+                2,
+                "External",
+                float(-1920.0, 0.0, 1920.0, 1080.0),
+                float(-1920.0, 0.0, 1920.0, 1055.0),
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_screen_is_a_monitor_measured_from_the_primary_one() {
+        let monitors = monitors_of(&two_screens(), |display| Some(format!("uuid-{display}")));
+        assert_eq!(
+            monitors,
+            Some(vec![
+                MonitorInfo {
+                    id: MonitorId("uuid-1".to_owned()),
+                    name: "Built-in".to_owned(),
+                    frame: Rect::new(0, 0, 1440, 900),
+                    usable: Rect::new(0, 25, 1440, 875),
+                    primary: true,
+                },
+                MonitorInfo {
+                    id: MonitorId("uuid-2".to_owned()),
+                    name: "External".to_owned(),
+                    frame: Rect::new(-1920, -180, 1920, 1080),
+                    usable: Rect::new(-1920, -155, 1920, 1055),
+                    primary: false,
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_screen_without_a_uuid_is_skipped() {
+        let monitors = monitors_of(&two_screens(), |display| {
+            (display == 2).then(|| "uuid-2".to_owned())
+        })
+        .unwrap();
+        assert_eq!(monitors.len(), 1);
+        // Still measured from the first screen, which is not in the list.
+        assert_eq!(monitors[0].frame, Rect::new(-1920, -180, 1920, 1080));
+        assert!(!monitors[0].primary);
+    }
+
+    #[test]
+    fn no_screens_are_no_monitor_list() {
+        assert_eq!(monitors_of(&[], |_| Some("uuid".to_owned())), None);
     }
 
     #[test]

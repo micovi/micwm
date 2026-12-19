@@ -122,7 +122,8 @@ pub struct Menu {
 
 impl Menu {
     /// The menu for an indicator: the version; the workspaces in the indicator's
-    /// order, the visible one checked; the config items, with the error of the last
+    /// order, the visible ones checked, with a separator between those of two
+    /// monitors; the config items, with the error of the last
     /// load below them; the logs; starting at login, the two telemetry choices,
     /// restart, and quit.
     #[must_use]
@@ -134,15 +135,7 @@ impl Menu {
         let mut menu = Self::default();
         menu.label(format!("micwm {}", env!("CARGO_PKG_VERSION")));
         menu.separator();
-        for workspace in &indicator.workspaces {
-            let action = MenuAction::Workspace(workspace.name.clone());
-            let mut apps = Vec::with_capacity(workspace.apps.len());
-            for app in &workspace.apps {
-                apps.push(names(app));
-            }
-            let title = workspace_title(&workspace.name, &apps);
-            menu.push(&title, action, workspace.visible, true);
-        }
+        menu.workspaces(indicator, names);
         menu.separator();
         menu.push("Open Config", MenuAction::OpenConfig, false, true);
         menu.push("Reload Config", MenuAction::ReloadConfig, false, true);
@@ -164,6 +157,25 @@ impl Menu {
         menu.push("Restart micwm", MenuAction::Restart, false, true);
         menu.push("Quit micwm", MenuAction::Quit, false, true);
         menu
+    }
+
+    /// One item per workspace, and a separator wherever the next workspace is on
+    /// another monitor.
+    fn workspaces(&mut self, indicator: &Indicator, names: &dyn Fn(&IndicatorApp) -> String) {
+        let mut monitor = None;
+        for workspace in &indicator.workspaces {
+            if monitor.is_some_and(|monitor| monitor != workspace.monitor) {
+                self.separator();
+            }
+            monitor = Some(workspace.monitor);
+            let action = MenuAction::Workspace(workspace.name.clone());
+            let mut apps = Vec::with_capacity(workspace.apps.len());
+            for app in &workspace.apps {
+                apps.push(names(app));
+            }
+            let title = workspace_title(&workspace.name, &apps);
+            self.push(&title, action, workspace.visible, true);
+        }
     }
 
     fn updates(&mut self, display: &crate::seams::UpdateDisplay) {
@@ -562,12 +574,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn monitor_groups_are_separated_and_every_visible_workspace_is_checked() {
+        let mut shown = indicator(&[("1", true), ("3", false), ("2", true), ("4", true)]);
+        shown.workspaces[2].monitor = 1;
+        shown.workspaces[2].focused = false;
+        shown.workspaces[3].monitor = 2;
+        shown.workspaces[3].focused = false;
+        let lines = text(&Menu::build(&shown, PRESENT, &by_id));
+        assert_eq!(
+            lines[1..9],
+            ["-", "*1", "3", "-", "*2", "-", "*4", "-"],
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn one_monitor_has_no_separator_among_its_workspaces() {
+        let shown = indicator(&[("1", false), ("2", true), ("C", false)]);
+        let lines = text(&Menu::build(&shown, PRESENT, &by_id));
+        assert_eq!(lines[1..6], ["-", "1", "*2", "C", "-"], "{lines:?}");
+    }
+
     fn indicator(names: &[(&str, bool)]) -> Indicator {
         let mut workspaces = Vec::new();
         for (name, visible) in names {
             workspaces.push(IndicatorWorkspace {
                 name: (*name).to_owned(),
                 visible: *visible,
+                monitor: 0,
+                focused: *visible,
                 apps: Vec::new(),
             });
         }

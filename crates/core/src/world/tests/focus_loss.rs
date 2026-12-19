@@ -5,7 +5,7 @@
 use super::*;
 
 fn visible(world: &World) -> u32 {
-    world.monitor().visible.0
+    current(world).0
 }
 
 fn focus_report(world: &mut World, window: u32) -> Vec<Effect> {

@@ -1,4 +1,4 @@
-//! How windows, workspaces, and the daemon look to clients.
+//! How windows, workspaces, monitors, and the daemon look to clients.
 
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +73,8 @@ pub struct WorkspaceView {
     pub layout: Layout,
     /// Whether the workspace is on screen.
     pub visible: bool,
+    /// The name of the monitor the workspace is on now.
+    pub monitor: String,
     /// The window that has focus when the workspace is visible.
     pub focused: Option<u32>,
     /// The tiled windows in layout order.
@@ -81,6 +83,21 @@ pub struct WorkspaceView {
     pub floating: Vec<u32>,
     /// The zoomed window, if any.
     pub zoomed: Option<u32>,
+}
+
+/// One connected monitor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorView {
+    /// The display UUID.
+    pub id: String,
+    /// The name macOS shows for it.
+    pub name: String,
+    /// The area layouts fill.
+    pub usable: Frame,
+    /// The name of the workspace shown on it.
+    pub workspace: String,
+    /// Whether it has the focus.
+    pub focused: bool,
 }
 
 /// The state of the daemon, for `server status`.

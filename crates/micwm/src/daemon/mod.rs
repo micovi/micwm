@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use micwm_core::{Command, Effect, Error, Input, Rect, World};
+use micwm_core::{Command, Config, Effect, Error, Input, MonitorInfo, Rect, World};
 use micwm_ipc::{ErrorKind, Reply, Response};
 
 pub use self::hotkeys::HotkeyTable;
@@ -32,14 +32,40 @@ use crate::layout_file::LayoutFile;
 use crate::log;
 use crate::queue::DaemonInput;
 use crate::seams::{
-    Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason,
+    Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, Shortcuts, SweepReason,
 };
 use crate::state_file::{Frames, StateFile};
 use crate::whoami::{ParentLookup, ProcParents};
 
-/// The screen assumed when the platform cannot report one at start. The real size
-/// arrives later as [`Input::ScreenChanged`].
+/// The usable area of the one monitor assumed when the platform cannot report its
+/// monitors at start. The real ones arrive later as [`Input::MonitorsChanged`].
 pub const FALLBACK_SCREEN: Rect = Rect::new(0, 0, 1440, 900);
+
+/// The monitors the platform reports at start, else one monitor of
+/// [`FALLBACK_SCREEN`].
+fn monitors_at_start<P: Desktop>(platform: &P) -> Vec<MonitorInfo> {
+    match effects::read_monitors(platform) {
+        Ok(list) => list,
+        Err(error) => {
+            log::warn(&format!("cannot read the displays: {error}"));
+            vec![MonitorInfo::primary(FALLBACK_SCREEN)]
+        }
+    }
+}
+
+/// A world without windows on these monitors.
+fn world_on(config: Config, monitors: Vec<MonitorInfo>) -> World {
+    let primary = monitors
+        .get(micwm_core::monitor::primary(&monitors))
+        .cloned()
+        .unwrap_or_else(|| MonitorInfo::primary(FALLBACK_SCREEN));
+    let mut world = World::new(config, primary);
+    // Nothing to carry out: there is no window to place and no subscriber to tell.
+    if let Err(error) = world.apply(Input::MonitorsChanged(monitors)) {
+        log::warn(&format!("monitors rejected: {error}"));
+    }
+    world
+}
 
 /// How long a stopping daemon waits for the platform to carry out the frame writes
 /// that put parked windows back.
@@ -110,7 +136,7 @@ pub struct Daemon<P: Desktop> {
 impl<P: Desktop> Daemon<P> {
     /// Builds the daemon: loads the config (the source's fallback when it is invalid;
     /// the error then shows in `server status`), reads the
-    /// screen, and registers the hotkeys of the default mode. No window is touched
+    /// monitors, and registers the hotkeys of the default mode. No window is touched
     /// until [`Daemon::start`].
     pub fn new(
         platform: P,
@@ -125,17 +151,10 @@ impl<P: Desktop> Daemon<P> {
                 (config.fallback(), Some(message))
             }
         };
-        let screen = match platform.screen() {
-            Ok(screen) => screen,
-            Err(error) => {
-                log::warn(&format!("cannot read the screen: {error}"));
-                FALLBACK_SCREEN
-            }
-        };
         let mut daemon = Self {
             update_boot: None,
             updates: None,
-            world: World::new(loaded, screen),
+            world: world_on(loaded, monitors_at_start(&platform)),
             platform,
             config,
             config_error,
@@ -362,7 +381,11 @@ impl<P: Desktop> Daemon<P> {
         let generation = self.next_shortcuts;
         self.next_shortcuts = generation.wrapping_add(1).max(1);
         let sheet = crate::onboarding::keys::cheatsheet(self.world.config(), self.world.mode());
-        self.platform.show_shortcuts(Some(&sheet), generation);
+        let shortcuts = Shortcuts {
+            sheet: &sheet,
+            area: self.world.focused_monitor().info.usable,
+        };
+        self.platform.show_shortcuts(Some(shortcuts), generation);
         self.shortcuts = Some(generation);
         self.hotkeys.set_dismiss(true);
         self.hotkeys.sync(&self.world);
@@ -450,7 +473,8 @@ impl<P: Desktop> Daemon<P> {
             | Input::WindowFocused(_)
             | Input::NativeStateChanged { .. }
             | Input::FrameObserved { .. }
-            | Input::ScreenChanged(_)
+            | Input::PointerReleased
+            | Input::MonitorsChanged(_)
             | Input::LockChanged(_)
             | Input::Command(_)
             | Input::ConfigLoaded(_) => {}

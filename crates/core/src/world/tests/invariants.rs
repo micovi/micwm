@@ -2,6 +2,8 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::config::Rule;
+use crate::geometry::Size;
+use crate::monitor::MonitorId;
 use crate::testing::check_tiling;
 
 fn windows_in(world: &World, workspace: WorkspaceId, state: WindowState) -> Vec<WindowId> {
@@ -20,7 +22,7 @@ fn sorted(mut ids: Vec<WindowId>) -> Vec<WindowId> {
 }
 
 fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
-    let (screen, gaps) = (world.monitor.screen, world.gaps());
+    let (screen, gaps) = (world.area_of(workspace.id), world.gaps());
     let tiled = workspace.engine.windows();
     if sorted(tiled.clone()) != windows_in(world, workspace.id, WindowState::Tiled) {
         return Err(format!("{}: tree holds {tiled:?}", workspace.id));
@@ -62,10 +64,66 @@ fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn check(world: &World) -> Result<(), String> {
-    if !world.workspaces.contains_key(&world.monitor.visible) {
-        return Err("the visible workspace does not exist".to_owned());
+/// Every monitor shows one workspace that exists and is hosted there, no workspace is
+/// shown twice, and the focused monitor is connected.
+fn check_monitors(world: &World) -> Result<(), String> {
+    if world.monitors.is_empty() {
+        return Err("no monitor".to_owned());
     }
+    if !world.monitors.iter().any(|m| m.info.id == world.focused) {
+        return Err("the focused monitor is not connected".to_owned());
+    }
+    let mut shown = std::collections::BTreeSet::new();
+    for (index, monitor) in world.monitors.iter().enumerate() {
+        if !world.workspaces.contains_key(&monitor.visible) {
+            return Err(format!("{} shows an unknown workspace", monitor.info.id));
+        }
+        if world.host(monitor.visible) != index {
+            return Err(format!(
+                "{} shows a workspace hosted elsewhere",
+                monitor.info.id
+            ));
+        }
+        if !shown.insert(monitor.visible) {
+            return Err(format!("{} is shown twice", monitor.visible));
+        }
+    }
+    for gone in world.last_visible.keys() {
+        if world.connected(gone).is_some() {
+            return Err(format!("{gone} is connected and remembered as gone"));
+        }
+    }
+    if let Some(previous) = world.previous {
+        if !world.workspaces.contains_key(&previous) {
+            return Err(format!("the previous workspace {previous} is unknown"));
+        }
+        if previous == world.current() {
+            return Err(format!(
+                "the previous workspace {previous} is the current one"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A floating window that is not on the display it was put on lies inside the usable
+/// area of the monitor that hosts its workspace.
+fn check_floating(world: &World, window: &Window) -> Result<(), String> {
+    let host = world
+        .host_info(window.workspace)
+        .ok_or("a workspace without a host")?;
+    let frame = world.floating_frame(window);
+    if host.frame != window.floating.display && !host.usable.contains(frame) {
+        return Err(format!(
+            "{} floats at {frame}, outside {}",
+            window.info.id, host.usable
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check(world: &World) -> Result<(), String> {
+    check_monitors(world)?;
     let mut arranged = 0;
     for workspace in world.workspaces.values() {
         check_workspace(world, workspace)?;
@@ -76,10 +134,11 @@ pub(super) fn check(world: &World) -> Result<(), String> {
                 .windows
                 .get(&id)
                 .ok_or("frame for an unknown window")?;
-            let (x, y) = world.park_corner();
-            let hidden = workspace.id != world.monitor.visible;
+            let hidden = !world.is_shown(workspace.id);
             let expected = if hidden {
-                Rect { x, y, ..frame }
+                let size = Size::new(frame.w, frame.h);
+                crate::monitor::park_frame(&world.monitors, world.host(workspace.id), size)
+                    .ok_or("no parking place")?
             } else {
                 frame
             };
@@ -99,6 +158,7 @@ pub(super) fn check(world: &World) -> Result<(), String> {
         if !world.workspaces.contains_key(&window.workspace) {
             return Err(format!("{} is on an unknown workspace", window.info.id));
         }
+        check_floating(world, window)?;
         if window.state().is_arranged() {
             expected += 1;
         }
@@ -112,7 +172,7 @@ pub(super) fn check(world: &World) -> Result<(), String> {
 }
 
 fn rect() -> impl Strategy<Value = Rect> {
-    (-200i32..2000, -200i32..2000, 0i32..1500, 0i32..1500)
+    (-200i32..4000, -200i32..2400, 0i32..1500, 0i32..1500)
         .prop_map(|(x, y, w, h)| Rect::new(x, y, w, h))
 }
 
@@ -138,6 +198,7 @@ fn command_text() -> impl Strategy<Value = String> {
     ];
     let name = prop::sample::select(vec!["1", "2", "web"]);
     let mode = prop::sample::select(vec!["default", "resize", "nope"]);
+    let monitor = prop::sample::select(vec!["left", "right", "up", "down", "next", "prev"]);
     prop_oneof![
         3 => direction.clone().prop_map(|d| format!("focus {d}")),
         1 => Just("focus next".to_owned()),
@@ -154,6 +215,9 @@ fn command_text() -> impl Strategy<Value = String> {
         1 => Just("workspace back".to_owned()),
         3 => name.clone().prop_map(|n| format!("move-to-workspace {n}")),
         1 => name.prop_map(|n| format!("move-to-workspace {n} --follow")),
+        2 => monitor.clone().prop_map(|m| format!("focus-monitor {m}")),
+        2 => monitor.clone().prop_map(|m| format!("move-to-monitor {m}")),
+        2 => monitor.prop_map(|m| format!("move-workspace-to-monitor {m}")),
         1 => Just("layout bsp".to_owned()),
         1 => Just("layout niri".to_owned()),
         1 => Just("close".to_owned()),
@@ -190,6 +254,54 @@ fn config_input() -> impl Strategy<Value = Config> {
     })
 }
 
+/// The cells of a grid of two columns and two rows.
+const CELLS: [(usize, usize); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
+
+/// Up to three monitors, each filling a cell of a grid whose columns and rows have
+/// any width and height: side by side, stacked, or around a corner, so that every
+/// direction leads somewhere in some arrangement. One of them is primary, each has a
+/// menu bar, and some a Dock at the bottom or on a side. Now and then a monitor is
+/// listed twice. An empty list is generated on purpose.
+fn monitor_list() -> impl Strategy<Value = Vec<MonitorInfo>> {
+    let ids = prop::sample::subsequence(vec!["a", "b", "c"], 0..=3);
+    let cells = Just(CELLS.to_vec()).prop_shuffle();
+    let lengths = (600i32..2000, 600i32..2000, 400i32..1200, 400i32..1200);
+    let docks = prop::collection::vec(
+        prop::sample::select(vec![(0, 0, 0), (60, 0, 0), (0, 70, 0), (0, 0, 60)]),
+        3,
+    );
+    (ids, cells, lengths, docks, 0usize..3, 0usize..6).prop_map(
+        |(ids, cells, (w0, w1, h0, h1), docks, primary, twice)| {
+            let count = ids.len().max(1);
+            let mut list = Vec::new();
+            for (index, id) in ids.into_iter().enumerate() {
+                let (col, row) = cells[index];
+                let frame = Rect::new([0, w0][col], [0, h0][row], [w0, w1][col], [h0, h1][row]);
+                let (left, bottom, right) = docks[index];
+                list.push(MonitorInfo {
+                    id: MonitorId(id.to_owned()),
+                    name: id.to_owned(),
+                    frame,
+                    usable: Rect::new(
+                        frame.x + left,
+                        frame.y + 25,
+                        frame.w - left - right,
+                        frame.h - 25 - bottom,
+                    ),
+                    primary: index == primary % count,
+                });
+            }
+            if let Some(again) = list.get(twice).cloned() {
+                list.push(MonitorInfo {
+                    frame: Rect::new(5000, 0, 640, 480),
+                    ..again
+                });
+            }
+            list
+        },
+    )
+}
+
 pub(super) fn input() -> impl Strategy<Value = Input> {
     let native = prop::sample::select(vec![
         NativeState::Normal,
@@ -197,20 +309,26 @@ pub(super) fn input() -> impl Strategy<Value = Input> {
         NativeState::Minimized,
     ]);
     let lock = prop::sample::select(vec![LockState::Locked, LockState::Unlocked]);
-    let screen = (0i32..100, 0i32..100, 1i32..3000, 1i32..2000)
-        .prop_map(|(x, y, w, h)| Rect::new(x, y, w, h));
     prop_oneof![
         6 => window_info().prop_map(Input::WindowAppeared),
         2 => (0u32..7).prop_map(|n| Input::WindowGone(id(n))),
         3 => (0u32..7).prop_map(|n| Input::WindowFocused(id(n))),
         3 => (0u32..7, native).prop_map(|(n, state)| Input::NativeStateChanged { id: id(n), state }),
         2 => (0u32..7, rect()).prop_map(|(n, frame)| Input::FrameObserved { id: id(n), frame }),
-        1 => screen.prop_map(Input::ScreenChanged),
+        2 => Just(Input::PointerReleased),
+        1 => monitor_list().prop_map(Input::MonitorsChanged),
         1 => prop::collection::vec(window_info(), 0..6).prop_map(Input::Sweep),
         1 => lock.prop_map(Input::LockChanged),
         12 => command_text().prop_map(|text| command(&text)),
         1 => config_input().prop_map(Input::ConfigLoaded),
     ]
+}
+
+fn without_focus(mut windows: Vec<WindowView>) -> Vec<WindowView> {
+    for window in &mut windows {
+        window.focused = false;
+    }
+    windows
 }
 
 type Snapshot = (Revision, Vec<WindowView>, Vec<WorkspaceView>);
@@ -253,7 +371,24 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
 /// Applies one input and checks everything that must hold afterwards.
 fn step(world: &mut World, input: Input) -> Result<(), String> {
     let before = snapshot(world);
-    match world.apply(input) {
+    let report = match &input {
+        Input::FrameObserved { .. } => true,
+        Input::WindowAppeared(_)
+        | Input::WindowGone(_)
+        | Input::WindowFocused(_)
+        | Input::NativeStateChanged { .. }
+        | Input::PointerReleased
+        | Input::MonitorsChanged(_)
+        | Input::Sweep(_)
+        | Input::LockChanged(_)
+        | Input::Command(_)
+        | Input::ConfigLoaded(_) => false,
+    };
+    let result = world.apply(input);
+    if report && before.2 != world.workspaces() {
+        return Err("a frame report alone changed a workspace".to_owned());
+    }
+    match result {
         Ok(effects) => check_effects(world, &before, &effects)?,
         Err(error) => {
             if before != snapshot(world) {
@@ -291,5 +426,25 @@ proptest! {
             let kept = world.windows().iter().filter(|view| (1..=3).contains(&view.id.0)).count();
             prop_assert_eq!(kept, 3);
         }
+    }
+
+    #[test]
+    fn unplug_and_replug_changes_nothing(inputs in prop::collection::vec(input(), 0..40)) {
+        let mut world = world();
+        for input in inputs {
+            let _ = world.apply(input);
+        }
+        let before = (world.windows(), world.workspaces(), world.monitors().to_vec());
+        let all = infos(&world);
+        let primary = crate::monitor::primary(&all);
+        world.apply(Input::MonitorsChanged(vec![all[primary].clone()])).unwrap();
+        check(&world).map_err(TestCaseError::fail)?;
+        world.apply(Input::MonitorsChanged(all)).unwrap();
+        check(&world).map_err(TestCaseError::fail)?;
+        let after = (world.windows(), world.workspaces(), world.monitors().to_vec());
+        prop_assert_eq!(before.1, after.1);
+        prop_assert_eq!(before.2, after.2);
+        // The focus may be on the primary monitor now; everything else is as it was.
+        prop_assert_eq!(without_focus(before.0), without_focus(after.0));
     }
 }

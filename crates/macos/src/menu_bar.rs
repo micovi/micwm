@@ -1,14 +1,16 @@
-//! An item in the menu bar that shows a row of short labels, one of them emphasized,
-//! and opens a menu when clicked.
+//! An item in the menu bar that shows a row of short labels in groups, one label
+//! emphasized, and opens a menu when clicked.
 
 use crate::error::Error;
-use crate::ffi::appkit::{self, MenuLine, StatusItem, Stroke, TextStyle};
+use crate::ffi::appkit::{self, Mark, MenuLine, StatusItem, Stroke, TextStyle};
 
 /// How a [`Chip`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipStyle {
     /// On a filled rounded rectangle, the text cut out of it.
     Filled,
+    /// In the outline of the same rounded rectangle, not filled.
+    Outlined,
     /// Plain dimmed text.
     Plain,
 }
@@ -22,20 +24,43 @@ pub struct Chip {
     pub style: ChipStyle,
 }
 
+/// One thing in the menu bar item, left to right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Segment {
+    /// A label.
+    Chip(Chip),
+    /// A thin vertical line between two groups of labels.
+    Separator,
+}
+
+/// What [`layout`] needs to know of a [`Segment`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Extent {
+    /// A chip whose text is this wide, in this style.
+    Chip(f64, ChipStyle),
+    /// A separator.
+    Separator,
+}
+
 /// The height of the drawing in points; the menu bar centers it.
 pub const HEIGHT: f64 = 16.0;
-/// Space between the text and the ends of a filled chip.
+/// Space between the text and the ends of a filled or outlined chip.
 const FILLED_PADDING: f64 = 5.0;
-/// A filled chip is never narrower than this, so one character still reads as a pill.
+/// A filled or outlined chip is never narrower than this, so one character still reads
+/// as a pill.
 const FILLED_MIN_WIDTH: f64 = 18.0;
 /// Space on each side of a plain chip.
 const PLAIN_PADDING: f64 = 2.0;
 /// Space between chips.
 const GAP: f64 = 3.0;
+/// Space on each side of a separator.
+const SEPARATOR_GAP: f64 = 4.0;
+/// The thickness of a separator.
+const SEPARATOR_WIDTH: f64 = 1.0;
 /// Space between the last chip and the note.
 const NOTE_GAP: f64 = 6.0;
 
-/// Where one chip goes: its left edge and width.
+/// Where one segment goes: its left edge and width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Slot {
     /// The left edge.
@@ -47,7 +72,7 @@ pub struct Slot {
 /// Where everything goes in the drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
-    /// One slot per chip, in order.
+    /// One slot per segment, in order.
     pub slots: Vec<Slot>,
     /// The left edge of the note, when there is one.
     pub note_x: Option<f64>,
@@ -55,25 +80,30 @@ pub struct Layout {
     pub width: f64,
 }
 
-/// Lays chips out left to right from their text widths, then the note.
+/// Lays segments out left to right, chips from their text widths, then the note.
 #[must_use]
-pub fn layout(chips: &[(f64, ChipStyle)], note_width: Option<f64>) -> Layout {
-    let mut slots = Vec::with_capacity(chips.len());
+pub fn layout(segments: &[Extent], note_width: Option<f64>) -> Layout {
+    let mut slots = Vec::with_capacity(segments.len());
     let mut x = 0.0;
-    for (index, (text_width, style)) in chips.iter().enumerate() {
-        if index > 0 {
-            x += GAP;
+    let mut previous: Option<Extent> = None;
+    for segment in segments {
+        if let Some(previous) = previous {
+            x += gap(previous, *segment);
         }
-        let width = match style {
-            ChipStyle::Filled => (text_width + 2.0 * FILLED_PADDING).max(FILLED_MIN_WIDTH),
-            ChipStyle::Plain => text_width + 2.0 * PLAIN_PADDING,
+        let width = match segment {
+            Extent::Chip(text_width, ChipStyle::Filled | ChipStyle::Outlined) => {
+                (text_width + 2.0 * FILLED_PADDING).max(FILLED_MIN_WIDTH)
+            }
+            Extent::Chip(text_width, ChipStyle::Plain) => text_width + 2.0 * PLAIN_PADDING,
+            Extent::Separator => SEPARATOR_WIDTH,
         };
         slots.push(Slot { x, width });
         x += width;
+        previous = Some(*segment);
     }
     let mut note_x = None;
     if let Some(note_width) = note_width {
-        if !chips.is_empty() {
+        if !segments.is_empty() {
             x += NOTE_GAP;
         }
         note_x = Some(x);
@@ -83,6 +113,15 @@ pub fn layout(chips: &[(f64, ChipStyle)], note_width: Option<f64>) -> Layout {
         slots,
         note_x,
         width: x.ceil(),
+    }
+}
+
+/// The space between two segments that follow each other.
+const fn gap(left: Extent, right: Extent) -> f64 {
+    match (left, right) {
+        (Extent::Chip(..), Extent::Chip(..)) => GAP,
+        (Extent::Separator, Extent::Chip(..) | Extent::Separator)
+        | (Extent::Chip(..), Extent::Separator) => SEPARATOR_GAP,
     }
 }
 
@@ -174,57 +213,67 @@ impl MenuBarItem {
         self.item.set_menu(&lines);
     }
 
-    /// Replaces what the item shows: the chips in order, then an optional dimmed note.
-    /// The drawing follows the menu bar's light or dark appearance.
-    pub fn show(&mut self, chips: &[Chip], note: Option<&str>) {
-        let (layout, strokes) = strokes(chips, note);
-        self.item.set_drawing(layout.width, HEIGHT, strokes);
+    /// Replaces what the item shows: the segments in order, then an optional dimmed
+    /// note. The drawing follows the menu bar's light or dark appearance.
+    pub fn show(&mut self, segments: &[Segment], note: Option<&str>) {
+        let (layout, marks) = marks(segments, note);
+        self.item.set_drawing(layout.width, HEIGHT, marks);
     }
 }
 
 /// What [`MenuBarItem::show`] would draw, as TIFF data (black on transparent). `None`
 /// when the image cannot be rendered. Lets a drawing be checked without a menu bar.
 #[must_use]
-pub fn preview_tiff(chips: &[Chip], note: Option<&str>) -> Option<Vec<u8>> {
-    let (layout, strokes) = strokes(chips, note);
-    appkit::drawing_tiff(layout.width, HEIGHT, strokes)
+pub fn preview_tiff(segments: &[Segment], note: Option<&str>) -> Option<Vec<u8>> {
+    let (layout, marks) = marks(segments, note);
+    appkit::drawing_tiff(layout.width, HEIGHT, marks)
 }
 
-/// Measures and places the chips and the note; returns where they go and how they are
-/// drawn.
-fn strokes(chips: &[Chip], note: Option<&str>) -> (Layout, Vec<Stroke>) {
-    {
-        let mut measured = Vec::with_capacity(chips.len());
-        for chip in chips {
-            let style = text_style(chip.style);
-            measured.push((appkit::text_size(&chip.text, style).0, chip.style));
-        }
-        let note_width = note.map(|note| appkit::text_size(note, TextStyle::Note).0);
-        let layout = layout(&measured, note_width);
-        let mut strokes = Vec::with_capacity(chips.len() + 1);
-        for (chip, slot) in chips.iter().zip(&layout.slots) {
-            strokes.push(Stroke {
+/// Measures and places the segments and the note; returns where they go and how they
+/// are drawn.
+fn marks(segments: &[Segment], note: Option<&str>) -> (Layout, Vec<Mark>) {
+    let mut extents = Vec::with_capacity(segments.len());
+    for segment in segments {
+        extents.push(match segment {
+            Segment::Chip(chip) => {
+                let width = appkit::text_size(&chip.text, text_style(chip.style)).0;
+                Extent::Chip(width, chip.style)
+            }
+            Segment::Separator => Extent::Separator,
+        });
+    }
+    let note_width = note.map(|note| appkit::text_size(note, TextStyle::Note).0);
+    let layout = layout(&extents, note_width);
+    let mut marks = Vec::with_capacity(segments.len() + 1);
+    for (segment, slot) in segments.iter().zip(&layout.slots) {
+        marks.push(match segment {
+            Segment::Chip(chip) => Mark::Text(Stroke {
                 text: chip.text.clone(),
                 style: text_style(chip.style),
                 x: slot.x,
                 width: slot.width,
-            });
-        }
-        if let (Some(note), Some(x), Some(width)) = (note, layout.note_x, note_width) {
-            strokes.push(Stroke {
-                text: note.to_owned(),
-                style: TextStyle::Note,
-                x,
-                width,
-            });
-        }
-        (layout, strokes)
+            }),
+            Segment::Separator => Mark::Rule {
+                x: slot.x,
+                width: slot.width,
+            },
+        });
     }
+    if let (Some(note), Some(x), Some(width)) = (note, layout.note_x, note_width) {
+        marks.push(Mark::Text(Stroke {
+            text: note.to_owned(),
+            style: TextStyle::Note,
+            x,
+            width,
+        }));
+    }
+    (layout, marks)
 }
 
 const fn text_style(style: ChipStyle) -> TextStyle {
     match style {
         ChipStyle::Filled => TextStyle::CutOut,
+        ChipStyle::Outlined => TextStyle::Outlined,
         ChipStyle::Plain => TextStyle::Dimmed,
     }
 }
@@ -235,7 +284,13 @@ mod tests {
 
     #[test]
     fn chips_follow_each_other_with_a_gap() {
-        let layout = layout(&[(8.0, ChipStyle::Plain), (10.0, ChipStyle::Filled)], None);
+        let layout = layout(
+            &[
+                Extent::Chip(8.0, ChipStyle::Plain),
+                Extent::Chip(10.0, ChipStyle::Filled),
+            ],
+            None,
+        );
         assert_eq!(
             layout.slots,
             vec![
@@ -255,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_filled_chip_keeps_a_minimum_width() {
-        let layout = layout(&[(4.0, ChipStyle::Filled)], None);
+        let layout = layout(&[Extent::Chip(4.0, ChipStyle::Filled)], None);
         assert_eq!(
             layout.slots,
             vec![Slot {
@@ -266,8 +321,53 @@ mod tests {
     }
 
     #[test]
+    fn an_outlined_chip_takes_the_room_of_a_filled_one() {
+        for width in [4.0, 10.0, 31.5] {
+            assert_eq!(
+                layout(&[Extent::Chip(width, ChipStyle::Outlined)], None),
+                layout(&[Extent::Chip(width, ChipStyle::Filled)], None)
+            );
+        }
+    }
+
+    #[test]
+    fn a_separator_is_a_thin_slot_with_a_wider_gap_on_each_side() {
+        let layout = layout(
+            &[
+                Extent::Chip(10.0, ChipStyle::Filled),
+                Extent::Separator,
+                Extent::Chip(4.0, ChipStyle::Outlined),
+                Extent::Chip(8.0, ChipStyle::Plain),
+            ],
+            None,
+        );
+        assert_eq!(
+            layout.slots,
+            vec![
+                Slot {
+                    x: 0.0,
+                    width: 20.0
+                },
+                Slot {
+                    x: 24.0,
+                    width: 1.0
+                },
+                Slot {
+                    x: 29.0,
+                    width: 18.0
+                },
+                Slot {
+                    x: 50.0,
+                    width: 12.0
+                }
+            ]
+        );
+        assert!((layout.width - 62.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
     fn the_note_follows_the_chips_after_a_wider_gap() {
-        let layout = layout(&[(8.0, ChipStyle::Filled)], Some(30.5));
+        let layout = layout(&[Extent::Chip(8.0, ChipStyle::Filled)], Some(30.5));
         assert_eq!(layout.note_x, Some(24.0));
         assert!((layout.width - 55.0).abs() < f64::EPSILON);
     }

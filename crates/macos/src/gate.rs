@@ -40,6 +40,7 @@ impl Gate {
     /// While holding:
     /// - `WindowAppeared`, `WindowGone`, and `FrameObserved` are dropped: the registry
     ///   has the change and the sweep is taken from the registry.
+    /// - `PointerReleased` is dropped: it ends a drag the daemon saw no frame of.
     /// - `NativeStateChanged` and `WindowFocused` wait, since the daemon ignores them
     ///   for windows it does not know yet.
     /// - `Sweep` opens the gate: it goes out followed by what waited, without the
@@ -50,9 +51,10 @@ impl Gate {
             return vec![input];
         };
         match input {
-            Input::WindowAppeared(_) | Input::WindowGone(_) | Input::FrameObserved { .. } => {
-                Vec::new()
-            }
+            Input::WindowAppeared(_)
+            | Input::WindowGone(_)
+            | Input::FrameObserved { .. }
+            | Input::PointerReleased => Vec::new(),
             Input::NativeStateChanged { .. } | Input::WindowFocused(_) => {
                 waiting.push(input);
                 Vec::new()
@@ -62,7 +64,7 @@ impl Gate {
                 out.insert(0, Input::Sweep(windows));
                 out
             }
-            Input::ScreenChanged(_)
+            Input::MonitorsChanged(_)
             | Input::LockChanged(_)
             | Input::Command(_)
             | Input::ConfigLoaded(_) => vec![input],
@@ -80,7 +82,8 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::FrameObserved { .. }
-            | Input::ScreenChanged(_)
+            | Input::PointerReleased
+            | Input::MonitorsChanged(_)
             | Input::Sweep(_)
             | Input::LockChanged(_)
             | Input::Command(_)
@@ -95,7 +98,7 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
 
 #[cfg(test)]
 mod tests {
-    use micwm_core::{LockState, NativeState, Pid, Rect, WindowKind};
+    use micwm_core::{LockState, MonitorInfo, NativeState, Pid, Rect, WindowKind};
 
     use super::*;
 
@@ -133,6 +136,7 @@ mod tests {
             Input::WindowFocused(WindowId(1)),
             minimized(1),
             moved(1),
+            Input::PointerReleased,
             Input::Sweep(vec![window(1)]),
         ] {
             assert_eq!(gate.admit(input.clone()), vec![input]);
@@ -146,6 +150,7 @@ mod tests {
         assert!(gate.admit(Input::WindowAppeared(window(1))).is_empty());
         assert!(gate.admit(Input::WindowAppeared(window(2))).is_empty());
         assert!(gate.admit(moved(1)).is_empty());
+        assert!(gate.admit(Input::PointerReleased).is_empty());
         assert!(gate.admit(Input::WindowGone(WindowId(2))).is_empty());
         let sweep = Input::Sweep(vec![window(1)]);
         assert_eq!(gate.admit(sweep.clone()), vec![sweep]);
@@ -186,12 +191,13 @@ mod tests {
     }
 
     #[test]
-    fn screen_and_lock_changes_pass_a_holding_gate() {
+    fn monitor_and_lock_changes_pass_a_holding_gate() {
         let mut gate = Gate::default();
         gate.hold();
-        let screen = Input::ScreenChanged(Rect::new(0, 0, 100, 100));
+        let monitors =
+            Input::MonitorsChanged(vec![MonitorInfo::primary(Rect::new(0, 0, 100, 100))]);
         let lock = Input::LockChanged(LockState::Locked);
-        assert_eq!(gate.admit(screen.clone()), vec![screen]);
+        assert_eq!(gate.admit(monitors.clone()), vec![monitors]);
         assert_eq!(gate.admit(lock.clone()), vec![lock]);
     }
 

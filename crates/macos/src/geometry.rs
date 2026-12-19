@@ -63,6 +63,19 @@ pub fn cocoa_to_ax(rect: FloatRect, primary_height: f64) -> Rect {
     })
 }
 
+/// Converts a rectangle from Accessibility space to `NSScreen` space, for a window on
+/// any screen: both spaces are global and differ only in where y starts and which way
+/// it grows.
+///
+/// `primary_height` is as in [`cocoa_to_ax`].
+#[must_use]
+pub fn ax_to_cocoa(rect: FloatRect, primary_height: f64) -> FloatRect {
+    FloatRect {
+        y: primary_height - (rect.y + rect.h),
+        ..rect
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -93,6 +106,17 @@ mod tests {
         assert_eq!(
             cocoa_to_ax(frame, 982.0),
             Rect::new(-200, -1080, 1920, 1080)
+        );
+    }
+
+    #[test]
+    fn a_screen_left_of_and_above_the_primary_one_has_negative_coordinates() {
+        // Primary 1440x900. A 1920x1080 screen to its left, bottoms aligned: in
+        // NSScreen space it starts at (-1920, 0).
+        let frame = rect(-1920.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(
+            cocoa_to_ax(frame, 900.0),
+            Rect::new(-1920, -180, 1920, 1080)
         );
     }
 
@@ -138,6 +162,17 @@ mod tests {
                 f64::from(primary),
             );
             prop_assert_eq!(back, Rect::new(x, y, w, h));
+        }
+
+        #[test]
+        fn a_rect_taken_to_cocoa_comes_back(
+            x in -5000i32..5000, y in -5000i32..5000,
+            w in 0i32..5000, h in 0i32..5000, primary in 1i32..3000,
+        ) {
+            let ax = rect(f64::from(x), f64::from(y), f64::from(w), f64::from(h));
+            let cocoa = ax_to_cocoa(ax, f64::from(primary));
+            prop_assert_eq!((cocoa.x, cocoa.w, cocoa.h), (ax.x, ax.w, ax.h));
+            prop_assert_eq!(cocoa_to_ax(cocoa, f64::from(primary)), Rect::new(x, y, w, h));
         }
 
         #[test]

@@ -22,7 +22,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSAttributedStringKey, NSDictionary, NSDistributedNotificationCenter, NSNotification,
-    NSNotificationCenter, NSNotificationName, NSObject, NSPoint, NSRect, NSSize, NSString,
+    NSNotificationCenter, NSNotificationName, NSNumber, NSObject, NSPoint, NSRect, NSSize,
+    NSString, ns_string,
 };
 
 use crate::apps::{ActivationPolicy, AppInfo};
@@ -96,23 +97,50 @@ pub fn activate(pid: i32) -> bool {
     app.activateWithOptions(NSApplicationActivationOptions::empty())
 }
 
-/// The frame and the visible frame (without menu bar and Dock) of the primary screen,
-/// both in `NSScreen` coordinates. The primary screen is the one whose bottom-left
-/// corner is the `NSScreen` origin and whose top-left corner is the Accessibility
-/// origin.
+/// One `NSScreen`, in `NSScreen` coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenInfo {
+    /// The `CGDirectDisplayID`.
+    pub display: u32,
+    /// `localizedName`.
+    pub name: String,
+    /// `frame`.
+    pub frame: FloatRect,
+    /// `visibleFrame`: without menu bar and Dock.
+    pub visible: FloatRect,
+    /// `backingScaleFactor`: pixels per point.
+    pub scale: f64,
+}
+
+/// Every screen. The first is the primary one: its bottom-left corner is the
+/// `NSScreen` origin and its top-left corner the Accessibility origin. A screen
+/// without a display number is skipped.
 #[must_use]
-pub fn primary_screen(mtm: MainThreadMarker) -> Option<(FloatRect, FloatRect)> {
-    let screens = NSScreen::screens(mtm);
-    let screen = screens.firstObject()?;
-    let frame = screen.frame();
-    let visible = screen.visibleFrame();
-    let convert = |rect: objc2_foundation::NSRect| FloatRect {
+pub fn screens(mtm: MainThreadMarker) -> Vec<ScreenInfo> {
+    let convert = |rect: NSRect| FloatRect {
         x: rect.origin.x,
         y: rect.origin.y,
         w: rect.size.width,
         h: rect.size.height,
     };
-    Some((convert(frame), convert(visible)))
+    let mut found = Vec::new();
+    for screen in NSScreen::screens(mtm).to_vec() {
+        let description = screen.deviceDescription();
+        let Some(number) = description.objectForKey(ns_string!("NSScreenNumber")) else {
+            continue;
+        };
+        let Ok(number) = number.downcast::<NSNumber>() else {
+            continue;
+        };
+        found.push(ScreenInfo {
+            display: number.unsignedIntValue(),
+            name: screen.localizedName().to_string(),
+            frame: convert(screen.frame()),
+            visible: convert(screen.visibleFrame()),
+            scale: screen.backingScaleFactor(),
+        });
+    }
+    found
 }
 
 /// Which notification center a notification comes from.
@@ -236,7 +264,8 @@ pub fn observe(
     Observation { center, token }
 }
 
-/// A global monitor for mouse clicks in other apps. Dropping it removes the monitor.
+/// A global monitor for releases of the left mouse button in other apps: the end of a
+/// click or of a drag. Dropping it removes the monitor.
 pub struct ClickMonitor(Retained<AnyObject>);
 
 impl Drop for ClickMonitor {
@@ -296,6 +325,8 @@ pub fn stop_app(mtm: MainThreadMarker) {
 pub enum TextStyle {
     /// Cut out of a filled rounded rectangle that spans the stroke.
     CutOut,
+    /// Inside the outline of a rounded rectangle that spans the stroke.
+    Outlined,
     /// Dimmed text, centered in the stroke.
     Dimmed,
     /// Smaller dimmed text.
@@ -311,10 +342,25 @@ pub struct Stroke {
     pub width: f64,
 }
 
-/// The opacity of everything that is not the cut-out chip.
+/// One thing in a [`StatusItem`] drawing.
+#[derive(Debug, Clone)]
+pub enum Mark {
+    /// A piece of text.
+    Text(Stroke),
+    /// A faint vertical line, `width` thick, whose left edge is at `x`.
+    Rule { x: f64, width: f64 },
+}
+
+/// The opacity of everything that is not a chip with a shape.
 const DIMMED_ALPHA: f64 = 0.6;
-/// The corner radius of the filled chip.
+/// The opacity of a rule.
+const RULE_ALPHA: f64 = 0.3;
+/// How far a rule stays from the top and the bottom of the drawing.
+const RULE_INSET: f64 = 2.0;
+/// The corner radius of the filled and the outlined chip.
 const CORNER_RADIUS: f64 = 4.0;
+/// The thickness of the outline of the outlined chip.
+const OUTLINE_WIDTH: f64 = 1.0;
 
 type TextAttributes = NSDictionary<NSAttributedStringKey, AnyObject>;
 
@@ -324,7 +370,7 @@ fn attributes(style: TextStyle) -> Retained<TextAttributes> {
     // SAFETY: both are immutable AppKit constants.
     let (medium, regular) = unsafe { (NSFontWeightMedium, NSFontWeightRegular) };
     let (font, alpha) = match style {
-        TextStyle::CutOut => (
+        TextStyle::CutOut | TextStyle::Outlined => (
             NSFont::monospacedDigitSystemFontOfSize_weight(12.0, medium),
             1.0,
         ),
@@ -351,16 +397,31 @@ pub fn text_size(text: &str, style: TextStyle) -> (f64, f64) {
     (size.width, size.height)
 }
 
-fn draw(stroke: &Stroke, height: f64) {
-    let attributes = attributes(stroke.style);
-    let text = NSString::from_str(&stroke.text);
-    // SAFETY: as in `text_size`.
-    let size = unsafe { text.sizeWithAttributes(Some(&attributes)) };
-    let origin = NSPoint {
-        x: stroke.x + (stroke.width - size.width) / 2.0,
-        y: (height - size.height) / 2.0,
-    };
-    let context = match stroke.style {
+fn draw(mark: &Mark, height: f64) {
+    match mark {
+        Mark::Text(stroke) => draw_text(stroke, height),
+        Mark::Rule { x, width } => draw_rule(*x, *width, height),
+    }
+}
+
+fn draw_rule(x: f64, width: f64, height: f64) {
+    let rect = NSRect::new(
+        NSPoint { x, y: RULE_INSET },
+        NSSize {
+            width,
+            height: (height - 2.0 * RULE_INSET).max(0.0),
+        },
+    );
+    NSColor::blackColor()
+        .colorWithAlphaComponent(RULE_ALPHA)
+        .set();
+    NSBezierPath::fillRect(rect);
+}
+
+/// Draws the shape behind a stroke. Returns the graphics context when the text must be
+/// cut out of the shape.
+fn draw_shape(stroke: &Stroke, height: f64) -> Option<Retained<NSGraphicsContext>> {
+    match stroke.style {
         TextStyle::CutOut => {
             let rect = NSRect::new(
                 NSPoint {
@@ -381,8 +442,42 @@ fn draw(stroke: &Stroke, height: f64) {
             .fill();
             NSGraphicsContext::currentContext()
         }
+        TextStyle::Outlined => {
+            // The line is centered on the path, so the path lies half a line inside
+            // the rectangle the filled chip covers.
+            let half = OUTLINE_WIDTH / 2.0;
+            let rect = NSRect::new(
+                NSPoint {
+                    x: stroke.x + half,
+                    y: half,
+                },
+                NSSize {
+                    width: (stroke.width - OUTLINE_WIDTH).max(0.0),
+                    height: (height - OUTLINE_WIDTH).max(0.0),
+                },
+            );
+            let radius = CORNER_RADIUS - half;
+            let path =
+                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius);
+            path.setLineWidth(OUTLINE_WIDTH);
+            NSColor::blackColor().set();
+            path.stroke();
+            None
+        }
         TextStyle::Dimmed | TextStyle::Note => None,
+    }
+}
+
+fn draw_text(stroke: &Stroke, height: f64) {
+    let attributes = attributes(stroke.style);
+    let text = NSString::from_str(&stroke.text);
+    // SAFETY: as in `text_size`.
+    let size = unsafe { text.sizeWithAttributes(Some(&attributes)) };
+    let origin = NSPoint {
+        x: stroke.x + (stroke.width - size.width) / 2.0,
+        y: (height - size.height) / 2.0,
     };
+    let context = draw_shape(stroke, height);
     if let Some(context) = &context {
         context.setCompositingOperation(NSCompositingOperation::DestinationOut);
     }
@@ -543,24 +638,24 @@ impl StatusItem {
         item
     }
 
-    /// Replaces the content with a drawing of the strokes. It is a template image, so
+    /// Replaces the content with a drawing of the marks. It is a template image, so
     /// the menu bar tints it for its light or dark appearance.
-    pub fn set_drawing(&self, width: f64, height: f64, strokes: Vec<Stroke>) {
+    pub fn set_drawing(&self, width: f64, height: f64, marks: Vec<Mark>) {
         let Some(button) = self.item.button(self.mtm) else {
             return;
         };
-        let image = drawing(width, height, strokes);
+        let image = drawing(width, height, marks);
         image.setTemplate(true);
         button.setTitle(&NSString::new());
         button.setImage(Some(&image));
     }
 }
 
-/// An image that draws the strokes whenever it is rendered.
-fn drawing(width: f64, height: f64, strokes: Vec<Stroke>) -> Retained<NSImage> {
+/// An image that draws the marks whenever it is rendered.
+fn drawing(width: f64, height: f64, marks: Vec<Mark>) -> Retained<NSImage> {
     let handler = RcBlock::new(move |_rect: NSRect| -> Bool {
-        for stroke in &strokes {
-            draw(stroke, height);
+        for mark in &marks {
+            draw(mark, height);
         }
         Bool::YES
     });
@@ -568,10 +663,10 @@ fn drawing(width: f64, height: f64, strokes: Vec<Stroke>) -> Retained<NSImage> {
     NSImage::imageWithSize_flipped_drawingHandler(size, false, &handler)
 }
 
-/// The strokes rendered to TIFF data, black on transparent, for looking at a drawing
+/// The marks rendered to TIFF data, black on transparent, for looking at a drawing
 /// without putting it in the menu bar.
-pub fn drawing_tiff(width: f64, height: f64, strokes: Vec<Stroke>) -> Option<Vec<u8>> {
-    let data = drawing(width, height, strokes).TIFFRepresentation()?;
+pub fn drawing_tiff(width: f64, height: f64, marks: Vec<Mark>) -> Option<Vec<u8>> {
+    let data = drawing(width, height, marks).TIFFRepresentation()?;
     Some(data.to_vec())
 }
 

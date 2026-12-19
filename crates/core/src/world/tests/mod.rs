@@ -1,8 +1,10 @@
 mod commands;
+mod floating;
 mod focus_loss;
 mod inputs;
 mod invariants;
 mod minimums;
+mod monitors;
 mod queries;
 mod races;
 mod snapshot;
@@ -12,6 +14,7 @@ use super::*;
 use crate::command::Command;
 use crate::config::Settings;
 use crate::layout::LayoutKind;
+use crate::monitor::{MonitorId, MonitorInfo};
 use crate::testing::info;
 
 const SCREEN: Rect = Rect::new(0, 0, 1000, 600);
@@ -32,7 +35,50 @@ fn config() -> Config {
 }
 
 fn world() -> World {
-    World::new(config(), SCREEN)
+    World::new(config(), MonitorInfo::primary(SCREEN))
+}
+
+/// The usable area of the focused monitor.
+fn usable_of(world: &World) -> Rect {
+    world.focused_monitor().info.usable
+}
+
+/// The workspace on the focused monitor.
+fn current(world: &World) -> WorkspaceId {
+    world.focused_monitor().visible
+}
+
+/// What the platform reported for every connected monitor.
+fn infos(world: &World) -> Vec<MonitorInfo> {
+    world.monitors().iter().map(|m| m.info.clone()).collect()
+}
+
+/// The frame of monitor [`a`].
+const A: Rect = Rect::new(0, 0, 1000, 600);
+/// The frame of monitor [`b`], to the right of A.
+const B: Rect = Rect::new(1000, 0, 800, 600);
+
+/// A monitor whose usable area is its frame.
+fn mon(id: &str, frame: Rect, primary: bool) -> MonitorInfo {
+    MonitorInfo {
+        id: MonitorId(id.to_owned()),
+        name: id.to_owned(),
+        frame,
+        usable: frame,
+        primary,
+    }
+}
+
+fn a() -> MonitorInfo {
+    mon("a", A, true)
+}
+
+fn b() -> MonitorInfo {
+    mon("b", B, false)
+}
+
+fn monitors_changed(list: Vec<MonitorInfo>) -> Input {
+    Input::MonitorsChanged(list)
 }
 
 /// A world with tiled windows 1..=count, each inserted next to the previous one.

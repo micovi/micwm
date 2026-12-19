@@ -17,7 +17,7 @@
 //! let waker = main_loop.waker(); // clone it into other threads
 //! let (tx, rx) = mpsc::channel();
 //! let mut backend = Backend::start(tx, waker.clone())?;
-//! let screen = backend.screen()?;
+//! let monitors = backend.monitors()?;
 //! let hotkeys = Hotkeys::new(|id| { /* look up the binding, apply the command */ })?;
 //! main_loop.run(move || {
 //!     let _keep = &hotkeys;
@@ -50,7 +50,8 @@
 //! | A window was minimized, restored, or entered or left native fullscreen | `NativeStateChanged` |
 //! | A window stopped or started being shown: a background tab, another Space, a hidden app | `NativeStateChanged` with `Minimized` or `Normal` |
 //! | A window moved or changed size, and after every frame write | `FrameObserved` |
-//! | Screens, the Dock, or the menu bar changed | `ScreenChanged` |
+//! | The left mouse button was released in another app, after the frame of the frontmost app's focused window | `PointerReleased` |
+//! | Screens, the Dock, or the menu bar changed | `MonitorsChanged` with every screen |
 //! | The screen was locked or unlocked | `LockChanged` |
 //!
 //! Until the first sweep after the Accessibility permission is there (at start, or
@@ -110,7 +111,7 @@ pub use crate::error::{Error, HotkeyError, RejectedChord};
 pub use crate::failures::{AxCall, FailureRecord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
 pub use crate::main_loop::{MainLoop, Waker};
-pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem};
+pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem, Segment};
 pub use crate::reopen::ReopenWatch;
 pub use crate::shared::Stats;
 pub use crate::shortcuts::ShortcutsOverlay;

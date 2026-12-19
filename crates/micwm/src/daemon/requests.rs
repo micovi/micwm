@@ -86,8 +86,9 @@ impl<P: Desktop> Daemon<P> {
                 .world
                 .workspaces()
                 .iter()
-                .map(convert::workspace)
+                .map(|view| convert::workspace(&self.world, view))
                 .collect(),
+            monitors: convert::monitors(&self.world),
         }
     }
 
@@ -113,7 +114,7 @@ impl<P: Desktop> Daemon<P> {
             }
             ObjectId::Workspace(id) => {
                 let view = self.world.workspace_by_id(id).ok_or_else(gone)?;
-                Ok(Reply::Workspace(convert::workspace(&view)))
+                Ok(Reply::Workspace(convert::workspace(&self.world, &view)))
             }
         }
     }
@@ -131,11 +132,11 @@ impl<P: Desktop> Daemon<P> {
         Ok(Reply::Window(convert::window(&view)))
     }
 
-    /// Reads the screen again and reconciles the model with the windows that exist.
+    /// Reads the monitors again and reconciles the model with the windows that exist.
     /// With a platform that lists windows in the background the answer goes out before
     /// the list is in; the model follows within the platform's sweep deadline.
     fn sync(&mut self) -> Answer {
-        self.reread_screen();
+        self.reread_monitors();
         self.sweep(SweepReason::Sync)
             .map_err(|error| convert::platform_error(&error))?;
         Ok(Reply::Done)

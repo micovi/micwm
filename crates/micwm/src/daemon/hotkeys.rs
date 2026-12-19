@@ -142,7 +142,7 @@ impl HotkeyTable {
 
 #[cfg(test)]
 mod tests {
-    use micwm_core::Input;
+    use micwm_core::{Input, MonitorInfo};
 
     use super::*;
     use crate::testing::{FakeHotkeys, SCREEN, config};
@@ -154,7 +154,7 @@ mod tests {
                 ("default", "alt-r", "mode resize"),
                 ("resize", "h", "resize left 5"),
             ]),
-            SCREEN,
+            MonitorInfo::primary(SCREEN),
         )
     }
 
@@ -195,7 +195,7 @@ mod tests {
                 ("default", "alt-r", "mode resize"),
                 ("resize", "escape", "mode default"),
             ]),
-            SCREEN,
+            MonitorInfo::primary(SCREEN),
         );
         table.set_dismiss(true);
         table.sync(&world);
@@ -238,7 +238,7 @@ mod tests {
         let sink = FakeHotkeys::default();
         sink.fail_with("carbon said no");
         let mut table = HotkeyTable::new(Box::new(sink.clone()));
-        let world = World::new(micwm_core::Config::default(), SCREEN);
+        let world = World::new(micwm_core::Config::default(), MonitorInfo::primary(SCREEN));
         table.sync(&world);
         assert_eq!(sink.sets(), vec![vec![]]);
         assert_eq!(table.error(), Some("carbon said no"));
