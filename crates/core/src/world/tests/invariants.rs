@@ -88,6 +88,21 @@ fn check_monitors(world: &World) -> Result<(), String> {
             return Err(format!("{} is shown twice", monitor.visible));
         }
     }
+    for gone in world.last_visible.keys() {
+        if world.connected(gone).is_some() {
+            return Err(format!("{gone} is connected and remembered as gone"));
+        }
+    }
+    if let Some(previous) = world.previous {
+        if !world.workspaces.contains_key(&previous) {
+            return Err(format!("the previous workspace {previous} is unknown"));
+        }
+        if previous == world.current() {
+            return Err(format!(
+                "the previous workspace {previous} is the current one"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -265,6 +280,13 @@ pub(super) fn input() -> impl Strategy<Value = Input> {
     ]
 }
 
+fn without_focus(mut windows: Vec<WindowView>) -> Vec<WindowView> {
+    for window in &mut windows {
+        window.focused = false;
+    }
+    windows
+}
+
 type Snapshot = (Revision, Vec<WindowView>, Vec<WorkspaceView>);
 
 fn snapshot(world: &World) -> Snapshot {
@@ -361,6 +383,7 @@ proptest! {
         let after = (world.windows(), world.workspaces(), world.monitors().to_vec());
         prop_assert_eq!(before.1, after.1);
         prop_assert_eq!(before.2, after.2);
-        prop_assert_eq!(before.0.len(), after.0.len());
+        // The focus may be on the primary monitor now; everything else is as it was.
+        prop_assert_eq!(without_focus(before.0), without_focus(after.0));
     }
 }

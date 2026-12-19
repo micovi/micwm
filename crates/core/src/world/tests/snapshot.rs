@@ -336,6 +336,20 @@ fn a_moved_workspace_keeps_its_new_home_across_a_restart() {
 }
 
 /// The snapshot of a world as a file written before monitors were saved has it.
+#[test]
+fn a_restore_that_hides_the_focused_workspace_has_no_previous_one_to_go_back_to() {
+    let mut world = two();
+    run(&mut world, "workspace 2");
+    let snapshot = world.snapshot();
+    assert_eq!(snapshot.previous.as_deref(), Some("1"));
+    // B is not connected: workspace 2 waits hidden, and workspace 1 has the focus.
+    let mut back = World::new(config(), a());
+    back.restore(&snapshot, &present(&world)).unwrap();
+    assert_eq!(current(&back), WorkspaceId(1));
+    assert_eq!(run(&mut back, "workspace back"), vec![]);
+    assert_eq!(back.snapshot().previous, None);
+}
+
 fn without_monitors(world: &World) -> Snapshot {
     let mut json = serde_json::to_value(world.snapshot()).unwrap();
     assert!(json.as_object_mut().unwrap().remove("monitors").is_some());

@@ -65,14 +65,138 @@ fn a_monitor_listed_twice_counts_once() {
     assert_eq!(world.apply(monitors_changed(again)).unwrap(), vec![]);
 }
 
+fn workspace_changed(workspace: u32, name: &str) -> EventKind {
+    EventKind::WorkspaceChanged {
+        workspace: WorkspaceId(workspace),
+        name: name.to_owned(),
+    }
+}
+
+/// [`two`] with window 3 on B, which has the focus and the keyboard.
+fn focused_on_b() -> World {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    world.apply(Input::WindowFocused(id(3))).unwrap();
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    world
+}
+
 #[test]
 fn losing_the_focused_monitor_moves_the_focus_to_the_primary_one() {
-    let mut world = two();
-    run(&mut world, "workspace 2");
-    assert_eq!(world.focused_monitor().info.id.0, "b");
-    world.apply(monitors_changed(vec![a()])).unwrap();
+    let mut world = focused_on_b();
+    let effects = world.apply(monitors_changed(vec![a()])).unwrap();
     assert_eq!(world.focused_monitor().info.id.0, "a");
     assert_eq!(shown_on(&world, "a"), "1");
+    assert_eq!(world.focused_window(), Some(id(2)));
+    // The keyboard is in window 3, which is parked now: it must go to window 2.
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(
+        events(&effects),
+        vec![
+            workspace_changed(1, "1"),
+            focused(2, 1),
+            EventKind::MonitorsChanged
+        ]
+    );
+}
+
+#[test]
+fn the_workspace_of_a_lost_monitor_is_not_shown_by_a_late_focus_report() {
+    let mut world = focused_on_b();
+    world.apply(monitors_changed(vec![a()])).unwrap();
+    // A late or repeated report about window 3 does not show its workspace.
+    assert_eq!(world.apply(Input::WindowFocused(id(3))).unwrap(), vec![]);
+    assert_eq!(shown_on(&world, "a"), "1");
+    // The workspace that had the focus is the one to go back to.
+    run(&mut world, "workspace back");
+    assert_eq!(shown_on(&world, "a"), "2");
+}
+
+#[test]
+fn losing_the_focused_monitor_before_any_focus_report_still_drops_the_late_one() {
+    let mut world = two();
+    // No focus was reported yet. A, the primary monitor, goes.
+    world
+        .apply(monitors_changed(vec![mon("b", B, true)]))
+        .unwrap();
+    assert_eq!(shown_on(&world, "b"), "2");
+    // Window 2 had the model's focus: a report about it is old news.
+    assert_eq!(world.apply(Input::WindowFocused(id(2))).unwrap(), vec![]);
+    assert_eq!(shown_on(&world, "b"), "2");
+}
+
+#[test]
+fn the_focus_stays_on_the_primary_monitor_when_the_focused_one_returns() {
+    let mut world = focused_on_b();
+    world.apply(monitors_changed(vec![a()])).unwrap();
+    let effects = world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(world.focused_monitor().info.id.0, "a");
+    assert_eq!(world.focused_window(), Some(id(2)));
+    assert_eq!(focus_effect(&effects), None);
+    assert_eq!(events(&effects), vec![EventKind::MonitorsChanged]);
+    assert_eq!(shown_on(&world, "b"), "2");
+}
+
+#[test]
+fn the_focus_follows_its_workspace_to_a_returning_monitor() {
+    let mut world = focused_on_b();
+    world.apply(monitors_changed(vec![a()])).unwrap();
+    run(&mut world, "workspace 2");
+    assert_eq!(world.focused_window(), Some(id(3)));
+    let effects = world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    // Workspace 2 went home to B and took the focus along.
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(world.focused_window(), Some(id(3)));
+    assert_eq!(shown_on(&world, "a"), "1");
+    assert_eq!(set_frames(&effects), vec![(1, LEFT), (2, RIGHT), (3, B)]);
+    // The same workspace and the same window: nothing to tell.
+    assert_eq!(focus_effect(&effects), None);
+    assert_eq!(events(&effects), vec![EventKind::MonitorsChanged]);
+}
+
+#[test]
+fn a_monitor_change_never_leaves_the_previous_workspace_as_the_current_one() {
+    let mut world = focused_on_b();
+    run(&mut world, "workspace 1");
+    // Workspace 2 on B had the focus before. Now A, the primary monitor, goes.
+    let alone = mon("b", B, true);
+    let effects = world.apply(monitors_changed(vec![alone])).unwrap();
+    assert_eq!(shown_on(&world, "b"), "2");
+    assert_eq!(focus_effect(&effects), Some(3));
+    assert!(events(&effects).contains(&workspace_changed(2, "2")));
+    run(&mut world, "workspace back");
+    assert_eq!(shown_on(&world, "b"), "1");
+    assert_eq!(world.focused_window(), Some(id(2)));
+}
+
+#[test]
+fn a_guest_workspace_hidden_by_a_new_primary_monitor_hands_the_focus_on() {
+    let mut world = focused_on_b();
+    let c = mon("c", Rect::new(1800, 0, 800, 600), false);
+    world
+        .apply(monitors_changed(vec![a(), b(), c.clone()]))
+        .unwrap();
+    world
+        .apply(appear_at(4, Rect::new(1900, 100, 400, 300)))
+        .unwrap();
+    world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    // Workspace 3, at home on C, is a guest on A and has the focus.
+    run(&mut world, "workspace 3");
+    assert_eq!(world.focused_window(), Some(id(4)));
+    // B becomes the primary monitor and hosts workspace 3 from now on.
+    let effects = world
+        .apply(monitors_changed(vec![
+            mon("a", A, false),
+            mon("b", B, true),
+        ]))
+        .unwrap();
+    assert_eq!(shown_on(&world, "a"), "1");
+    assert_eq!(shown_on(&world, "b"), "2");
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(focus_effect(&effects), Some(3));
+    assert!(events(&effects).contains(&workspace_changed(2, "2")));
 }
 
 #[test]

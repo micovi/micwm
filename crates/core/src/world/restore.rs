@@ -125,6 +125,7 @@ impl World {
     ///   when it connects.
     /// - The monitor that shows the snapshot's focused workspace has the focus; when
     ///   that workspace is hidden, because its home is not connected, the primary one.
+    ///   The previous workspace is forgotten when it is the focused one then.
     ///
     /// Returns `SetFrame` for every window whose present frame is not the one it
     /// should have (parked windows included), then `Publish` for the new windows. No
@@ -245,6 +246,8 @@ impl World {
         if let Some(monitor) = self.monitors.get(index) {
             self.focused = monitor.info.id.clone();
         }
+        // The snapshot's focused workspace may be hidden now.
+        self.previous = self.previous.filter(|id| *id != self.current());
     }
 
     /// Puts restored windows that were in no list (minimized or fullscreen at the

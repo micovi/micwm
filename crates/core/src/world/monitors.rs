@@ -2,11 +2,11 @@
 //! name a monitor.
 
 use super::workspace::Workspace;
-use super::{Monitor, Out, Request, World};
+use super::{Echo, Monitor, Out, Request, World};
 use crate::command::MonitorTarget;
 use crate::error::Error;
 use crate::event::EventKind;
-use crate::ids::WorkspaceId;
+use crate::ids::{WindowId, WorkspaceId};
 use crate::monitor::{MonitorId, MonitorInfo};
 
 impl World {
@@ -14,11 +14,17 @@ impl World {
     /// shows; one that is new shows what it showed when it was last connected, else a
     /// fallback. A monitor listed twice counts as listed first. An empty list, or the
     /// list already known, changes nothing.
+    ///
+    /// The focus stays with the focused workspace wherever that is shown now, which
+    /// takes it back to a monitor that returns. When the workspace is hidden now,
+    /// because its monitor is gone or the primary one changed, the primary monitor
+    /// has the focus.
     pub(super) fn monitors_changed(&mut self, list: Vec<MonitorInfo>, out: &mut Out) {
         let list = without_duplicates(list);
         if list.is_empty() || self.monitors.iter().map(|m| &m.info).eq(&list) {
             return;
         }
+        let before = (self.current(), self.focused_window());
         let mut wanted = Vec::new();
         for info in &list {
             let kept = self.monitors.iter().find(|m| m.info.id == info.id);
@@ -41,14 +47,40 @@ impl World {
                 visible: placeholder,
             })
             .collect();
-        if !self.monitors.iter().any(|m| m.info.id == self.focused) {
-            let primary = crate::monitor::primary(&self.monitors);
-            if let Some(monitor) = self.monitors.get(primary) {
-                self.focused = monitor.info.id.clone();
-            }
-        }
         self.assign_visible(&wanted, out);
+        self.refocus(before, out);
         out.publish(EventKind::MonitorsChanged);
+    }
+
+    /// Gives the focus to the monitor that shows the workspace that had it `before`
+    /// the monitors changed, else to the primary one. When that changes the focused
+    /// workspace or window, the platform is asked to focus the new one, as after a
+    /// switch by command.
+    fn refocus(&mut self, before: (WorkspaceId, Option<WindowId>), out: &mut Out) {
+        let follows = self.monitors.iter().position(|m| m.visible == before.0);
+        let index = follows.unwrap_or_else(|| crate::monitor::primary(&self.monitors));
+        if let Some(monitor) = self.monitors.get(index) {
+            self.focused = monitor.info.id.clone();
+        }
+        let current = self.current();
+        if (current, self.focused_window()) == before {
+            return;
+        }
+        // The window that had the focus may be parked now: a later report about it is
+        // old news.
+        self.native_focus = self.native_focus.or(before.1);
+        if current != before.0 {
+            self.previous = Some(before.0);
+            if self.echo == Echo::Emptied {
+                self.echo = Echo::Nothing;
+            }
+            let name = self.workspace(current).map(|ws| ws.name.clone());
+            out.publish(EventKind::WorkspaceChanged {
+                workspace: current,
+                name: name.unwrap_or_default(),
+            });
+        }
+        self.focus_moved(current, Request::Ours, out);
     }
 
     /// Gives every monitor a workspace to show: the wanted one when it exists and is
