@@ -8,6 +8,7 @@ use mlua::Lua;
 use mlua::debug::Debug;
 
 use crate::error::{ConfigError, ErrorKind};
+use crate::locked::{Loaded, Locked};
 
 /// The config under construction.
 #[derive(Default)]
@@ -20,6 +21,8 @@ pub(crate) struct Builder {
     pub(crate) binding_lines: BTreeMap<(String, KeyChord), Option<u32>>,
     /// The mode named by every `mode <name>` command, with the line of its binding.
     pub(crate) mode_targets: Vec<(String, Option<u32>)>,
+    /// What the config set by itself so far.
+    pub(crate) locked: Locked,
 }
 
 /// Shared by the Lua functions of one load.
@@ -29,10 +32,15 @@ pub(crate) struct Context {
 }
 
 impl Context {
-    pub(crate) fn new(chunk: &str) -> Self {
+    /// A load that starts from `base`.
+    pub(crate) fn new(chunk: &str, base: Config) -> Self {
+        let builder = Builder {
+            config: base,
+            ..Builder::default()
+        };
         Self {
             chunk: chunk.to_owned(),
-            builder: RefCell::new(Builder::default()),
+            builder: RefCell::new(builder),
         }
     }
 
@@ -55,15 +63,18 @@ impl Context {
     }
 
     /// Ends the load: checks what can only be known at the end of the file and hands
-    /// out the config.
-    pub(crate) fn finish(&self) -> Result<Config, ConfigError> {
+    /// out the config with what the file locked.
+    pub(crate) fn finish(&self) -> Result<Loaded, ConfigError> {
         let builder = self.builder.take();
         for (mode, line) in builder.mode_targets {
             if !builder.config.has_mode(&mode) {
                 return Err(self.config_error(line, ErrorKind::UnknownMode(mode)));
             }
         }
-        Ok(builder.config)
+        Ok(Loaded {
+            config: builder.config,
+            locked: builder.locked,
+        })
     }
 }
 

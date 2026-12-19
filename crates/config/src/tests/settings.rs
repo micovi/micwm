@@ -1,6 +1,6 @@
 //! `settings.json`: its JSON form, saving, and its place under `init.lua`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -8,10 +8,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, process};
 
 use micwm_core::target::is_name;
-use micwm_core::{BorderColor, BorderStyle, LayoutKind, UpdateCheck};
+use micwm_core::{BorderColor, BorderStyle, LayoutKind, Rule, UpdateCheck};
 use proptest::prelude::*;
 
-use crate::{AppWorkspaces, SettingsError, SettingsErrorKind, SettingsFile};
+use crate::{
+    AppWorkspaces, Loaded, Locked, SettingKey, SettingsError, SettingsErrorKind, SettingsFile,
+    default_config, load_over, load_pair, settings_path,
+};
 
 fn parse(text: &str) -> Result<SettingsFile, SettingsErrorKind> {
     SettingsFile::from_json(text)
@@ -337,4 +340,154 @@ proptest! {
         file.save(&path).unwrap();
         prop_assert_eq!(SettingsFile::load(&path), Ok(file));
     }
+}
+
+fn assigned() -> SettingsFile {
+    SettingsFile {
+        gaps: Some(20),
+        default_layout: Some(LayoutKind::Niri),
+        update_check: Some(UpdateCheck::Manual),
+        border: Some(BorderStyle::default()),
+        app_workspaces: AppWorkspaces {
+            enabled: true,
+            apps: BTreeMap::from([("com.spotify.client".to_owned(), "9".to_owned())]),
+        },
+    }
+}
+
+fn over(file: &SettingsFile, lua: &str) -> Loaded {
+    load_over(
+        file,
+        &format!("local m = require('micwm')\n{lua}"),
+        "test.lua",
+    )
+    .unwrap()
+}
+
+fn rule(app: &str, workspace: &str) -> Rule {
+    Rule {
+        app: app.to_owned(),
+        float: None,
+        workspace: Some(workspace.to_owned()),
+    }
+}
+
+#[test]
+fn the_file_replaces_the_defaults_and_locks_nothing() {
+    let loaded = over(&assigned(), "");
+    assert_eq!(loaded.config.settings.gaps, 20);
+    assert_eq!(loaded.config.settings.default_layout, LayoutKind::Niri);
+    assert_eq!(loaded.config.settings.update_check, UpdateCheck::Manual);
+    assert_eq!(loaded.config.settings.border, Some(BorderStyle::default()));
+    assert_eq!(loaded.config.rules, vec![rule("com.spotify.client", "9")]);
+    assert_eq!(loaded.locked, Locked::default());
+}
+
+#[test]
+fn init_lua_wins_and_locks_what_it_sets() {
+    let lua = "m.set { gaps = 2, border = false }\n\
+               m.rule { app = 'com.Spotify.client', workspace = 'media' }\n\
+               m.rule { app = 'com.apple.finder', float = true }";
+    let loaded = over(&assigned(), lua);
+    assert_eq!(loaded.config.settings.gaps, 2);
+    assert_eq!(loaded.config.settings.border, None);
+    assert_eq!(loaded.config.settings.default_layout, LayoutKind::Niri);
+    // Later rules win, so the rule of init.lua decides.
+    assert_eq!(loaded.config.rules[0], rule("com.spotify.client", "9"));
+    assert_eq!(loaded.config.rules[1], rule("com.Spotify.client", "media"));
+    assert_eq!(
+        loaded.locked,
+        Locked {
+            settings: BTreeSet::from([SettingKey::Gaps, SettingKey::Border]),
+            apps: BTreeSet::from(["com.spotify.client".to_owned()]),
+        }
+    );
+}
+
+#[test]
+fn every_set_field_has_its_key() {
+    let lua = "m.set { gaps = 1, default_layout = 'bsp', update_check = 'daily', border = true }";
+    let keys = [
+        SettingKey::Gaps,
+        SettingKey::DefaultLayout,
+        SettingKey::UpdateCheck,
+        SettingKey::Border,
+    ];
+    assert_eq!(
+        over(&SettingsFile::default(), lua).locked.settings,
+        BTreeSet::from(keys)
+    );
+}
+
+#[test]
+fn disabled_assignments_stay_in_the_file_and_make_no_rules() {
+    let mut file = assigned();
+    file.app_workspaces.enabled = false;
+    assert!(over(&file, "").config.rules.is_empty());
+    assert_eq!(file.app_workspaces.apps.len(), 1);
+}
+
+#[test]
+fn the_pair_loads_without_init_lua() {
+    let dir = TempDir::new();
+    let init = dir.0.join("init.lua");
+    let settings = settings_path(&init);
+    assert_eq!(settings, dir.0.join("settings.json"));
+
+    // Neither file: the built-in defaults.
+    let loaded = load_pair(&init, &settings).unwrap();
+    assert_eq!(loaded.config, default_config());
+    assert_eq!(loaded.locked, Locked::default());
+
+    // Only settings.json: the built-in keys with the file's settings, nothing locked.
+    assigned().save(&settings).unwrap();
+    let loaded = load_pair(&init, &settings).unwrap();
+    assert_eq!(loaded.config.settings.gaps, 20);
+    assert_eq!(loaded.config.bindings, default_config().bindings);
+    assert_eq!(loaded.config.rules, vec![rule("com.spotify.client", "9")]);
+    assert_eq!(loaded.locked, Locked::default());
+}
+
+#[test]
+fn the_pair_loads_init_lua_over_the_file_or_alone() {
+    let dir = TempDir::new();
+    let init = dir.0.join("init.lua");
+    let settings = settings_path(&init);
+    assigned().save(&settings).unwrap();
+
+    // Both: init.lua over the file.
+    fs::write(&init, "require('micwm').set { gaps = 3 }\n").unwrap();
+    let loaded = load_pair(&init, &settings).unwrap();
+    assert_eq!(loaded.config.settings.gaps, 3);
+    assert_eq!(loaded.config.settings.default_layout, LayoutKind::Niri);
+    assert_eq!(loaded.locked.settings, BTreeSet::from([SettingKey::Gaps]));
+
+    // Only init.lua.
+    fs::remove_file(&settings).unwrap();
+    assert_eq!(load_pair(&init, &settings).unwrap().config.settings.gaps, 3);
+}
+
+#[test]
+fn the_pair_fails_on_a_broken_file_of_either_kind() {
+    let dir = TempDir::new();
+    let init = dir.0.join("init.lua");
+    let settings = settings_path(&init);
+    fs::write(&settings, "{").unwrap();
+    let message = load_pair(&init, &settings).unwrap_err().to_string();
+    assert!(
+        message.starts_with(&settings.display().to_string()),
+        "{message}"
+    );
+
+    fs::remove_file(&settings).unwrap();
+    fs::write(&init, "require('micwm').bind('alt-q', 'clsoe')\n").unwrap();
+    let message = load_pair(&init, &settings).unwrap_err().to_string();
+    assert!(
+        message.starts_with(&format!("{}:1: ", init.display())),
+        "{message}"
+    );
+
+    // A directory exists and cannot be read as a file.
+    let message = load_pair(&dir.0, &settings).unwrap_err().to_string();
+    assert!(message.contains("cannot read the file"), "{message}");
 }

@@ -11,6 +11,7 @@ use mlua::{Lua, MultiValue, Table, Value};
 
 use crate::context::{Context, caller_line};
 use crate::error::ErrorKind;
+use crate::locked::SettingKey;
 use crate::value::Reader;
 
 /// The name `require` accepts.
@@ -66,6 +67,7 @@ fn create(lua: &Lua, ctx: &Rc<Context>) -> mlua::Result<Table> {
 
 fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
     let mut settings = reader.ctx.builder.borrow().config.settings.clone();
+    let mut keys = Vec::new();
     for (field, value) in reader.fields(argument, "set", SET_FIELDS)? {
         let what = format!("`{field}` in `set`");
         if field == "gaps" {
@@ -73,8 +75,10 @@ fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
             let expected = "a whole number from 0 to 4294967295";
             settings.gaps = u32::try_from(number)
                 .map_err(|_| reader.invalid(&what, &number.to_string(), expected))?;
+            keys.push(SettingKey::Gaps);
         } else if field == "border" {
             settings.border = border(reader, &value)?;
+            keys.push(SettingKey::Border);
         } else if field == "update_check" {
             let text = reader.string(&value, &what)?;
             settings.update_check = match text.as_str() {
@@ -82,14 +86,18 @@ fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
                 "manual" => UpdateCheck::Manual,
                 other => return Err(reader.invalid(&what, other, "\"daily\" or \"manual\"")),
             };
+            keys.push(SettingKey::UpdateCheck);
         } else {
             let text = reader.string(&value, &what)?;
             settings.default_layout = text
                 .parse::<LayoutKind>()
                 .map_err(|_| reader.invalid(&what, &text, "\"bsp\" or \"niri\""))?;
+            keys.push(SettingKey::DefaultLayout);
         }
     }
-    reader.ctx.builder.borrow_mut().config.settings = settings;
+    let mut builder = reader.ctx.builder.borrow_mut();
+    builder.config.settings = settings;
+    builder.locked.settings.extend(keys);
     Ok(())
 }
 
@@ -236,6 +244,10 @@ fn rule(reader: &Reader, argument: &Value) -> mlua::Result<()> {
         float,
         workspace,
     };
-    reader.ctx.builder.borrow_mut().config.rules.push(rule);
+    let mut builder = reader.ctx.builder.borrow_mut();
+    if rule.workspace.is_some() {
+        builder.locked.apps.insert(rule.app.to_ascii_lowercase());
+    }
+    builder.config.rules.push(rule);
     Ok(())
 }

@@ -25,6 +25,13 @@
 //! | `mode(name, fn)` | Defines a mode. `bind` calls made while `fn` runs belong to it. |
 //! | `rule { app, float, workspace }` | Adds a per-app rule. `app` is the bundle ID and is required. |
 //!
+//! # `settings.json`
+//!
+//! [`load_pair`] reads a [`SettingsFile`] next to `init.lua` first. Its settings
+//! replace the built-in defaults and `m.set` replaces them in turn; its app
+//! assignments become rules that come before those of `m.rule`. [`Loaded::locked`]
+//! says what `init.lua` set, for a user interface that edits the file.
+//!
 //! # Validation
 //!
 //! Everything is checked while loading: keys with [`KeyChord`](micwm_core::KeyChord)
@@ -49,6 +56,7 @@
 mod context;
 mod convert;
 mod error;
+mod locked;
 mod module;
 mod sandbox;
 mod settings_file;
@@ -57,6 +65,7 @@ mod value;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -65,6 +74,7 @@ use mlua::chunk::ChunkMode;
 
 use crate::context::Context;
 pub use crate::error::{ConfigError, ErrorKind};
+pub use crate::locked::{Loaded, Locked, SettingKey};
 pub use crate::settings_file::{
     AppWorkspaces, SETTINGS_FILE_NAME, SETTINGS_VERSION, SettingsError, SettingsErrorKind,
     SettingsFile,
@@ -79,7 +89,7 @@ pub const INSTRUCTION_LIMIT: u64 = 50_000_000;
 /// How many mebibytes of memory a config may use.
 pub const MEMORY_LIMIT_MIB: usize = 64;
 
-/// Loads the config file at `path`.
+/// Loads the config file at `path`, without a `settings.json`.
 ///
 /// # Errors
 ///
@@ -89,14 +99,18 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let chunk_name = path.display().to_string();
     match fs::read_to_string(path) {
         Ok(source) => load_str(&source, &chunk_name),
-        Err(error) => Err(ConfigError {
-            chunk: chunk_name,
-            line: None,
-            kind: ErrorKind::Read {
-                kind: error.kind(),
-                message: error.to_string(),
-            },
-        }),
+        Err(error) => Err(read_error(chunk_name, &error)),
+    }
+}
+
+fn read_error(chunk: String, error: &io::Error) -> ConfigError {
+    ConfigError {
+        chunk,
+        line: None,
+        kind: ErrorKind::Read {
+            kind: error.kind(),
+            message: error.to_string(),
+        },
     }
 }
 
@@ -107,9 +121,65 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 /// A [`ConfigError`] for Lua syntax and runtime errors, for anything the `micwm`
 /// module rejects, and for a config that exceeds the instruction or memory limit.
 pub fn load_str(source: &str, chunk_name: &str) -> Result<Config, ConfigError> {
-    let ctx = Rc::new(Context::new(chunk_name));
+    load_over(&SettingsFile::default(), source, chunk_name).map(|loaded| loaded.config)
+}
+
+/// Evaluates `source` over the settings and rules of `file`: `m.set` replaces the
+/// file's settings, and the file's rules come before those of `m.rule`, which win.
+///
+/// # Errors
+///
+/// As [`load_str`].
+pub fn load_over(
+    file: &SettingsFile,
+    source: &str,
+    chunk_name: &str,
+) -> Result<Loaded, ConfigError> {
+    let ctx = Rc::new(Context::new(chunk_name, file.over(Config::default())));
     evaluate(source, &ctx).map_err(|error| convert::from_lua(chunk_name, &error))?;
     ctx.finish()
+}
+
+/// Why [`load_pair`] failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoadError {
+    /// `init.lua` has an error.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// `settings.json` has an error.
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+}
+
+/// Loads `settings.json` and `init.lua` together: the built-in defaults, then the
+/// settings file, then `init.lua`. Either file may be missing. Without `init.lua` the
+/// built-in keys are used and nothing is locked.
+///
+/// # Errors
+///
+/// [`LoadError::Settings`] for a settings file that exists and cannot be used,
+/// [`LoadError::Config`] for an `init.lua` that exists and cannot be used.
+pub fn load_pair(init_lua: &Path, settings: &Path) -> Result<Loaded, LoadError> {
+    let file = match SettingsFile::load(settings) {
+        Ok(file) => file,
+        Err(error) if error.is_not_found() => SettingsFile::default(),
+        Err(error) => return Err(error.into()),
+    };
+    let chunk_name = init_lua.display().to_string();
+    match fs::read_to_string(init_lua) {
+        Ok(source) => Ok(load_over(&file, &source, &chunk_name)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Loaded {
+            config: file.over(default_config()),
+            locked: Locked::default(),
+        }),
+        Err(error) => Err(read_error(chunk_name, &error).into()),
+    }
+}
+
+/// The `settings.json` that belongs to an `init.lua`: the file next to it.
+#[must_use]
+pub fn settings_path(init_lua: &Path) -> PathBuf {
+    init_lua.with_file_name(SETTINGS_FILE_NAME)
 }
 
 /// Runs `source` in a fresh Lua state, which is dropped before returning.
