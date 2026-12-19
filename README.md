@@ -190,6 +190,34 @@ else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
 `layout.json` next to the state file, whatever the state file is called.
 Two instances that both move windows would fight; do not run two real ones.
 
+### settings.json
+
+`~/.config/micwm/settings.json`, next to `init.lua`, holds settings as data. The
+settings window writes it; it can also be edited by hand, followed by `micwm reload`.
+
+```json
+{
+  "version": 1,
+  "gaps": 8,
+  "default_layout": "bsp",
+  "update_check": "daily",
+  "border": { "width": 3, "radius": 16, "color": "accent" },
+  "app_workspaces": {
+    "enabled": true,
+    "apps": { "com.spotify.client": "9" }
+  }
+}
+```
+
+- `version` is required. Every other key is optional and has the meaning and the
+  ranges of the same field of `m.set`. `"border": null` or no `border` means no border.
+- With `app_workspaces.enabled`, each app's new windows open on its workspace, like
+  `m.rule { app = ..., workspace = ... }`. With it off the list is kept and unused.
+- `init.lua` has the last word: a field given to `m.set` replaces the one of
+  `settings.json`, and an `m.rule` for an app wins over its entry in `apps`.
+- An unknown key, a wrong type or a value out of range is reported like an error in
+  `init.lua`, and the configuration in use stays.
+
 ### Focus border
 
 A ring around the focused window, off by default:
