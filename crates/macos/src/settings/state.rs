@@ -118,9 +118,11 @@ impl State {
         self.page.get()
     }
 
-    /// Shows another page.
+    /// Shows another page. The last failure goes from the banner: it was about a
+    /// control of the page that is left. Why `settings.json` cannot be read stays.
     pub fn show(&self, page: Page) {
         if self.page.replace(page) != page {
+            *self.error.borrow_mut() = None;
             self.ask(Refresh::Redraw);
         }
     }
@@ -330,6 +332,28 @@ mod tests {
         assert_eq!(state.page(), Page::Keys);
         state.redraw();
         assert_eq!(*asked.borrow(), vec![Refresh::Redraw, Refresh::Redraw]);
+    }
+
+    #[test]
+    fn showing_another_page_takes_the_last_failure_away() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.set_error(Some("launchctl failed".to_owned()));
+        state.show(Page::General);
+        assert!(state.banner().is_some(), "the page did not change");
+        state.show(Page::Workspaces);
+        assert_eq!(state.banner(), None);
+    }
+
+    #[test]
+    fn showing_another_page_keeps_the_file_error() {
+        let state = state(broken(), Err("read-only file system".to_owned()));
+        state.reset();
+        state.show(Page::Keys);
+        let banner = Banner {
+            message: "settings.json: line 3".to_owned(),
+            reset: true,
+        };
+        assert_eq!(state.banner(), Some(banner));
     }
 
     #[test]
