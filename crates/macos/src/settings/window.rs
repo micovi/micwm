@@ -113,8 +113,8 @@ impl Settings {
         // Keys go to the board of the Workspaces page while it is shown; every other
         // key is left to the window, as without a handler.
         let keyed = Rc::clone(&state);
-        root.on_key(move |code| {
-            keyed.page() == Page::Workspaces && pages::workspaces::key(&keyed, code)
+        root.on_key_press(move |press| {
+            keyed.page() == Page::Workspaces && pages::workspaces::key(&keyed, press)
         });
         let stage = Canvas::new(mtm, pages::frame());
         root.addSubview(&stage);

@@ -11,7 +11,7 @@ mod shell;
 mod timer;
 mod window;
 
-pub use self::canvas::{Canvas, Pointer, redraw, scroll_view};
+pub use self::canvas::{Canvas, KeyPress, Pointer, redraw, scroll_view};
 pub use self::paint::Painter;
 pub use self::scene::Scene;
 pub use self::shell::{copy, open_url, reveal};

@@ -14,7 +14,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::{Retained, Weak};
 
 use super::frame;
-use crate::ffi::onboarding::{self as native, Canvas, Pointer};
+use crate::ffi::onboarding::{self as native, Canvas, KeyPress, Pointer};
 use crate::ffi::settings::pick_app;
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::rect;
@@ -27,6 +27,8 @@ use crate::settings::{Change, Snapshot};
 
 /// The key codes of `1` to `9` on the top row, in that order.
 const DIGITS: [u16; 9] = [18, 19, 20, 21, 23, 22, 26, 28, 25];
+/// The key codes of `1` to `9` on the keypad, in that order.
+const KEYPAD: [u16; 9] = [83, 84, 85, 86, 87, 88, 89, 91, 92];
 /// The key codes of Delete and forward delete.
 const DELETES: [u16; 2] = [51, 117];
 /// The key code of Escape.
@@ -69,8 +71,12 @@ pub fn key_of(code: u16) -> Option<Key> {
     if DELETES.contains(&code) {
         return Some(Key::Delete);
     }
-    let index = DIGITS.iter().position(|digit| *digit == code)?;
-    u8::try_from(index + 1).ok().map(Key::Digit)
+    for row in [DIGITS, KEYPAD] {
+        if let Some(index) = row.iter().position(|digit| *digit == code) {
+            return u8::try_from(index + 1).ok().map(Key::Digit);
+        }
+    }
+    None
 }
 
 /// What the page lets the user do with these files.
@@ -318,10 +324,14 @@ fn add(view: &View) {
 }
 
 /// A key went down while the page is shown. Says whether the page used it: a key it
-/// has no use for, and every key while nothing is selected or held, is left to the
-/// window.
-pub fn key(state: &State, code: u16) -> bool {
-    let Some(key) = key_of(code) else {
+/// has no use for, a key pressed with Command, Control or Option (a shortcut, such as
+/// ⌘1), and every key while nothing is selected or held, is left to the window.
+/// Shift makes no difference.
+pub fn key(state: &State, press: KeyPress) -> bool {
+    if press.chord {
+        return false;
+    }
+    let Some(key) = key_of(press.code) else {
         return false;
     };
     match mode_of(&state.snapshot()) {
@@ -350,6 +360,11 @@ mod tests {
     use crate::settings::{Actions, Content, Locks, Telemetry, Values};
 
     const NOTES: &str = "com.apple.notes";
+
+    /// The key with this code, pressed without Command, Control or Option.
+    const fn alone(code: u16) -> KeyPress {
+        KeyPress { code, chord: false }
+    }
 
     fn snapshot(enabled: bool, error: Option<&str>) -> Snapshot {
         let mut assignments = BTreeMap::new();
@@ -438,9 +453,18 @@ mod tests {
     }
 
     #[test]
+    fn the_keypad_digits_are_keys_of_the_board_too() {
+        let codes = [83, 84, 85, 86, 87, 88, 89, 91, 92];
+        for (digit, code) in (1u8..).zip(codes) {
+            assert_eq!(key_of(code), Some(Key::Digit(digit)), "key code {code}");
+        }
+    }
+
+    #[test]
     fn other_keys_are_not() {
-        // W, 0 on the top row, Return, and a code no keyboard has.
-        for code in [13, 29, 36, u16::MAX] {
+        // W, 0 on the top row, Return, 0 and = on the keypad (the code between its 7
+        // and 8 is no key), and a code no keyboard has.
+        for code in [13, 29, 36, 82, 81, 90, u16::MAX] {
             assert_eq!(key_of(code), None, "key code {code}");
         }
     }
@@ -508,7 +532,7 @@ mod tests {
     fn a_digit_sends_the_selected_app_and_ends_the_selection() {
         let (state, log) = state(snapshot(true, None));
         *state.drag.borrow_mut() = selected(seated());
-        assert!(key(&state, 21));
+        assert!(key(&state, alone(21)));
         let sent = Change::Assign {
             app: NOTES.to_owned(),
             workspace: "4".to_owned(),
@@ -521,7 +545,7 @@ mod tests {
     fn delete_forgets_the_selected_app_of_a_card() {
         let (state, log) = state(snapshot(true, None));
         *state.drag.borrow_mut() = selected(seated());
-        assert!(key(&state, 51));
+        assert!(key(&state, alone(51)));
         let forgotten = Change::Unassign {
             app: NOTES.to_owned(),
         };
@@ -532,7 +556,7 @@ mod tests {
     fn escape_ends_a_drag_without_a_change() {
         let (state, log) = state(snapshot(true, None));
         *state.drag.borrow_mut() = dragging(seated());
-        assert!(key(&state, 53));
+        assert!(key(&state, alone(53)));
         assert_eq!(*state.drag.borrow(), Drag::Idle);
         assert!(log.borrow().is_empty());
     }
@@ -540,17 +564,31 @@ mod tests {
     #[test]
     fn keys_are_left_to_the_window_when_the_page_has_no_use_for_them() {
         let (idle, log) = state(snapshot(true, None));
-        assert!(!key(&idle, 21), "nothing is selected");
+        assert!(!key(&idle, alone(21)), "nothing is selected");
         *idle.drag.borrow_mut() = selected(seated());
-        assert!(!key(&idle, 13), "W is no key of the board");
+        assert!(!key(&idle, alone(13)), "W is no key of the board");
         assert_eq!(*idle.drag.borrow(), selected(seated()));
         assert!(log.borrow().is_empty());
         for start in [snapshot(false, None), snapshot(true, Some("bad"))] {
             let (state, log) = state(start);
             *state.drag.borrow_mut() = selected(seated());
-            assert!(!key(&state, 21));
+            assert!(!key(&state, alone(21)));
             assert!(log.borrow().is_empty());
         }
+    }
+
+    #[test]
+    fn a_key_pressed_with_command_control_or_option_is_left_to_the_window() {
+        let (state, log) = state(snapshot(true, None));
+        *state.drag.borrow_mut() = selected(seated());
+        for code in [21, 86, 51, 53] {
+            let shortcut = KeyPress { code, chord: true };
+            assert!(!key(&state, shortcut), "key code {code}");
+        }
+        assert_eq!(*state.drag.borrow(), selected(seated()));
+        assert!(log.borrow().is_empty());
+        assert!(key(&state, alone(86)), "the keypad's 4");
+        assert_eq!(log.borrow().len(), 1);
     }
 
     fn center(frame: Box2) -> (f64, f64) {

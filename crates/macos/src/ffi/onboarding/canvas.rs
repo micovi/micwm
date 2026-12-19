@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent,
-    NSScrollView, NSView,
+    NSEventModifierFlags, NSScrollView, NSView,
 };
 use objc2_foundation::{NSArray, NSRect};
 
@@ -16,7 +16,7 @@ use crate::onboarding::art::Box2;
 
 type DrawFn = Rc<dyn Fn(&Painter)>;
 type ClickFn = Rc<dyn Fn()>;
-type KeyFn = Rc<dyn Fn(u16) -> bool>;
+type KeyFn = Rc<dyn Fn(KeyPress) -> bool>;
 type PointerFn = Rc<dyn Fn(Pointer)>;
 
 /// The points one step of a mouse wheel scrolls; a trackpad reports points itself.
@@ -34,6 +34,16 @@ pub enum Pointer {
     Up((f64, f64)),
     /// A scroll by this many points down.
     Scrolled(f64),
+}
+
+/// A key going down on a canvas that takes the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyPress {
+    /// The key's code, whatever the keyboard layout.
+    pub code: u16,
+    /// Whether Command, Control or Option is held, which makes the press a shortcut
+    /// and not the key alone. Shift does not count.
+    pub chord: bool,
 }
 
 /// The instance variables of [`Canvas`].
@@ -157,7 +167,14 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let key = self.ivars().key.borrow().clone();
-            if key.is_some_and(|key| key(event.keyCode())) {
+            let chords = NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option;
+            let press = KeyPress {
+                code: event.keyCode(),
+                chord: event.modifierFlags().intersects(chords),
+            };
+            if key.is_some_and(|key| key(press)) {
                 return;
             }
             // SAFETY: as in `mouseDown:`.
@@ -228,9 +245,15 @@ impl Canvas {
         true
     }
 
-    /// Lets the canvas take the keyboard; `key` gets each key code and says whether it
-    /// handled it.
+    /// Lets the canvas take the keyboard; `key` gets each key code, whatever
+    /// modifiers are held, and says whether it handled it.
     pub fn on_key(&self, key: impl Fn(u16) -> bool + 'static) {
+        self.on_key_press(move |press| key(press.code));
+    }
+
+    /// Like [`Canvas::on_key`], for a handler that also wants to know whether the
+    /// press is a shortcut.
+    pub fn on_key_press(&self, key: impl Fn(KeyPress) -> bool + 'static) {
         *self.ivars().key.borrow_mut() = Some(Rc::new(key));
     }
 
