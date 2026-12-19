@@ -8,7 +8,7 @@ use std::{fs, io, process};
 
 use micwm_core::target::is_name;
 use micwm_core::{BorderColor, BorderStyle, Config, LayoutKind, Rule, UpdateCheck};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::module::border_color;
 
@@ -102,6 +102,20 @@ pub enum SettingsErrorKind {
         /// What is accepted, in words.
         expected: &'static str,
     },
+}
+
+/// The `version` of a file, read before anything else so that a file of another
+/// version is reported as such and not by the keys this version does not know.
+#[derive(Deserialize)]
+struct Versioned {
+    #[serde(deserialize_with = "version")]
+    version: u32,
+}
+
+/// Reads `version`, naming the key when its value is not a whole number.
+fn version<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    u32::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("`version`: {error}")))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,14 +286,15 @@ impl SettingsFile {
     ///
     /// [`SettingsErrorKind::Json`] for text that is not JSON, an unknown key, a missing
     /// `version`, a value of the wrong type, and an app listed twice;
-    /// [`SettingsErrorKind::Version`] for another version;
+    /// [`SettingsErrorKind::Version`] for another version, whatever else the file holds;
     /// [`SettingsErrorKind::Invalid`] for a value out of range.
     pub fn from_json(text: &str) -> Result<Self, SettingsErrorKind> {
-        let raw: Raw = serde_json::from_str(text)
-            .map_err(|error| SettingsErrorKind::Json(error.to_string()))?;
-        if raw.version != SETTINGS_VERSION {
-            return Err(SettingsErrorKind::Version(raw.version));
+        let json = |error: serde_json::Error| SettingsErrorKind::Json(error.to_string());
+        let Versioned { version } = serde_json::from_str(text).map_err(json)?;
+        if version != SETTINGS_VERSION {
+            return Err(SettingsErrorKind::Version(version));
         }
+        let raw: Raw = serde_json::from_str(text).map_err(json)?;
         let default_layout = match raw.default_layout {
             Some(text) => Some(
                 text.parse::<LayoutKind>()

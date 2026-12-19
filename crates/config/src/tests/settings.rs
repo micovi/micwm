@@ -81,6 +81,11 @@ fn each_mistake_is_an_error_that_names_it() {
         ("{", "EOF"),
         (r#"{ "gaps": 8 }"#, "version"),
         (r#"{ "version": 2 }"#, "version 2 is not supported"),
+        (
+            r#"{ "version": 2, "future": 1 }"#,
+            "version 2 is not supported",
+        ),
+        (r#"{ "version": "1" }"#, "`version`: invalid type"),
         (r#"{ "version": 1, "gap": 8 }"#, "unknown field `gap`"),
         (r#"{ "version": 1, "gaps": "8" }"#, "invalid type"),
         (r#"{ "version": 1, "gaps": -1 }"#, "invalid value"),
@@ -112,6 +117,11 @@ fn each_mistake_is_an_error_that_names_it() {
             r#"{ "version": 1, "border": { "colour": "accent" } }"#,
             "unknown field `colour`",
         ),
+        (
+            r#"{ "version": 1, "app_workspaces": { "on": true } }"#,
+            "unknown field `on`",
+        ),
+        (r#"{ "version": 1, "border": true }"#, "invalid type"),
         (
             r#"{ "version": 1, "app_workspaces": { "apps": { "": "1" } } }"#,
             "a bundle ID",
