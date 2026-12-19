@@ -97,25 +97,6 @@ pub fn activate(pid: i32) -> bool {
     app.activateWithOptions(NSApplicationActivationOptions::empty())
 }
 
-/// The frame and the visible frame (without menu bar and Dock) of the primary screen,
-/// both in `NSScreen` coordinates. The primary screen is the one whose bottom-left
-/// corner is the `NSScreen` origin and whose top-left corner is the Accessibility
-/// origin.
-#[must_use]
-pub fn primary_screen(mtm: MainThreadMarker) -> Option<(FloatRect, FloatRect)> {
-    let screens = NSScreen::screens(mtm);
-    let screen = screens.firstObject()?;
-    let frame = screen.frame();
-    let visible = screen.visibleFrame();
-    let convert = |rect: objc2_foundation::NSRect| FloatRect {
-        x: rect.origin.x,
-        y: rect.origin.y,
-        w: rect.size.width,
-        h: rect.size.height,
-    };
-    Some((convert(frame), convert(visible)))
-}
-
 /// One `NSScreen`, in `NSScreen` coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScreenInfo {

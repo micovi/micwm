@@ -3,7 +3,7 @@
 //! It never prompts, focuses, closes, or registers a hotkey, and it prints no window
 //! titles. Only `park` writes a frame.
 //!
-//! - No arguments: the screen rect, the number of managed apps, and, when the
+//! - No arguments: the monitors the backend reports, the number of managed apps, and, when the
 //!   Accessibility permission is already granted, how each app's windows classify.
 //! - `--dump <pid>`: the fixture JSON of that app's focused window.
 //! - `--loop`: runs the main loop for a moment to check waking and stopping. Only
@@ -68,7 +68,7 @@ fn check_loop(out: &mut impl Write) -> io::Result<()> {
     let (tx, rx) = mpsc::channel::<Input>();
     let backend = Backend::start(tx, waker.clone()).map_err(io::Error::other)?;
     writeln!(out, "backend trusted: {}", backend.trusted())?;
-    writeln!(out, "backend screen: {:?}", backend.screen())?;
+    writeln!(out, "backend monitors: {:?}", backend.monitors())?;
     let wakes = Rc::new(Cell::new(0u32));
     let inputs = Rc::new(Cell::new(0usize));
     let (seen_wakes, seen_inputs) = (Rc::clone(&wakes), Rc::clone(&inputs));
@@ -109,6 +109,22 @@ fn print_displays(out: &mut impl Write) -> io::Result<()> {
             display.frame,
             display.visible,
             display.scale
+        )?;
+    }
+    Ok(())
+}
+
+/// One line per monitor the backend would report to the model.
+fn print_monitors(out: &mut impl Write) -> io::Result<()> {
+    let monitors = match probe::monitors() {
+        Ok(monitors) => monitors,
+        Err(error) => return writeln!(out, "monitors not read: {error}"),
+    };
+    for monitor in &monitors {
+        writeln!(
+            out,
+            "monitor: {:?} id={} primary={} frame={:?} usable={:?}",
+            monitor.name, monitor.id, monitor.primary, monitor.frame, monitor.usable
         )?;
     }
     Ok(())
@@ -174,8 +190,7 @@ fn main() -> io::Result<()> {
         Some("displays") => print_displays(&mut out),
         Some("park") => park(&mut out, args),
         Some(_) | None => {
-            writeln!(out, "screen: {:?}", probe::screen())?;
-            writeln!(out, "screen frame: {:?}", probe::screen_frame())?;
+            print_monitors(&mut out)?;
             writeln!(out, "managed apps: {}", probe::managed_apps().len())?;
             match probe::list_windows_explained() {
                 Ok(report) => print_report(&mut out, &report),

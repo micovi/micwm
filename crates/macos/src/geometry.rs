@@ -97,6 +97,17 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_left_of_and_above_the_primary_one_has_negative_coordinates() {
+        // Primary 1440x900. A 1920x1080 screen to its left, bottoms aligned: in
+        // NSScreen space it starts at (-1920, 0).
+        let frame = rect(-1920.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(
+            cocoa_to_ax(frame, 900.0),
+            Rect::new(-1920, -180, 1920, 1080)
+        );
+    }
+
+    #[test]
     fn a_screen_below_the_primary_starts_at_its_bottom() {
         let frame = rect(0.0, -1080.0, 1920.0, 1080.0);
         assert_eq!(cocoa_to_ax(frame, 982.0), Rect::new(0, 982, 1920, 1080));

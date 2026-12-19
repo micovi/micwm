@@ -62,7 +62,7 @@ impl Gate {
                 out.insert(0, Input::Sweep(windows));
                 out
             }
-            Input::ScreenChanged(_)
+            Input::MonitorsChanged(_)
             | Input::LockChanged(_)
             | Input::Command(_)
             | Input::ConfigLoaded(_) => vec![input],
@@ -80,7 +80,7 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::FrameObserved { .. }
-            | Input::ScreenChanged(_)
+            | Input::MonitorsChanged(_)
             | Input::Sweep(_)
             | Input::LockChanged(_)
             | Input::Command(_)
@@ -95,7 +95,7 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
 
 #[cfg(test)]
 mod tests {
-    use micwm_core::{LockState, NativeState, Pid, Rect, WindowKind};
+    use micwm_core::{LockState, MonitorInfo, NativeState, Pid, Rect, WindowKind};
 
     use super::*;
 
@@ -186,12 +186,13 @@ mod tests {
     }
 
     #[test]
-    fn screen_and_lock_changes_pass_a_holding_gate() {
+    fn monitor_and_lock_changes_pass_a_holding_gate() {
         let mut gate = Gate::default();
         gate.hold();
-        let screen = Input::ScreenChanged(Rect::new(0, 0, 100, 100));
+        let monitors =
+            Input::MonitorsChanged(vec![MonitorInfo::primary(Rect::new(0, 0, 100, 100))]);
         let lock = Input::LockChanged(LockState::Locked);
-        assert_eq!(gate.admit(screen.clone()), vec![screen]);
+        assert_eq!(gate.admit(monitors.clone()), vec![monitors]);
         assert_eq!(gate.admit(lock.clone()), vec![lock]);
     }
 
