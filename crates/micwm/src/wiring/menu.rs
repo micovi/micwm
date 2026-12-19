@@ -7,7 +7,7 @@
 
 pub(super) mod updates;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -274,6 +274,28 @@ pub fn error_label(error: &str) -> String {
 /// says why it could not.
 pub type SetLogin = Box<dyn Fn(Login) -> Result<(), String>>;
 
+/// Builds the menu bar item's menu again from the files, so its checkmarks follow a
+/// change made elsewhere: the settings window's login and telemetry switches. Empty
+/// until the menu bar item sets it, and for good without one.
+#[derive(Default)]
+pub struct MenuRefresh(RefCell<Option<Rc<dyn Fn()>>>);
+
+impl MenuRefresh {
+    /// Sets what builds the menu again.
+    pub fn set(&self, rebuild: Rc<dyn Fn()>) {
+        *self.0.borrow_mut() = Some(rebuild);
+    }
+
+    /// Builds the menu again, when there is one.
+    pub fn call(&self) {
+        // The borrow ends before the call.
+        let rebuild = self.0.borrow().clone();
+        if let Some(rebuild) = rebuild {
+            rebuild();
+        }
+    }
+}
+
 /// What the menu items act on.
 pub struct MenuContext {
     /// Where workspace switches, reloads, and stops go.
@@ -294,6 +316,8 @@ pub struct MenuContext {
     pub telemetry_env: Env,
     /// Opens the settings window on the main thread.
     pub open_settings: Rc<dyn Fn()>,
+    /// Builds the menu again after a checkmark's file changed.
+    pub refresh_menu: MenuRefresh,
 }
 
 impl MenuContext {
@@ -784,6 +808,7 @@ mod tests {
             telemetry: PathBuf::from("/none/telemetry.json"),
             telemetry_env: Env::Allowed,
             open_settings: Rc::new(|| {}),
+            refresh_menu: MenuRefresh::default(),
         };
         assert_eq!(
             context.files(),
@@ -827,6 +852,7 @@ mod tests {
             telemetry: PathBuf::from("/none/telemetry.json"),
             telemetry_env: Env::Allowed,
             open_settings: Rc::new(|| {}),
+            refresh_menu: MenuRefresh::default(),
         };
         context.perform(MenuAction::Quit);
     }
@@ -859,6 +885,7 @@ mod tests {
             telemetry: dir.path().join("telemetry.json"),
             telemetry_env: Env::Allowed,
             open_settings: Rc::new(|| {}),
+            refresh_menu: MenuRefresh::default(),
         };
         (context, calls)
     }

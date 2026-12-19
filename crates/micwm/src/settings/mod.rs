@@ -17,6 +17,8 @@ use crate::log;
 use crate::queue::{DaemonInput, DaemonSender};
 use crate::telemetry::settings::Env;
 use crate::wiring::config::FileConfig;
+#[cfg(test)]
+use crate::wiring::menu::MenuRefresh;
 use crate::wiring::menu::{Login, MenuAction, MenuContext};
 
 /// The two files the window reads and the one it writes.
@@ -260,10 +262,15 @@ fn actions(opener: &Opener) -> Actions {
         reload: Box::new(move || read_all(&reading)),
         set_login: Box::new(move |on| {
             let wanted = if on { Login::On } else { Login::Off };
-            (login.menu.set_login)(wanted)
+            (login.menu.set_login)(wanted)?;
+            // The menu's checkmark follows at once.
+            login.menu.refresh_menu.call();
+            Ok(())
         }),
         set_telemetry: Box::new(move |wanted| {
-            crate::onboarding::write_telemetry(&telemetry.menu.telemetry, wanted)
+            crate::onboarding::write_telemetry(&telemetry.menu.telemetry, wanted)?;
+            telemetry.menu.refresh_menu.call();
+            Ok(())
         }),
         open_config: Box::new(move || config.menu.perform(MenuAction::OpenConfig)),
         check_updates: Box::new(move || opener.menu.perform(MenuAction::Check)),

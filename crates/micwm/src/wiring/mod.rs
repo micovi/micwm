@@ -72,7 +72,7 @@ use micwm_macos::{Backend, MainLoop, MenuBarItem, ReopenWatch, Waker};
 use self::config::FileConfig;
 use self::desktop::{MacDesktop, StatusMenu};
 use self::hotkeys::{CarbonSink, Disabled};
-use self::menu::MenuContext;
+use self::menu::{MenuContext, MenuRefresh};
 use self::restart::AfterStop;
 use crate::cli::Seams;
 use crate::cli::args::{HotkeyMode, RunOptions, Verbosity, Writes};
@@ -225,6 +225,7 @@ fn menu_context(
         telemetry: crate::telemetry::settings::path(state),
         telemetry_env: crate::telemetry::settings::environment(|name| std::env::var_os(name)),
         open_settings,
+        refresh_menu: MenuRefresh::default(),
     }
 }
 

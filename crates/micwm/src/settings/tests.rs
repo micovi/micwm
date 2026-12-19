@@ -408,6 +408,7 @@ fn opener(
         telemetry: dir.path().join("telemetry.json"),
         telemetry_env: Env::Allowed,
         open_settings: Rc::new(|| {}),
+        refresh_menu: MenuRefresh::default(),
     };
     let opener = Opener {
         files,
@@ -548,6 +549,63 @@ fn a_login_switch_that_fails_says_why() {
     assert_eq!((called.set_login)(true), Err("no launchd here".to_owned()));
     assert_eq!(*logins.borrow(), [Login::On]);
     assert!(!content(&opener, None).login);
+}
+
+/// How often the menu of `opener` was built again from now on.
+fn menu_refreshes(opener: &Opener) -> Rc<Cell<u32>> {
+    let count = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&count);
+    let rebuild = Rc::new(move || counted.set(counted.get() + 1));
+    opener.menu.refresh_menu.set(rebuild);
+    count
+}
+
+#[test]
+fn the_menu_is_built_again_after_a_switch_of_the_window_worked() {
+    let dir = TempDir::new();
+    let (opener, _inputs, _logins) = opener(&dir, false);
+    let refreshes = menu_refreshes(&opener);
+    let called = actions(&opener);
+    (called.set_login)(true).unwrap();
+    assert_eq!(refreshes.get(), 1);
+    let wanted = Telemetry {
+        usage: false,
+        crashes: true,
+    };
+    (called.set_telemetry)(wanted).unwrap();
+    assert_eq!(refreshes.get(), 2);
+}
+
+#[test]
+fn the_menu_is_left_alone_after_a_switch_of_the_window_failed() {
+    let dir = TempDir::new();
+    let (opener, _inputs, _logins) = opener(&dir, true);
+    let Ok(mut menu) = Rc::try_unwrap(opener.menu) else {
+        panic!("the context is shared");
+    };
+    let blocker = dir.path().join("blocker");
+    fs::write(&blocker, "").unwrap();
+    menu.telemetry = blocker.join("telemetry.json");
+    let opener = Opener {
+        menu: Rc::new(menu),
+        ..opener
+    };
+    let refreshes = menu_refreshes(&opener);
+    let called = actions(&opener);
+    let wanted = Telemetry {
+        usage: false,
+        crashes: false,
+    };
+    assert!((called.set_login)(true).is_err());
+    assert!((called.set_telemetry)(wanted).is_err());
+    assert_eq!(refreshes.get(), 0);
+}
+
+#[test]
+fn a_window_without_a_menu_bar_item_still_switches() {
+    let dir = TempDir::new();
+    let (opener, _inputs, _logins) = opener(&dir, false);
+    assert_eq!((actions(&opener).set_login)(true), Ok(()));
 }
 
 #[test]

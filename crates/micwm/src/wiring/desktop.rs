@@ -37,10 +37,10 @@ impl StatusMenu {
         let menu = Rc::new(RefCell::new(Menu::default()));
         let indicator = Rc::new(RefCell::new(Indicator::default()));
         let shown = Rc::clone(&menu);
-        let last = Rc::clone(&indicator);
         let acting = Rc::clone(&context);
-        // Weak: the item owns the handler, which must not keep the item alive.
-        let weak = Rc::downgrade(&item);
+        context
+            .refresh_menu
+            .set(rebuilder(&item, &menu, &indicator, &context));
         item.borrow_mut().on_select(move |id| {
             // The borrow ends before the action runs.
             let action = shown.borrow().action(id).cloned();
@@ -50,10 +50,8 @@ impl StatusMenu {
             let rebuild = action.changes_checkmark();
             acting.perform(action);
             // The checkmark follows the file at once, not at the next change.
-            if rebuild && let Some(item) = weak.upgrade() {
-                let menu = Menu::build(&last.borrow(), acting.files(), &app_name);
-                item.borrow_mut().set_menu(menu.entries());
-                *shown.borrow_mut() = menu;
+            if rebuild {
+                acting.refresh_menu.call();
             }
         });
         Self {
@@ -97,6 +95,28 @@ impl StatusMenu {
         *self.menu.borrow_mut() = menu;
         indicator.clone_into(&mut self.indicator.borrow_mut());
     }
+}
+
+/// What builds the item's menu again from the files and the indicator last shown: a
+/// checkmark follows its file at once, whether the menu or the settings window
+/// changed it. The context keeps the result, so it holds the context and the item
+/// weakly.
+fn rebuilder(
+    item: &Rc<RefCell<MenuBarItem>>,
+    menu: &Rc<RefCell<Menu>>,
+    indicator: &Rc<RefCell<Indicator>>,
+    context: &Rc<MenuContext>,
+) -> Rc<dyn Fn()> {
+    let (item, context) = (Rc::downgrade(item), Rc::downgrade(context));
+    let (shown, last) = (Rc::clone(menu), Rc::clone(indicator));
+    Rc::new(move || {
+        let (Some(item), Some(context)) = (item.upgrade(), context.upgrade()) else {
+            return;
+        };
+        let menu = Menu::build(&last.borrow(), context.files(), &app_name);
+        item.borrow_mut().set_menu(menu.entries());
+        *shown.borrow_mut() = menu;
+    })
 }
 
 /// A backend failure as the daemon reports it.
