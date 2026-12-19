@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::workspace::Workspace;
-use super::{EARLIER_REQUESTS, Out, World};
+use super::{EARLIER_REQUESTS, Out, PARKING_PLACES, Window, World};
 use crate::geometry::{Rect, Size};
 use crate::ids::WindowId;
 use crate::window::WindowState;
@@ -37,19 +37,23 @@ impl World {
     /// that are shown, parked for the others at the place their host monitor parks
     /// windows. Shown windows come first, so windows are brought on screen before
     /// others are parked.
-    fn desired_frames(&self) -> Vec<(WindowId, Rect)> {
+    fn desired_frames(&self) -> Vec<(WindowId, Rect, Place)> {
         let mut shown = Vec::new();
         let mut parked = Vec::new();
         for workspace in self.workspaces.values() {
             let frames = self.on_screen_frames(workspace);
             if self.is_shown(workspace.id) {
-                shown.extend(frames);
+                shown.extend(
+                    frames
+                        .into_iter()
+                        .map(|(id, frame)| (id, frame, Place::Shown)),
+                );
             } else {
                 let host = self.host(workspace.id);
                 parked.extend(frames.into_iter().filter_map(|(id, frame)| {
                     let size = Size::new(frame.w, frame.h);
                     let parked = crate::monitor::park_frame(&self.monitors, host, size)?;
-                    Some((id, parked))
+                    Some((id, parked, Place::Parked))
                 }));
             }
         }
@@ -76,18 +80,12 @@ impl World {
     /// Requests a frame for every window whose requested frame differs from the desired
     /// one. A window that did not take its frame is not asked again.
     pub(super) fn sync_frames(&mut self, out: &mut Out) {
-        for (id, frame) in self.desired_frames() {
+        for (id, frame, place) in self.desired_frames() {
             let Some(window) = self.windows.get_mut(&id) else {
                 continue;
             };
             if window.requested != Some(frame) {
-                if let Some(before) = window.requested {
-                    window.earlier.push(before);
-                    if window.earlier.len() > EARLIER_REQUESTS {
-                        window.earlier.remove(0);
-                    }
-                }
-                window.requested = Some(frame);
+                request(window, frame, place);
                 out.frames.push((id, frame));
                 out.touch();
             }
@@ -113,5 +111,35 @@ impl World {
             }
         }
         frames
+    }
+}
+
+/// Whether a frame puts a window on screen or parks it.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    Shown,
+    Parked,
+}
+
+/// Notes a new frame request for a window: the one before joins the earlier ones,
+/// and the position of a parking frame joins the places the window was parked at.
+fn request(window: &mut Window, frame: Rect, place: Place) {
+    if let Some(before) = window.requested {
+        window.earlier.push(before);
+        if window.earlier.len() > EARLIER_REQUESTS {
+            window.earlier.remove(0);
+        }
+    }
+    window.requested = Some(frame);
+    let position = (frame.x, frame.y);
+    match place {
+        Place::Shown => {}
+        Place::Parked => {
+            window.parks.retain(|known| *known != position);
+            window.parks.push(position);
+            if window.parks.len() > PARKING_PLACES {
+                window.parks.remove(0);
+            }
+        }
     }
 }

@@ -111,10 +111,19 @@ struct Window {
     /// [`EARLIER_REQUESTS`]. A report of one of them is a late answer to an old
     /// request, not a refusal of the current one.
     earlier: Vec<Rect>,
+    /// Where the window was parked: the positions of the frames requested for it
+    /// while its workspace was hidden, oldest first, each once, at most
+    /// [`PARKING_PLACES`]. A report from one of them is a late one from before the
+    /// window came on screen, whatever the monitors are now and whatever size the
+    /// window has by then.
+    parks: Vec<(i32, i32)>,
 }
 
 /// How many earlier frame requests a window remembers.
 const EARLIER_REQUESTS: usize = 4;
+
+/// How many parking places a window remembers.
+const PARKING_PLACES: usize = 4;
 
 impl Window {
     const fn state(&self) -> WindowState {
@@ -356,8 +365,21 @@ impl World {
             .map_or(window.floating.frame, |host| window.floating.on(host))
     }
 
-    /// Whether a frame sits where some monitor parks a window of its size.
-    fn is_park_position(&self, frame: Rect) -> bool {
+    /// Whether a frame report for a window comes from a place it was parked at. A
+    /// window that was never parked by this world may still sit where an earlier run
+    /// left it: for that one the places the monitors park at now decide.
+    fn is_from_parking(&self, id: WindowId, frame: Rect) -> bool {
+        let Some(window) = self.windows.get(&id) else {
+            return false;
+        };
+        if window.parks.is_empty() {
+            return self.is_parking_place(frame);
+        }
+        window.parks.contains(&(frame.x, frame.y))
+    }
+
+    /// Whether a frame sits where some monitor parks a window of its size now.
+    fn is_parking_place(&self, frame: Rect) -> bool {
         let size = Size::new(frame.w, frame.h);
         (0..self.monitors.len()).any(|index| {
             crate::monitor::park_frame(&self.monitors, index, size)

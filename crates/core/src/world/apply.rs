@@ -62,7 +62,7 @@ impl World {
     }
 
     fn off_the_parking_place(&self, frame: Rect) -> Rect {
-        if !self.is_park_position(frame) {
+        if !self.is_parking_place(frame) {
             return frame;
         }
         let screen = self
@@ -100,6 +100,7 @@ impl World {
             minimum: Size::default(),
             learned: Size::default(),
             earlier: Vec::new(),
+            parks: Vec::new(),
         };
         self.windows.insert(id, window);
         out.touch();
@@ -372,7 +373,8 @@ impl World {
     fn dragged_to(&self, id: WindowId, frame: Rect) -> Option<(WorkspaceId, WorkspaceId)> {
         let window = self.windows.get(&id)?;
         let from = window.workspace;
-        if !window.state().is_arranged() || !self.is_shown(from) || self.is_park_position(frame) {
+        if !window.state().is_arranged() || !self.is_shown(from) || self.is_from_parking(id, frame)
+        {
             return None;
         }
         let ours = window.requested.iter().chain(&window.earlier);
@@ -446,7 +448,7 @@ impl World {
     /// for is a late answer to that request and teaches nothing: frame reports for a
     /// batch of requests arrive after the model has made the next batch.
     fn learn_minimum(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
-        let parked = self.is_park_position(frame);
+        let parked = self.is_from_parking(id, frame);
         let workspace = self.windows.get(&id).map(|window| window.workspace);
         let shown = workspace.is_some_and(|workspace| self.is_shown(workspace));
         let zoomed = workspace
@@ -501,7 +503,7 @@ impl World {
     /// - A frame on another monitor than the one that hosts its workspace: the window
     ///   is on its way there, or the system moved it while displays changed.
     fn record_frame(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
-        let parked = self.is_park_position(frame);
+        let parked = self.is_from_parking(id, frame);
         let Some(window) = self.windows.get(&id) else {
             return;
         };

@@ -128,7 +128,7 @@ impl World {
 
     /// The focused window and the frame it was last seen at, for a focus border: only
     /// for a tiled or floating window on screen while the session is unlocked. `None`
-    /// while its last report is from the parking corner.
+    /// while its last report is from a place it was parked at.
     #[must_use]
     pub fn focus_frame(&self) -> Option<(WindowId, Rect)> {
         if self.lock == LockState::Locked {
@@ -143,7 +143,7 @@ impl World {
             }
         }
         let frame = window.info.frame;
-        let on_screen = self.is_shown(window.workspace) && !self.is_park_position(frame);
+        let on_screen = self.is_shown(window.workspace) && !self.is_from_parking(id, frame);
         on_screen.then_some((id, frame))
     }
 

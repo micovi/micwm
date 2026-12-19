@@ -297,6 +297,71 @@ fn a_late_parked_frame_does_not_move_a_floating_window_that_came_back() {
     assert_eq!(world.restore_frames(), BTreeMap::from([(id(1), INITIAL)]));
 }
 
+fn observe(world: &mut World, window: u32, frame: Rect) -> Vec<Effect> {
+    let input = Input::FrameObserved {
+        id: id(window),
+        frame,
+    };
+    world.apply(input).unwrap()
+}
+
+#[test]
+fn a_late_parked_frame_from_before_the_screen_changed_is_not_a_floating_place() {
+    let mut world = world();
+    world.apply(appear(1, WindowKind::Floating)).unwrap();
+    run(&mut world, "workspace 2");
+    // The screen grows: the corner the window was parked at is in the middle now.
+    let large = MonitorInfo::primary(Rect::new(0, 0, 1400, 900));
+    world.apply(Input::MonitorsChanged(vec![large])).unwrap();
+    run(&mut world, "workspace 1");
+    assert_eq!(observe(&mut world, 1, parked(INITIAL)), vec![]);
+    assert_eq!(world.layout_frames(WorkspaceId(1)), vec![(id(1), INITIAL)]);
+    assert_eq!(world.focus_frame(), None);
+}
+
+#[test]
+fn a_late_parked_frame_with_another_size_is_not_a_floating_place() {
+    let mut world = World::new(config(), a());
+    world.apply(Input::MonitorsChanged(vec![a(), b()])).unwrap();
+    world.apply(appear(1, WindowKind::Floating)).unwrap();
+    // With B on its right, A parks bottom-left: x = 0 + 1 - width.
+    let corner = Rect::new(-399, 599, 400, 300);
+    assert_eq!(
+        set_frames(&run(&mut world, "workspace 9")),
+        vec![(1, corner)]
+    );
+    run(&mut world, "workspace 1");
+    // The window grew by itself while it was parked; a window 420 wide parks at -419.
+    let grown = Rect { w: 420, ..corner };
+    assert_eq!(observe(&mut world, 1, grown), vec![]);
+    assert_eq!(world.layout_frames(WorkspaceId(1)), vec![(id(1), INITIAL)]);
+    assert_eq!(world.focus_frame(), None);
+}
+
+#[test]
+fn a_late_parked_frame_from_before_the_screen_changed_teaches_no_minimum() {
+    let mut world = world_with(2);
+    run(&mut world, "workspace 2");
+    // The screen shrinks, so the frames the windows were parked with are larger
+    // than any frame they get now.
+    let small = MonitorInfo::primary(Rect::new(0, 0, 800, 500));
+    world.apply(Input::MonitorsChanged(vec![small])).unwrap();
+    run(&mut world, "workspace 1");
+    // More frames are requested for window 1 than it remembers.
+    run(&mut world, "focus window:1");
+    for _ in 0..6 {
+        assert_eq!(set_frames(&run(&mut world, "zoom")).len(), 1);
+    }
+    assert_eq!(observe(&mut world, 1, parked(LEFT)), vec![]);
+    assert_eq!(
+        world.layout_frames(WorkspaceId(1)),
+        vec![
+            (id(1), Rect::new(0, 0, 400, 500)),
+            (id(2), Rect::new(400, 0, 400, 500))
+        ]
+    );
+}
+
 #[test]
 fn a_sweep_from_before_a_window_appeared_drops_it_until_the_next_one() {
     let mut world = world_with(1);
