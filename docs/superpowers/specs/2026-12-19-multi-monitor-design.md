@@ -158,7 +158,7 @@ primary monitor. `visible` remains the focused workspace.
 - `Command` gains `FocusMonitor`, `MoveToMonitor`, `MoveWorkspaceToMonitor`, each
   with a `MonitorTarget::{Direction(Direction), Next, Prev}` that has `FromStr` and
   `Display`.
-- `WorkspaceView` has `monitor` (the ID) and `ls` prints a monitors section:
+- `WorkspaceView` has `monitor` (the ID in `micwm-core`, the name over IPC) and `ls` prints a monitors section:
   name, ID, usable area, visible workspace, focus. A `monitors-changed` event joins
   the event stream.
 - The menu bar item lists workspaces grouped by monitor, left to right, with a
@@ -176,7 +176,7 @@ primary monitor. `visible` remains the focused workspace.
 | `move-to-monitor` with a monitor on that side and no focused window | `Error::NoFocusedWindow`. |
 | Snapshot home names an unknown monitor | Kept; the workspace is hidden on the primary monitor. |
 | Snapshot names a workspace visible on two monitors, or a monitor twice | `SnapshotError::Malformed`. |
-| A screen has no UUID | Skipped with a warning; its windows count as on the nearest monitor. |
+| A screen has no UUID | Skipped with a warning; its windows count as on the monitor they overlap most, else the primary one. |
 
 ## Testing
 
