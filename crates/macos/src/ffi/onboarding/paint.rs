@@ -14,6 +14,7 @@ use super::{
     Align, Family, Font, Role, Scene, Weight, attributes, ns_color, ns_rect, point, scene,
     text_size,
 };
+use crate::ffi::border::Paint;
 use crate::onboarding::art::Box2;
 
 /// The dash and the gap of a dashed line, in points.
@@ -172,6 +173,30 @@ impl Painter {
     /// Fills a circle.
     pub fn circle(&self, center: (f64, f64), radius: f64, role: Role) {
         self.color(role).setFill();
+        let rect = Box2 {
+            x: center.0 - radius,
+            y: center.1 - radius,
+            w: radius * 2.0,
+            h: radius * 2.0,
+        };
+        NSBezierPath::bezierPathWithOvalInRect(ns_rect(rect)).fill();
+    }
+
+    /// Fills a circle with a colour that is not one of the palette's roles: a colour
+    /// the focus border can have.
+    pub fn disc(&self, center: (f64, f64), radius: f64, paint: Paint) {
+        let color = match paint {
+            Paint::Accent => NSColor::controlAccentColor(),
+            Paint::Srgb(red, green, blue) => {
+                NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
+            }
+        };
+        let alpha = self.alpha.get();
+        if alpha < 1.0 {
+            color.colorWithAlphaComponent(alpha).setFill();
+        } else {
+            color.setFill();
+        }
         let rect = Box2 {
             x: center.0 - radius,
             y: center.1 - radius,

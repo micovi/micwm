@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use micwm_core::{BorderColor, BorderStyle};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWindow};
 
@@ -33,6 +34,15 @@ const TARGET: (usize, &str) = (2, "3");
 /// What the file error says in its picture.
 const SAMPLE_ERROR: &str = "/Users/someone/.config/micwm/settings.json: unknown key \
                             `gap` at line 3 column 8\nexpected one of `version`, `gaps`";
+
+/// Gaps wider than the slider reaches, in the picture of values set by hand.
+const BEYOND: u32 = 64;
+/// A border colour that is none of the swatches, in that picture.
+const CUSTOM: BorderColor = BorderColor::Rgb {
+    red: 0x8e,
+    green: 0x5c,
+    blue: 0xf6,
+};
 
 /// Renders every page in light and dark to `dir/<page>-<light|dark>.png`, and the
 /// variants [`crate::settings::snapshot`] lists.
@@ -113,16 +123,40 @@ fn shots(content: Content) -> Vec<Shot> {
     let mut off = content.clone();
     off.snapshot.values.assignments_enabled = false;
     shots.push(shot("workspaces-off", Page::Workspaces, off));
+    for (name, content) in general_variants(content) {
+        shots.push(shot(name, Page::General, content));
+    }
+    shots
+}
+
+/// The General page with every setting locked, with values written by hand, without
+/// a border, and with a file error.
+fn general_variants(content: Content) -> [(&'static str, Content); 4] {
     let mut locked = content.clone();
     locked.snapshot.locks.gaps = true;
     locked.snapshot.locks.default_layout = true;
     locked.snapshot.locks.update_check = true;
     locked.snapshot.locks.border = true;
-    shots.push(shot("general-locked", Page::General, locked));
-    let mut broken = content;
+    let mut custom = content.clone();
+    custom.snapshot.values.gaps = BEYOND;
+    custom.snapshot.values.border = Some(BorderStyle {
+        width: 1,
+        radius: 40,
+        color: CUSTOM,
+    });
+    custom.telemetry_allowed = false;
+    let mut plain = content;
+    plain.snapshot.values.border = None;
+    plain.snapshot.locks.update_check = false;
+    // The fullest page: nothing of it may be under the banner.
+    let mut broken = locked.clone();
     broken.snapshot.file_error = Some(SAMPLE_ERROR.to_owned());
-    shots.push(shot("general-error", Page::General, broken));
-    shots
+    [
+        ("general-locked", locked),
+        ("general-custom", custom),
+        ("general-plain", plain),
+        ("general-error", broken),
+    ]
 }
 
 /// The sheet's size.

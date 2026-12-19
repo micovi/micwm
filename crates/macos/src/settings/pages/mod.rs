@@ -20,6 +20,7 @@
 
 pub mod general;
 pub mod keys;
+mod row;
 pub mod updates;
 pub mod workspaces;
 

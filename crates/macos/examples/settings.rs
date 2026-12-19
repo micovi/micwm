@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use micwm_core::{BorderStyle, LayoutKind, UpdateCheck};
+use micwm_core::{BorderColor, BorderStyle, LayoutKind, UpdateCheck};
 use micwm_macos::MainLoop;
 use micwm_macos::onboarding::KeyPart;
 use micwm_macos::settings::{
@@ -28,6 +28,12 @@ const ASSIGNED: [(&str, &str); 5] = [
     ("com.apple.music", "9"),
     ("com.apple.safari", "web"),
 ];
+/// The sample border's colour: the palette's leaf, one of the window's swatches.
+const LEAF: BorderColor = BorderColor::Rgb {
+    red: 0x60,
+    green: 0xc9,
+    blue: 0x70,
+};
 /// The app a rule of the sample `init.lua` sends to a workspace.
 const LOCKED: (&str, &str) = ("com.apple.ical", "2");
 
@@ -68,7 +74,11 @@ fn sample() -> Content {
                 gaps: 8,
                 default_layout: LayoutKind::Bsp,
                 update_check: UpdateCheck::Daily,
-                border: Some(BorderStyle::default()),
+                border: Some(BorderStyle {
+                    width: 4,
+                    radius: 12,
+                    color: LEAF,
+                }),
                 assignments_enabled: true,
                 assignments,
             },

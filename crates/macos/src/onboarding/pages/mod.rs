@@ -2,7 +2,7 @@
 //! its buttons as subviews. Pages are laid out with fixed frames from `style`.
 
 pub(crate) mod button;
-mod config;
+pub(crate) mod config;
 pub(crate) mod draw;
 mod footer;
 mod intro;

@@ -65,19 +65,23 @@ fn to_cocoa(rect: FloatRect, primary_height: f64) -> FloatRect {
     }
 }
 
-fn stroke(style: BorderStyle) -> Stroke {
-    let paint = match style.color {
+/// A border colour as the views draw it.
+pub(crate) fn paint(color: BorderColor) -> Paint {
+    match color {
         BorderColor::Accent => Paint::Accent,
         BorderColor::Rgb { red, green, blue } => Paint::Srgb(
             f64::from(red) / 255.0,
             f64::from(green) / 255.0,
             f64::from(blue) / 255.0,
         ),
-    };
+    }
+}
+
+fn stroke(style: BorderStyle) -> Stroke {
     Stroke {
         width: f64::from(style.width),
         radius: f64::from(style.radius),
-        paint,
+        paint: paint(style.color),
     }
 }
 

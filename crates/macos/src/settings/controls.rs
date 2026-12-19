@@ -1,4 +1,5 @@
-//! The window's controls: a switch, a slider and a choice between labels. Each is a
+//! The window's controls: a switch, a slider, a choice between labels and a choice
+//! between colours. Each is a
 //! canvas that asks for what it shows at every drawing, like the buttons, so a page
 //! only has to hand it closures over the state.
 //!
@@ -9,8 +10,11 @@ use std::cell::Cell;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
+use micwm_core::BorderColor;
 use objc2::MainThreadMarker;
 use objc2::rc::{Retained, Weak};
+
+use crate::border::paint;
 
 use crate::ffi::onboarding::{Align, Canvas, Painter, Pointer, Role, text_size};
 use crate::onboarding::art::Box2;
@@ -24,6 +28,14 @@ pub const TOGGLE: (f64, f64) = (34.0, 20.0);
 pub const SLIDER: (f64, f64) = (160.0, 20.0);
 /// The height of [`segments`]; its width is the caller's.
 pub const SEGMENTS_HEIGHT: f64 = 27.0;
+/// The diameter of a swatch of [`swatches`].
+pub const SWATCH: f64 = 20.0;
+/// From one swatch to the next.
+pub const SWATCH_STEP: f64 = 28.0;
+/// The room around a swatch for the ring around the chosen one.
+pub const SWATCH_MARGIN: f64 = RING_GAP + RING;
+/// The height of [`swatches`]: a swatch and the ring around the chosen one.
+pub const SWATCHES_HEIGHT: f64 = SWATCH + 2.0 * SWATCH_MARGIN;
 
 /// How much of a control that does not react is left.
 const DIMMED: f64 = 0.4;
@@ -39,6 +51,10 @@ const TRACK: f64 = 4.0;
 const TRACK_GAP: f64 = 3.0;
 /// The corner radius of the segments.
 const SEGMENTS_RADIUS: f64 = 8.0;
+/// The width of the ring around the chosen swatch.
+const RING: f64 = 2.0;
+/// Between a swatch and its ring.
+const RING_GAP: f64 = 1.5;
 
 /// What a [`toggle`] shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,6 +262,97 @@ fn draw_segments(p: &Painter, labels: &[&str], chosen: usize, enabled: bool) {
     }
 }
 
+/// What [`swatches`] shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Swatches {
+    /// The colours, left to right.
+    pub colors: Vec<BorderColor>,
+    /// The chosen one, ringed; `None` rings none.
+    pub chosen: Option<usize>,
+    /// Whether a click chooses; swatches that are not enabled are dimmed.
+    pub enabled: bool,
+}
+
+/// The width [`swatches`] needs for `count` colours.
+#[must_use]
+pub fn swatches_width(count: usize) -> f64 {
+    let steps = self::count(count.saturating_sub(1));
+    steps * SWATCH_STEP + SWATCHES_HEIGHT
+}
+
+/// A choice between colours, drawn as discs [`SWATCH`] across in a canvas
+/// [`SWATCHES_HEIGHT`] tall and [`swatches_width`] wide. `face` gives what is shown; a
+/// click on another colour calls `pick` with it.
+pub fn swatches(
+    mtm: MainThreadMarker,
+    frame: Box2,
+    face: impl Fn() -> Swatches + 'static,
+    pick: impl Fn(BorderColor) + 'static,
+) -> Retained<Canvas> {
+    let canvas = Canvas::new(mtm, frame);
+    let face = Rc::new(face);
+    let drawn = Rc::clone(&face);
+    canvas.on_draw(move |p| draw_swatches(p, &drawn()));
+    canvas.on_pointer(move |event| {
+        let at = match event {
+            Pointer::Up(at) => at,
+            Pointer::Down(_) | Pointer::Dragged(_) | Pointer::Scrolled(_) => return,
+        };
+        let shown = face();
+        let Some(index) = swatch_at(at, shown.colors.len()) else {
+            return;
+        };
+        let Some(color) = shown.colors.get(index) else {
+            return;
+        };
+        if shown.enabled && shown.chosen != Some(index) {
+            pick(*color);
+        }
+    });
+    canvas
+}
+
+/// The center of swatch `index` in the canvas of [`swatches`].
+fn swatch_center(index: usize) -> (f64, f64) {
+    let edge = SWATCH_MARGIN + SWATCH / 2.0;
+    (edge + count(index) * SWATCH_STEP, edge)
+}
+
+fn draw_swatches(p: &Painter, shown: &Swatches) {
+    if !shown.enabled {
+        p.set_alpha(DIMMED);
+    }
+    let radius = SWATCH / 2.0;
+    for (index, color) in shown.colors.iter().enumerate() {
+        let center = swatch_center(index);
+        p.disc(center, radius, paint(*color));
+        // A pale colour would otherwise end where the card begins.
+        let disc = rect(center.0 - radius, center.1 - radius, SWATCH, SWATCH);
+        p.stroke(disc, radius, Role::Quaternary, 1.0);
+        if shown.chosen == Some(index) {
+            let out = radius + SWATCH_MARGIN;
+            let ring = rect(center.0 - out, center.1 - out, 2.0 * out, 2.0 * out);
+            p.stroke(ring, out, Role::Label, RING);
+        }
+    }
+}
+
+/// Which of `count` swatches holds the point `at` in the canvas of [`swatches`]: the
+/// one whose disc, with half the room to its neighbours, is under it.
+#[must_use]
+pub fn swatch_at(at: (f64, f64), count: usize) -> Option<usize> {
+    if at.1 < 0.0 || at.1 > SWATCHES_HEIGHT {
+        return None;
+    }
+    for index in 0..count {
+        let center = swatch_center(index).0;
+        if (at.0 - center).abs() <= SWATCH_STEP / 2.0 {
+            return Some(index);
+        }
+    }
+    None
+}
+
 /// A count as a float; counts here are small.
 fn count(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
@@ -359,7 +466,42 @@ mod tests {
         assert_eq!(segment_at(10.0, 120.0, 0), 0);
     }
 
+    #[test]
+    fn a_point_is_on_the_swatch_it_is_over() {
+        let middle = SWATCHES_HEIGHT / 2.0;
+        assert_eq!(swatch_at((middle, middle), 5), Some(0));
+        assert_eq!(swatch_at((middle + SWATCH_STEP, middle), 5), Some(1));
+        assert_eq!(swatch_at((middle + 4.0 * SWATCH_STEP, 1.0), 5), Some(4));
+        assert_eq!(swatch_at((middle + SWATCH_STEP - 13.0, middle), 5), Some(1));
+    }
+
+    #[test]
+    fn a_point_beside_the_swatches_is_on_none() {
+        let middle = SWATCHES_HEIGHT / 2.0;
+        assert_eq!(swatch_at((middle + 5.0 * SWATCH_STEP, middle), 5), None);
+        assert_eq!(swatch_at((-20.0, middle), 5), None);
+        assert_eq!(swatch_at((middle, -1.0), 5), None);
+        assert_eq!(swatch_at((middle, SWATCHES_HEIGHT + 1.0), 5), None);
+        assert_eq!(swatch_at((middle, middle), 0), None);
+    }
+
+    #[test]
+    fn the_swatches_are_as_wide_as_their_discs_and_rings() {
+        assert!((swatches_width(1) - SWATCHES_HEIGHT).abs() < 1e-9);
+        let five = SWATCHES_HEIGHT + 4.0 * SWATCH_STEP;
+        assert!((swatches_width(5) - five).abs() < 1e-9);
+        assert!((swatches_width(0) - SWATCHES_HEIGHT).abs() < 1e-9);
+    }
+
     proptest! {
+        #[test]
+        fn a_swatch_is_one_of_them(x in -500.0f64..500.0, count in 0usize..8) {
+            let middle = SWATCHES_HEIGHT / 2.0;
+            if let Some(index) = swatch_at((x, middle), count) {
+                prop_assert!(index < count);
+            }
+        }
+
         #[test]
         fn a_slider_value_is_in_its_range(
             x in -500.0f64..500.0,

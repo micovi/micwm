@@ -47,15 +47,12 @@ pub struct State {
     /// The version, shown in the sidebar and on the Updates page.
     pub version: String,
     /// Whether the environment allows telemetry at all.
-    #[expect(dead_code, reason = "read by the General page, added next")]
     pub telemetry_allowed: bool,
     /// Whether micwm starts at login. A page sets it after `actions.set_login`
     /// succeeded.
-    #[expect(dead_code, reason = "read by the General page, added next")]
     pub login: Cell<bool>,
     /// The telemetry choices. A page sets them after `actions.set_telemetry`
     /// succeeded.
-    #[expect(dead_code, reason = "read by the General page, added next")]
     pub telemetry: Cell<Telemetry>,
     /// Where the drag or the selection on the Workspaces page is.
     pub drag: RefCell<Drag>,
@@ -98,10 +95,6 @@ impl State {
 
     /// The values in effect, the locks and the file error, as of the last load.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the pages, added next")
-    )]
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot.borrow().clone()
     }
@@ -137,10 +130,6 @@ impl State {
     }
 
     /// Shows `error` in the banner, or takes the banner's error away, and redraws.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the General page, added next")
-    )]
     pub fn set_error(&self, error: Option<String>) {
         *self.error.borrow_mut() = error;
         self.ask(Refresh::Redraw);
@@ -163,10 +152,6 @@ impl State {
     /// banner's error goes; on failure the banner says why and the snapshot stays, so
     /// every control shows its previous value. Either way the pages are built again.
     /// Does nothing while [`State::frozen`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the pages, added next")
-    )]
     pub fn apply(&self, change: Change) {
         if self.frozen() {
             return;
