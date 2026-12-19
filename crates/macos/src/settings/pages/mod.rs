@@ -12,10 +12,11 @@
 //!   (`settings::controls`, the setup window's `button`) as subviews.
 //! - Everything a page shows comes from [`State`]; a setting is changed only with
 //!   [`State::apply`]. The window builds every page again after each `apply` and
-//!   `reset`, so `build` may lay out from `state.snapshot()` (rows that exist only
-//!   while the border is on), and whatever must outlive a rebuild (a scroll offset, a
-//!   drag) belongs in `State`. For anything else that changes what is drawn, call
-//!   [`State::redraw`].
+//!   `reset`, and after a [`State::load`] that found something changed (the window
+//!   reads everything again each time it comes to the front), so `build` may lay out
+//!   from `state.snapshot()` (rows that exist only while the border is on), and
+//!   whatever must outlive a rebuild (a scroll offset, a drag) belongs in `State`.
+//!   For anything else that changes what is drawn, call [`State::redraw`].
 //! - A control's `enabled` is `!locked && !state.frozen()`.
 
 pub mod general;

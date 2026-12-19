@@ -78,7 +78,8 @@ pub fn snapshot(content: Content, running: &[PathBuf], dir: &Path) -> std::io::R
         } else {
             Vec::new()
         };
-        let this = Settings::new(mtm, shot.content, idle(), Faces::fixed(running));
+        let actions = idle(shot.content.clone());
+        let this = Settings::new(mtm, shot.content, actions, Faces::fixed(running));
         this.state.show(shot.page);
         *this.state.drag.borrow_mut() = shot.drag;
         this.state.scroll.set(shot.scroll);
@@ -101,11 +102,12 @@ fn write(window: &NSWindow, name: &str, dir: &Path, prepare: impl Fn()) -> std::
     Ok(())
 }
 
-/// Actions that change nothing.
-fn idle() -> Actions {
+/// Actions that change nothing; a reload reads `content` again.
+fn idle(content: Content) -> Actions {
     Actions {
         change: Box::new(|_| Err(String::new())),
         reset: Box::new(|| Err(String::new())),
+        reload: Box::new(move || content.clone()),
         set_login: Box::new(|_| Ok(())),
         set_telemetry: Box::new(|_| Ok(())),
         open_config: Box::new(|| {}),

@@ -43,15 +43,16 @@ fn open_frame(list: Box2) -> Box2 {
 /// Builds the page from the state.
 pub fn build(mtm: MainThreadMarker, state: &Rc<State>) -> Retained<Canvas> {
     let page = Canvas::new(mtm, frame());
-    let list_at = list_frame(state.keys.len());
+    let keys = state.keys();
+    let list_at = list_frame(keys.len());
     let open = open_frame(list_at);
     let drawn = Rc::clone(state);
     page.on_draw(move |p| {
         heading(p, Page::Keys);
         card(p, list_at);
-        note(p, &drawn.keys_note, open);
+        note(p, &drawn.keys_note(), open);
     });
-    page.addSubview(&list(mtm, &state.keys, list_at, MAX_ROWS));
+    page.addSubview(&list(mtm, &keys, list_at, MAX_ROWS));
     let pressed = Rc::clone(state);
     let face = || Face::new(OPEN);
     page.addSubview(&button(mtm, open, Look::Bordered, face, move || {

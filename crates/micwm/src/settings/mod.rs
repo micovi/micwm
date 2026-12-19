@@ -209,11 +209,17 @@ pub struct Opener {
 /// Opens the settings window, or brings the open one to the front. Main thread only;
 /// a failure is logged.
 pub fn open(opener: &Opener) {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let shown = micwm_macos::settings::show(content(opener, home.as_deref()), actions(opener));
+    let shown = micwm_macos::settings::show(read_all(opener), actions(opener));
     if let Err(error) = shown {
         log::warn(&format!("cannot open the settings window: {error}"));
     }
+}
+
+/// What the window shows, read now, with the user's home directory written as `~`.
+/// The window opens with it and asks for it again each time it comes to the front.
+fn read_all(opener: &Opener) -> Content {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    content(opener, home.as_deref())
 }
 
 /// What the window shows: the two files, the keys of `init.lua` as the setup window
@@ -244,12 +250,14 @@ fn actions(opener: &Opener) -> Actions {
     let opener = Rc::new(opener.clone());
     let changing = Rc::clone(&opener);
     let resetting = Rc::clone(&opener);
+    let reading = Rc::clone(&opener);
     let login = Rc::clone(&opener);
     let telemetry = Rc::clone(&opener);
     let config = Rc::clone(&opener);
     Actions {
         change: Box::new(move |wanted| change(&changing.files, &changing.daemon, wanted)),
         reset: Box::new(move || reset(&resetting.files, &resetting.daemon)),
+        reload: Box::new(move || read_all(&reading)),
         set_login: Box::new(move |on| {
             let wanted = if on { Login::On } else { Login::Off };
             (login.menu.set_login)(wanted)

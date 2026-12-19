@@ -497,6 +497,37 @@ fn the_window_changes_the_files_through_its_actions() {
 }
 
 #[test]
+fn the_window_reads_everything_again_through_its_reload() {
+    let dir = TempDir::new();
+    let (opener, _inputs, _logins) = opener(&dir, false);
+    let called = actions(&opener);
+    let before = (called.reload)();
+    assert_eq!(before, read_all(&opener));
+    assert_eq!((before.snapshot.values.gaps, before.login), (8, false));
+    fs::write(&opener.files.settings, r#"{ "version": 1, "gaps": 20 }"#).unwrap();
+    fs::write(
+        &opener.files.init_lua,
+        "require('micwm').bind('alt-q', 'close')\n",
+    )
+    .unwrap();
+    fs::write(&opener.menu.plist, "").unwrap();
+    let after = (called.reload)();
+    assert_eq!(after, read_all(&opener));
+    assert_eq!((after.snapshot.values.gaps, after.login), (20, true));
+    assert_ne!(after.keys, before.keys);
+}
+
+#[test]
+fn a_reload_reports_a_file_that_broke_meanwhile() {
+    let dir = TempDir::new();
+    let (opener, _inputs, _logins) = opener(&dir, false);
+    let called = actions(&opener);
+    assert_eq!((called.reload)().snapshot.file_error, None);
+    fs::write(&opener.files.settings, "{").unwrap();
+    assert!((called.reload)().snapshot.file_error.is_some());
+}
+
+#[test]
 fn the_login_switch_calls_the_menus_setter_and_the_menu_sees_it() {
     let dir = TempDir::new();
     let (opener, _inputs, logins) = opener(&dir, false);

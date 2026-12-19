@@ -163,7 +163,7 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
 
     <section id="settings-window">
       <h2>Settings window</h2>
-      <p>A window for the common settings, so you can change them without editing Lua. Open it with <code>micwm settings</code>, with <strong>Settings…</strong> in the micwm menu bar item, or with a key of your own. Opening it again brings the open window to the front.</p>
+      <p>A window for the common settings, so you can change them without editing Lua. Open it with <code>micwm settings</code>, with <strong>Settings…</strong> in the micwm menu bar item, or with a key of your own. Opening it again brings the open window to the front. Each time the window comes to the front it reads <code>init.lua</code>, <code>settings.json</code>, the login item and the telemetry choices again, so it shows what you changed elsewhere in the meantime.</p>
       <pre class="lua"><code>m.bind("alt-comma", "settings")</code></pre>
       <dl>
         <dt>General</dt>

@@ -58,7 +58,7 @@ fn button_frame(index: usize) -> Box2 {
 pub fn build(mtm: MainThreadMarker, state: &Rc<State>) -> Retained<Canvas> {
     let sidebar = Canvas::new(mtm, rect(0.0, 0.0, layout::SIDEBAR, layout::HEIGHT));
     let drawn = Rc::clone(state);
-    sidebar.on_draw(move |p| draw(p, &drawn.version));
+    sidebar.on_draw(move |p| draw(p, &drawn.version()));
     for (index, page) in Page::ALL.into_iter().enumerate() {
         let button = Canvas::new(mtm, button_frame(index));
         let drawn = Rc::clone(state);

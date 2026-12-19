@@ -122,7 +122,8 @@ pub enum Change {
     },
 }
 
-/// Everything the window shows when it opens.
+/// Everything the window shows: what it opens with, and what [`Actions::reload`]
+/// reads again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
     /// The two files.
@@ -148,6 +149,10 @@ pub struct Actions {
     pub change: Box<dyn Fn(Change) -> Result<Snapshot, String>>,
     /// Replaces a `settings.json` that cannot be read with an empty one.
     pub reset: Box<dyn Fn() -> Result<Snapshot, String>>,
+    /// Reads everything again: the files, the keys, the login item and the telemetry
+    /// choices, as when the window was opened. The window asks each time it comes to
+    /// the front, because all of these can change while it is open.
+    pub reload: Box<dyn Fn() -> Content>,
     /// Turns starting at login on or off.
     pub set_login: Box<dyn Fn(bool) -> Result<(), String>>,
     /// Writes the telemetry choices.
@@ -158,8 +163,9 @@ pub struct Actions {
     pub check_updates: Box<dyn Fn()>,
 }
 
-/// Opens the window on the General page, or brings the open one to the front. Returns
-/// at once; the window lives while the app's run loop runs.
+/// Opens the window on the General page, or brings the open one to the front and
+/// shows `content` in it. Returns at once; the window lives while the app's run loop
+/// runs.
 ///
 /// # Errors
 ///

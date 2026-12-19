@@ -133,6 +133,11 @@ Opened by the `settings` command: from the command line (`micwm settings`), from
 "Settings…" in the menu bar menu, or from a key binding. A second call brings the open
 window to the front.
 
+The files, the login item and the telemetry choices can change while the window is
+open. Each time the window becomes the key window, and on a second call, it reads all
+of them again and shows the result. An app that was selected and is no longer where it
+was is deselected.
+
 Layout: a 168-point sidebar on a scene (sky over meadow) with the pages as raised
 buttons and the version at the bottom; the page to its right, with a title whose last
 word is in the serif italic accent style.

@@ -3,7 +3,7 @@
 
 use objc2::MainThreadMarker;
 
-use super::{Hint, Mode, board_of, hint_of, mode_of, ringed, scroll_of, thumb};
+use super::{Hint, Mode, hint_of, mode_of, ringed, scroll_of, thumb};
 use crate::ffi::onboarding::{Align, Family, Font, Painter, Role, Weight, text_size};
 use crate::ffi::settings::AppFace;
 use crate::onboarding::art::Box2;
@@ -144,7 +144,7 @@ pub fn page(p: &Painter, state: &State, mtm: MainThreadMarker) {
     let at = (layout::CONTENT_X, SUBTITLE_TOP);
     p.text(SUBTITLE, at, ink, Align::Left);
     let snapshot = state.snapshot();
-    let board = board_of(state, &snapshot);
+    let board = state.board();
     let scene = Scene {
         state,
         mtm,

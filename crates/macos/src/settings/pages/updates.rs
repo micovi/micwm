@@ -96,7 +96,7 @@ fn draw(p: &Painter, state: &State) {
     let whole = rect(version.x, version.y, version.w, version.h + policy.h);
     card(p, whole);
     let x = version.x + style::CARD_PAD;
-    let title = format!("micwm {}", state.version);
+    let title = format!("micwm {}", state.version());
     let at = (x, version.y + style::CARD_TITLE_Y);
     p.text(&title, at, (style::STRONG, Role::Label), Align::Left);
     let at = (x, version.y + style::CARD_LINE_Y);

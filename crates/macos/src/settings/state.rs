@@ -1,6 +1,6 @@
 //! What the settings window knows, shared by its pages: the two files' state, what
-//! the window was opened with, the error shown in the banner, and the way to change a
-//! setting. No drawing here.
+//! the window was opened with or has read again since, the error shown in the banner,
+//! and the way to change a setting. No drawing here.
 //!
 //! A page reads the state while it is built and while it draws, and changes settings
 //! only through [`State::apply`].
@@ -8,9 +8,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::settings::board::Board;
 use crate::settings::drag::Drag;
 use crate::settings::faces::Faces;
-use crate::settings::{Actions, Change, Content, KeyRow, Page, Snapshot, Telemetry};
+use crate::settings::{Actions, Change, Content, KeyRow, Page, Snapshot, Telemetry, layout};
 
 /// What the state asks of the window after something changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,14 +40,10 @@ pub struct State {
     error: RefCell<Option<String>>,
     page: Cell<Page>,
     refresh: RefCell<Option<RefreshFn>>,
-    /// The key list of the Keys page.
-    pub keys: Vec<KeyRow>,
-    /// Where the keys were read from, shown under the list.
-    pub keys_note: String,
-    /// The version, shown in the sidebar and on the Updates page.
-    pub version: String,
-    /// Whether the environment allows telemetry at all.
-    pub telemetry_allowed: bool,
+    keys: RefCell<Vec<KeyRow>>,
+    keys_note: RefCell<String>,
+    version: RefCell<String>,
+    telemetry_allowed: Cell<bool>,
     /// Whether micwm starts at login. A page sets it after `actions.set_login`
     /// succeeded.
     pub login: Cell<bool>,
@@ -74,10 +71,10 @@ impl State {
             error: RefCell::new(None),
             page: Cell::new(Page::General),
             refresh: RefCell::new(None),
-            keys: content.keys,
-            keys_note: content.keys_note,
-            version: content.version,
-            telemetry_allowed: content.telemetry_allowed,
+            keys: RefCell::new(content.keys),
+            keys_note: RefCell::new(content.keys_note),
+            version: RefCell::new(content.version),
+            telemetry_allowed: Cell::new(content.telemetry_allowed),
             login: Cell::new(content.login),
             telemetry: Cell::new(content.telemetry),
             drag: RefCell::new(Drag::Idle),
@@ -103,6 +100,94 @@ impl State {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot.borrow().clone()
+    }
+
+    /// The key list of the Keys page.
+    #[must_use]
+    pub fn keys(&self) -> Vec<KeyRow> {
+        self.keys.borrow().clone()
+    }
+
+    /// Where the keys were read from, shown under the list.
+    #[must_use]
+    pub fn keys_note(&self) -> String {
+        self.keys_note.borrow().clone()
+    }
+
+    /// The version, shown in the sidebar and on the Updates page.
+    #[must_use]
+    pub fn version(&self) -> String {
+        self.version.borrow().clone()
+    }
+
+    /// Whether the environment allows telemetry at all.
+    #[must_use]
+    pub fn telemetry_allowed(&self) -> bool {
+        self.telemetry_allowed.get()
+    }
+
+    /// Everything the window shows now, as [`State::load`] takes it.
+    #[must_use]
+    pub fn content(&self) -> Content {
+        Content {
+            snapshot: self.snapshot(),
+            keys: self.keys(),
+            keys_note: self.keys_note(),
+            version: self.version(),
+            login: self.login.get(),
+            telemetry: self.telemetry.get(),
+            telemetry_allowed: self.telemetry_allowed(),
+        }
+    }
+
+    /// The board of the Workspaces page: the assignments, the locked apps, and in the
+    /// tray the apps that run or were added, as many as fit.
+    #[must_use]
+    pub fn board(&self) -> Board {
+        let offered = self.faces.offered();
+        let snapshot = self.snapshot.borrow();
+        let mut board = Board::new(&snapshot.values.assignments, &snapshot.locks.apps, &offered);
+        board.tray.truncate(layout::TRAY_APPS);
+        board
+    }
+
+    /// Lets go of a pressed, dragged or selected app that is no longer where it was
+    /// picked up. Call it after the running apps changed; the state does it itself
+    /// after the snapshot changed.
+    pub fn steady(&self) {
+        let drag = self.drag.replace(Drag::Idle);
+        let kept = drag.kept_on(&self.board());
+        *self.drag.borrow_mut() = kept;
+    }
+
+    /// Reads everything again with `actions.reload` and shows it: see [`State::load`].
+    pub fn reload(&self) {
+        self.load((self.actions.reload)());
+    }
+
+    /// Replaces everything the window was opened with by `content`: the files were
+    /// read again, because they can change while the window is open. The pages are
+    /// built again when anything differs, and only drawn again otherwise.
+    ///
+    /// The page shown stays. So does the banner's last failure: what the user did
+    /// still failed, and the message goes with their next change or page. A
+    /// `settings.json` that cannot be read now freezes the window as it does at
+    /// opening.
+    pub fn load(&self, content: Content) {
+        if self.content() == content {
+            self.steady();
+            self.ask(Refresh::Redraw);
+            return;
+        }
+        *self.snapshot.borrow_mut() = content.snapshot;
+        *self.keys.borrow_mut() = content.keys;
+        *self.keys_note.borrow_mut() = content.keys_note;
+        *self.version.borrow_mut() = content.version;
+        self.telemetry_allowed.set(content.telemetry_allowed);
+        self.login.set(content.login);
+        self.telemetry.set(content.telemetry);
+        self.steady();
+        self.ask(Refresh::Rebuild);
     }
 
     /// Whether `settings.json` cannot be read. Every control is then drawn dimmed and
@@ -178,6 +263,7 @@ impl State {
             }
             Err(error) => *self.error.borrow_mut() = Some(error),
         }
+        self.steady();
         self.ask(Refresh::Rebuild);
     }
 }
@@ -189,6 +275,8 @@ mod tests {
     use micwm_core::{LayoutKind, UpdateCheck};
 
     use super::*;
+    use crate::ffi::settings::AppFace;
+    use crate::settings::drag::Origin;
     use crate::settings::faces::Faces;
     use crate::settings::{Locks, Values};
 
@@ -229,6 +317,7 @@ mod tests {
                 | Change::Unassign { .. } => Err("disk full\nmore".to_owned()),
             }),
             reset: Box::new(move || reset.clone()),
+            reload: Box::new(reloaded),
             set_login: Box::new(|_| Ok(())),
             set_telemetry: Box::new(|_| Ok(())),
             open_config: Box::new(|| {}),
@@ -236,8 +325,8 @@ mod tests {
         }
     }
 
-    fn state(snapshot: Snapshot, reset: Result<Snapshot, String>) -> Rc<State> {
-        let content = Content {
+    fn content(snapshot: Snapshot) -> Content {
+        Content {
             snapshot,
             keys: Vec::new(),
             keys_note: String::new(),
@@ -248,8 +337,41 @@ mod tests {
                 crashes: false,
             },
             telemetry_allowed: true,
-        };
-        State::new(content, actions(reset), Faces::fixed(Vec::new()))
+        }
+    }
+
+    fn state(snapshot: Snapshot, reset: Result<Snapshot, String>) -> Rc<State> {
+        State::new(content(snapshot), actions(reset), Faces::fixed(Vec::new()))
+    }
+
+    /// What `actions.reload` answers in these tests: everything differs from
+    /// `content(snapshot(8))`, and `a.one` sits on workspace 4.
+    fn reloaded() -> Content {
+        let mut snapshot = snapshot(20);
+        let assignments = &mut snapshot.values.assignments;
+        assignments.insert("a.one".to_owned(), "4".to_owned());
+        Content {
+            snapshot,
+            keys: vec![KeyRow {
+                label: "Zoom".to_owned(),
+                parts: Vec::new(),
+            }],
+            keys_note: "Read from ~/init.lua".to_owned(),
+            version: "1.2.4".to_owned(),
+            login: true,
+            telemetry: Telemetry {
+                usage: true,
+                crashes: true,
+            },
+            telemetry_allowed: false,
+        }
+    }
+
+    fn selected(workspace: &str) -> Drag {
+        Drag::Selected {
+            app: "a.one".to_owned(),
+            from: Origin::Workspace(workspace.to_owned()),
+        }
     }
 
     /// The refreshes a state asked for.
@@ -363,5 +485,93 @@ mod tests {
         assert_eq!(state.banner().map(|banner| banner.reset), Some(false));
         state.set_error(None);
         assert_eq!(state.banner(), None);
+    }
+
+    #[test]
+    fn a_reload_replaces_everything_the_window_was_opened_with() {
+        let state = state(snapshot(8), Err(String::new()));
+        let asked = watch(&state);
+        state.reload();
+        assert_eq!(state.content(), reloaded());
+        assert_eq!(*asked.borrow(), vec![Refresh::Rebuild]);
+    }
+
+    #[test]
+    fn the_pages_read_what_a_reload_brought() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.reload();
+        let read = (state.keys(), state.keys_note(), state.version());
+        let wanted = reloaded();
+        assert_eq!(read, (wanted.keys, wanted.keys_note, wanted.version));
+        assert_eq!(state.snapshot().values.gaps, 20);
+        let switches = (state.telemetry_allowed(), state.login.get());
+        assert_eq!(switches, (false, true));
+        assert_eq!(state.telemetry.get(), wanted.telemetry);
+    }
+
+    #[test]
+    fn loading_the_same_content_only_redraws() {
+        let state = state(snapshot(8), Err(String::new()));
+        let asked = watch(&state);
+        state.load(content(snapshot(8)));
+        assert_eq!(*asked.borrow(), vec![Refresh::Redraw]);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_last_failure_and_the_page() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.show(Page::Updates);
+        state.set_error(Some("launchctl failed".to_owned()));
+        state.reload();
+        assert_eq!(state.page(), Page::Updates);
+        let banner = Banner {
+            message: "launchctl failed".to_owned(),
+            reset: false,
+        };
+        assert_eq!(state.banner(), Some(banner));
+    }
+
+    #[test]
+    fn a_reload_that_finds_the_file_broken_freezes_the_window() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.load(content(broken()));
+        assert!(state.frozen());
+        assert_eq!(state.banner().map(|banner| banner.reset), Some(true));
+    }
+
+    #[test]
+    fn a_reload_lets_go_of_an_app_that_is_no_longer_where_it_was() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.load(reloaded());
+        *state.drag.borrow_mut() = selected("4");
+        state.load(reloaded());
+        assert_eq!(*state.drag.borrow(), selected("4"), "it is still there");
+        state.load(content(snapshot(8)));
+        assert_eq!(*state.drag.borrow(), Drag::Idle);
+    }
+
+    #[test]
+    fn a_change_lets_go_of_an_app_that_is_no_longer_where_it_was() {
+        let state = state(reloaded().snapshot, Err(String::new()));
+        *state.drag.borrow_mut() = selected("4");
+        // The answer of `change` has no assignments.
+        state.apply(Change::Gaps(12));
+        assert_eq!(*state.drag.borrow(), Drag::Idle);
+    }
+
+    #[test]
+    fn the_board_has_the_assignments_and_as_many_waiting_apps_as_fit() {
+        let state = state(reloaded().snapshot, Err(String::new()));
+        for number in 0..20 {
+            state.faces.add(AppFace {
+                id: format!("a.app{number}"),
+                name: String::new(),
+                path: None,
+            });
+        }
+        let board = state.board();
+        assert_eq!(board.columns[3].apps.len(), 1);
+        assert_eq!(board.tray.len(), layout::TRAY_APPS);
+        assert_eq!(board.tray.first().map(String::as_str), Some("a.app19"));
     }
 }

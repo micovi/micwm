@@ -142,15 +142,6 @@ pub fn thumb(workspaces: usize, scroll: f64) -> Option<Box2> {
     ))
 }
 
-/// The board for the state: the assignments, the locked apps, and in the tray the
-/// apps that run or were added, as many as fit.
-fn board_of(state: &State, snapshot: &Snapshot) -> Board {
-    let offered = state.faces.offered();
-    let mut board = Board::new(&snapshot.values.assignments, &snapshot.locks.apps, &offered);
-    board.tray.truncate(layout::TRAY_APPS);
-    board
-}
-
 /// How far the grid is scrolled, never past the end of `board`.
 fn scroll_of(state: &State, board: &Board) -> f64 {
     let most = layout::max_scroll(board.columns.len());
@@ -245,7 +236,7 @@ fn pointer(view: &View, event: Pointer) {
 /// The grid scrolls whatever the mode; everything else needs assignments to be on.
 fn react(state: &State, event: Pointer) -> Reaction {
     let snapshot = state.snapshot();
-    let board = board_of(state, &snapshot);
+    let board = state.board();
     let scroll = scroll_of(state, &board);
     match (event, mode_of(&snapshot)) {
         (Pointer::Scrolled(by), Mode::Live | Mode::Off | Mode::Frozen) => {
@@ -348,23 +339,9 @@ mod tests {
         }
     }
 
-    /// A state whose changes are written to the returned log and change nothing.
-    fn state(start: Snapshot) -> (Rc<State>, Rc<RefCell<Vec<Change>>>) {
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let (asked, same) = (Rc::clone(&log), start.clone());
-        let actions = Actions {
-            change: Box::new(move |change| {
-                asked.borrow_mut().push(change);
-                Ok(same.clone())
-            }),
-            reset: Box::new(|| Err(String::new())),
-            set_login: Box::new(|_| Ok(())),
-            set_telemetry: Box::new(|_| Ok(())),
-            open_config: Box::new(|| {}),
-            check_updates: Box::new(|| {}),
-        };
-        let content = Content {
-            snapshot: start,
+    fn content(snapshot: Snapshot) -> Content {
+        Content {
+            snapshot,
             keys: Vec::new(),
             keys_note: String::new(),
             version: String::new(),
@@ -374,8 +351,30 @@ mod tests {
                 crashes: false,
             },
             telemetry_allowed: true,
+        }
+    }
+
+    /// A state whose changes are written to the returned log and change nothing.
+    fn state(start: Snapshot) -> (Rc<State>, Rc<RefCell<Vec<Change>>>) {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (asked, same) = (Rc::clone(&log), start.clone());
+        let again = content(start.clone());
+        let actions = Actions {
+            change: Box::new(move |change| {
+                asked.borrow_mut().push(change);
+                Ok(same.clone())
+            }),
+            reset: Box::new(|| Err(String::new())),
+            reload: Box::new(move || again.clone()),
+            set_login: Box::new(|_| Ok(())),
+            set_telemetry: Box::new(|_| Ok(())),
+            open_config: Box::new(|| {}),
+            check_updates: Box::new(|| {}),
         };
-        (State::new(content, actions, Faces::fixed(Vec::new())), log)
+        (
+            State::new(content(start), actions, Faces::fixed(Vec::new())),
+            log,
+        )
     }
 
     fn selected(from: Origin) -> Drag {
@@ -655,27 +654,10 @@ mod tests {
     }
 
     #[test]
-    fn the_tray_shows_only_as_many_apps_as_fit() {
-        let mut running = Vec::new();
-        for number in 0..20 {
-            running.push(face(&format!("a.app{number}")));
-        }
-        let start = snapshot(true, None);
-        let (state, _) = state(start.clone());
-        for face in running {
-            state.faces.add(face);
-        }
-        let board = board_of(&state, &start);
-        assert_eq!(board.tray.len(), layout::TRAY_APPS);
-        assert_eq!(board.tray.first().map(String::as_str), Some("a.app19"));
-    }
-
-    #[test]
     fn the_scroll_never_passes_the_end_of_the_board() {
-        let start = snapshot(true, None);
-        let (state, _) = state(start.clone());
+        let (state, _) = state(snapshot(true, None));
         state.scroll.set(500.0);
-        let board = board_of(&state, &start);
+        let board = state.board();
         assert!(scroll_of(&state, &board).abs() < 1e-9);
     }
 }

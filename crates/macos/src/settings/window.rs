@@ -1,5 +1,5 @@
 //! The settings window: the sidebar, the four pages, the error banner, and building
-//! the pages again when a setting changed.
+//! the pages again when a setting changed or the files were read again.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -44,7 +44,8 @@ struct Settings {
     stale: Cell<bool>,
     closed: Cell<bool>,
     watch: RefCell<Option<CloseWatch>>,
-    /// Looks again at which apps run each time the user comes back to the window.
+    /// Looks again at which apps run and reads the files again each time the user
+    /// comes back to the window.
     back: RefCell<Option<KeyWatch>>,
 }
 
@@ -53,7 +54,8 @@ thread_local! {
     static OPEN: RefCell<Option<Rc<Settings>>> = const { RefCell::new(None) };
 }
 
-/// Opens the window on the General page, or brings the open one to the front.
+/// Opens the window on the General page, or brings the open one to the front and
+/// shows `content` in it.
 ///
 /// # Errors
 ///
@@ -61,6 +63,9 @@ thread_local! {
 pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
     let mtm = MainThreadMarker::new().ok_or(Error::NotMainThread)?;
     if let Some(open) = OPEN.with(|open| open.borrow().clone()) {
+        // The caller has just read `content`: the open window shows it too.
+        open.state.faces.refresh(mtm);
+        open.state.load(content);
         native::bring_forward(&open.window, mtm);
         return Ok(());
     }
@@ -75,7 +80,7 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
     *this.back.borrow_mut() = Some(KeyWatch::new(mtm, &this.window, move || {
         if let Some(this) = weak.upgrade() {
             this.state.faces.refresh(mtm);
-            this.state.redraw();
+            this.state.reload();
         }
     }));
     OPEN.with(|open| *open.borrow_mut() = Some(Rc::clone(&this)));

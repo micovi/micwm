@@ -7,7 +7,7 @@
 //! `<page>[-variant]-<light|dark>.png` to `<dir>` instead, with a fixed set of apps as
 //! the running ones.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -156,29 +156,49 @@ fn change(values: &mut Values, change: Change) {
     }
 }
 
+/// What the example keeps in memory in place of the files.
+struct Memory {
+    snapshot: RefCell<Snapshot>,
+    login: Cell<bool>,
+    telemetry: Cell<Telemetry>,
+}
+
 /// Actions that keep the settings in memory and print what they are asked.
-fn actions(start: Snapshot) -> Actions {
-    let current = Rc::new(RefCell::new(start));
-    let reset = Rc::clone(&current);
+fn actions(start: &Content) -> Actions {
+    let memory = Rc::new(Memory {
+        snapshot: RefCell::new(start.snapshot.clone()),
+        login: Cell::new(start.login),
+        telemetry: Cell::new(start.telemetry),
+    });
+    let (changed, reset, read) = (Rc::clone(&memory), Rc::clone(&memory), Rc::clone(&memory));
+    let (login, telemetry) = (Rc::clone(&memory), memory);
     Actions {
         change: Box::new(move |asked| {
             say(&asked);
-            let mut snapshot = current.borrow_mut();
+            let mut snapshot = changed.snapshot.borrow_mut();
             change(&mut snapshot.values, asked);
             Ok(snapshot.clone())
         }),
         reset: Box::new(move || {
             say(&"reset");
-            let mut snapshot = reset.borrow_mut();
+            let mut snapshot = reset.snapshot.borrow_mut();
             snapshot.file_error = None;
             Ok(snapshot.clone())
         }),
-        set_login: Box::new(|login| {
-            say(&format_args!("login: {login}"));
+        reload: Box::new(move || Content {
+            snapshot: read.snapshot.borrow().clone(),
+            login: read.login.get(),
+            telemetry: read.telemetry.get(),
+            ..sample()
+        }),
+        set_login: Box::new(move |on| {
+            say(&format_args!("login: {on}"));
+            login.login.set(on);
             Ok(())
         }),
-        set_telemetry: Box::new(|telemetry| {
-            say(&telemetry);
+        set_telemetry: Box::new(move |wanted| {
+            say(&wanted);
+            telemetry.telemetry.set(wanted);
             Ok(())
         }),
         open_config: Box::new(|| say(&"open init.lua")),
@@ -192,7 +212,7 @@ fn open() -> ExitCode {
         Err(error) => return fail(&error, 1),
     };
     let content = sample();
-    let actions = actions(content.snapshot.clone());
+    let actions = actions(&content);
     if let Err(error) = settings::show(content, actions) {
         return fail(&error, 1);
     }

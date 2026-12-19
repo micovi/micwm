@@ -1,5 +1,6 @@
 //! Dragging an app's icon between workspaces, and selecting one for the keyboard.
 
+use crate::settings::board::Board;
 pub use crate::settings::board::Origin;
 use crate::settings::layout::DRAG_SLOP;
 
@@ -147,6 +148,25 @@ impl Drag {
         }
     }
 
+    /// The drag as it is while its app is still where it was picked up on `board` and
+    /// can be moved; [`Drag::Idle`] when the app has gone, moved or been locked since.
+    #[must_use]
+    pub fn kept_on(self, board: &Board) -> Self {
+        let (app, from) = match &self {
+            Self::Idle => return self,
+            Self::Pressed { app, from, .. }
+            | Self::Dragging { app, from, .. }
+            | Self::Selected { app, from } => (app, from),
+        };
+        let Some((now, locked)) = board.origin(app) else {
+            return Self::Idle;
+        };
+        if locked || now != *from {
+            return Self::Idle;
+        }
+        self
+    }
+
     /// The app whose icon follows the pointer.
     #[must_use]
     pub fn lifted(&self) -> Option<&str> {
@@ -177,6 +197,8 @@ impl Drag {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     fn from(workspace: &str) -> Origin {
@@ -314,6 +336,60 @@ mod tests {
             dragging(from("2"), Some("3")).key(Key::Digit(4)).1,
             Outcome::Nothing
         );
+    }
+
+    fn board(assigned: &[(&str, &str)], locked: &[(&str, &str)], running: &[&str]) -> Board {
+        let mut seats = [BTreeMap::new(), BTreeMap::new()];
+        for (seats, pairs) in seats.iter_mut().zip([assigned, locked]) {
+            for (app, workspace) in pairs {
+                seats.insert((*app).to_owned(), (*workspace).to_owned());
+            }
+        }
+        let mut ids = Vec::new();
+        for app in running {
+            ids.push((*app).to_owned());
+        }
+        Board::new(&seats[0], &seats[1], &ids)
+    }
+
+    /// A press, a drag and a selection of `a.one`, which came from `origin`.
+    fn held(origin: &Origin) -> [Drag; 3] {
+        [
+            pressed(origin.clone()),
+            dragging(origin.clone(), Some("3")),
+            pressed(origin.clone()).release().0,
+        ]
+    }
+
+    #[test]
+    fn an_app_that_is_still_where_it_was_stays_held() {
+        let seated = board(&[("a.one", "2")], &[], &[]);
+        for drag in held(&from("2")) {
+            assert_eq!(drag.clone().kept_on(&seated), drag);
+        }
+        let waiting = board(&[], &[], &["a.one"]);
+        for drag in held(&Origin::Tray) {
+            assert_eq!(drag.clone().kept_on(&waiting), drag);
+        }
+        assert_eq!(Drag::Idle.kept_on(&seated), Drag::Idle);
+    }
+
+    #[test]
+    fn an_app_that_moved_left_or_was_locked_is_let_go() {
+        let moved = board(&[("a.one", "4")], &[], &[]);
+        let gone = board(&[], &[], &[]);
+        let quit = board(&[], &[], &["a.two"]);
+        let locked = board(&[("a.one", "2")], &[("a.one", "2")], &[]);
+        let seated = board(&[("a.one", "2")], &[], &["a.one"]);
+        for drag in held(&from("2")) {
+            assert_eq!(drag.clone().kept_on(&moved), Drag::Idle, "{drag:?}");
+            assert_eq!(drag.clone().kept_on(&gone), Drag::Idle, "{drag:?}");
+            assert_eq!(drag.clone().kept_on(&locked), Drag::Idle, "{drag:?}");
+        }
+        for drag in held(&Origin::Tray) {
+            assert_eq!(drag.clone().kept_on(&quit), Drag::Idle, "{drag:?}");
+            assert_eq!(drag.clone().kept_on(&seated), Drag::Idle, "{drag:?}");
+        }
     }
 
     #[test]

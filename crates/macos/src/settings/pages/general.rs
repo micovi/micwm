@@ -261,7 +261,7 @@ impl View {
             return Some(row::LOCKED);
         }
         match row {
-            Row::Usage | Row::Crashes if !self.state.telemetry_allowed => Some(REFUSED),
+            Row::Usage | Row::Crashes if !self.state.telemetry_allowed() => Some(REFUSED),
             Row::Gaps
             | Row::DefaultLayout
             | Row::Border

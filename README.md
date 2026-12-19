@@ -201,7 +201,10 @@ your own:
 m.bind("alt-comma", "settings")
 ```
 
-Opening it again brings the open window to the front. It has four pages:
+Opening it again brings the open window to the front. Each time the window comes to
+the front it reads `init.lua`, `settings.json`, the login item and the telemetry
+choices again, so it shows what you changed elsewhere in the meantime. It has four
+pages:
 
 - **General:** the gaps, the default layout, the focus border (on or off, width,
   radius, and a colour from five swatches), starting at login, and the two telemetry
