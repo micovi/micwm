@@ -159,7 +159,7 @@ primary monitor. `visible` remains the focused workspace.
   with a `MonitorTarget::{Direction(Direction), Next, Prev}` that has `FromStr` and
   `Display`.
 - `WorkspaceView` has `monitor` (the ID in `micwm-core`, the name over IPC) and `ls` prints a monitors section:
-  name, ID, usable area, visible workspace, focus. A `monitors-changed` event joins
+  name, ID, usable area, visible workspace, focus. A `monitors_changed` event joins
   the event stream.
 - The menu bar item lists workspaces grouped by monitor, left to right, with a
   separator between groups. Each group has its visible workspace in a pill; the pill
