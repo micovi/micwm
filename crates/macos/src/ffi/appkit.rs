@@ -22,7 +22,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSAttributedStringKey, NSDictionary, NSDistributedNotificationCenter, NSNotification,
-    NSNotificationCenter, NSNotificationName, NSObject, NSPoint, NSRect, NSSize, NSString,
+    NSNotificationCenter, NSNotificationName, NSNumber, NSObject, NSPoint, NSRect, NSSize,
+    NSString, ns_string,
 };
 
 use crate::apps::{ActivationPolicy, AppInfo};
@@ -113,6 +114,52 @@ pub fn primary_screen(mtm: MainThreadMarker) -> Option<(FloatRect, FloatRect)> {
         h: rect.size.height,
     };
     Some((convert(frame), convert(visible)))
+}
+
+/// One `NSScreen`, in `NSScreen` coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenInfo {
+    /// The `CGDirectDisplayID`.
+    pub display: u32,
+    /// `localizedName`.
+    pub name: String,
+    /// `frame`.
+    pub frame: FloatRect,
+    /// `visibleFrame`: without menu bar and Dock.
+    pub visible: FloatRect,
+    /// `backingScaleFactor`: pixels per point.
+    pub scale: f64,
+}
+
+/// Every screen. The first is the primary one: its bottom-left corner is the
+/// `NSScreen` origin and its top-left corner the Accessibility origin. A screen
+/// without a display number is skipped.
+#[must_use]
+pub fn screens(mtm: MainThreadMarker) -> Vec<ScreenInfo> {
+    let convert = |rect: NSRect| FloatRect {
+        x: rect.origin.x,
+        y: rect.origin.y,
+        w: rect.size.width,
+        h: rect.size.height,
+    };
+    let mut found = Vec::new();
+    for screen in NSScreen::screens(mtm).to_vec() {
+        let description = screen.deviceDescription();
+        let Some(number) = description.objectForKey(ns_string!("NSScreenNumber")) else {
+            continue;
+        };
+        let Ok(number) = number.downcast::<NSNumber>() else {
+            continue;
+        };
+        found.push(ScreenInfo {
+            display: number.unsignedIntValue(),
+            name: screen.localizedName().to_string(),
+            frame: convert(screen.frame()),
+            visible: convert(screen.visibleFrame()),
+            scale: screen.backingScaleFactor(),
+        });
+    }
+    found
 }
 
 /// Which notification center a notification comes from.

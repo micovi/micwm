@@ -14,6 +14,8 @@ use crate::classify::{AxAttributes, BUILTIN_EXCEPTIONS, classify};
 use crate::failures::{self, FailureLog, FailureRecord};
 use crate::ffi::appkit;
 use crate::ffi::ax::{self, Element};
+use crate::ffi::display;
+use crate::geometry::cocoa_to_ax;
 use crate::names;
 use crate::window;
 use crate::worker::{AX_TIMEOUT_SECONDS, dump_focused};
@@ -118,6 +120,47 @@ pub fn screen() -> Result<Rect, PlatformError> {
 /// [`PlatformError::Failed`] off the main thread or without a screen.
 pub fn screen_frame() -> Result<Rect, PlatformError> {
     screen_frame_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+}
+
+/// One display as `NSScreen` reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedDisplay {
+    /// The name System Settings shows.
+    pub name: String,
+    /// The `CGDirectDisplayID`; it may change when the display is reconnected.
+    pub number: u32,
+    /// The UUID, the same across reconnects; `None` when macOS has none for it.
+    pub uuid: Option<String>,
+    /// The full frame in Accessibility coordinates.
+    pub frame: Rect,
+    /// The frame without menu bar and Dock, in Accessibility coordinates.
+    pub visible: Rect,
+    /// Pixels per point.
+    pub scale: f64,
+}
+
+/// Every display, the primary one first. Needs no permission.
+///
+/// # Errors
+///
+/// [`PlatformError::Failed`] off the main thread or without a screen.
+pub fn displays() -> Result<Vec<ProbedDisplay>, PlatformError> {
+    let unreadable = || PlatformError::Failed("the displays cannot be read".to_owned());
+    let mtm = appkit::main_thread().ok_or_else(unreadable)?;
+    let screens = appkit::screens(mtm);
+    let primary_height = screens.first().ok_or_else(unreadable)?.frame.h;
+    let mut found = Vec::with_capacity(screens.len());
+    for screen in screens {
+        found.push(ProbedDisplay {
+            uuid: display::uuid(screen.display),
+            number: screen.display,
+            name: screen.name,
+            frame: cocoa_to_ax(screen.frame, primary_height),
+            visible: cocoa_to_ax(screen.visible, primary_height),
+            scale: screen.scale,
+        });
+    }
+    Ok(found)
 }
 
 /// The apps the backend would manage, as pid and bundle ID. Needs no permission.

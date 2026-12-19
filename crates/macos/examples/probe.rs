@@ -1,13 +1,17 @@
 //! Read-only sanity check against the real desktop.
 //!
-//! It never prompts, writes a frame, focuses, closes, or registers a hotkey, and it
-//! prints no window titles.
+//! It never prompts, focuses, closes, or registers a hotkey, and it prints no window
+//! titles. Only `park` writes a frame.
 //!
 //! - No arguments: the screen rect, the number of managed apps, and, when the
 //!   Accessibility permission is already granted, how each app's windows classify.
 //! - `--dump <pid>`: the fixture JSON of that app's focused window.
 //! - `--loop`: runs the main loop for a moment to check waking and stopping. Only
 //!   without the Accessibility permission, so that no app is observed.
+//! - `displays`: every display with its number, UUID, frame, visible frame (both in
+//!   Accessibility coordinates), and scale factor.
+//! - `park <window-id> <x> <y>`: moves that window's top-left corner there through
+//!   the backend, keeping its size, and prints the frame read back 500 ms later.
 //!
 //! ```sh
 //! cargo run -p micwm-macos --example probe
@@ -21,7 +25,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use micwm_core::{Input, Pid, Platform, WindowKind};
+use micwm_core::{Input, Pid, Platform, PlatformError, Rect, WindowId, WindowKind};
 use micwm_macos::probe::{self, ExplainedReport};
 use micwm_macos::{Backend, MainLoop};
 
@@ -90,6 +94,68 @@ fn check_loop(out: &mut impl Write) -> io::Result<()> {
     )
 }
 
+fn print_displays(out: &mut impl Write) -> io::Result<()> {
+    let displays = match probe::displays() {
+        Ok(displays) => displays,
+        Err(error) => return writeln!(out, "displays not read: {error}"),
+    };
+    for (index, display) in displays.iter().enumerate() {
+        writeln!(
+            out,
+            "{index}: {:?} number={} uuid={} frame={:?} visible={:?} scale={}",
+            display.name,
+            display.number,
+            display.uuid.as_deref().unwrap_or("none"),
+            display.frame,
+            display.visible,
+            display.scale
+        )?;
+    }
+    Ok(())
+}
+
+/// The frame of a window as a sweep of the backend reports it.
+fn swept_frame(backend: &mut Backend, window: WindowId) -> Result<Rect, PlatformError> {
+    let windows = backend.sweep()?;
+    windows
+        .iter()
+        .find(|info| info.id == window)
+        .map(|info| info.frame)
+        .ok_or(PlatformError::NoSuchWindow(window))
+}
+
+/// Writes a position with the backend's `set_frame`, keeping the window's size, and
+/// reads the frame back.
+fn park_window(out: &mut impl Write, window: WindowId, x: i32, y: i32) -> io::Result<()> {
+    let main_loop = MainLoop::new().map_err(io::Error::other)?;
+    let (tx, _rx) = mpsc::channel::<Input>();
+    let mut backend = Backend::start(tx, main_loop.waker()).map_err(io::Error::other)?;
+    let before = swept_frame(&mut backend, window).map_err(io::Error::other)?;
+    let written = Rect::new(x, y, before.w, before.h);
+    writeln!(out, "before:    {before:?}")?;
+    writeln!(out, "written:   {written:?}")?;
+    backend
+        .set_frame(window, written)
+        .map_err(io::Error::other)?;
+    thread::sleep(Duration::from_millis(500));
+    let after = swept_frame(&mut backend, window).map_err(io::Error::other)?;
+    writeln!(out, "read back: {after:?}")?;
+    writeln!(out, "same as written: {}", after == written)
+}
+
+fn park(out: &mut impl Write, mut args: impl Iterator<Item = String>) -> io::Result<()> {
+    let window = args.next().and_then(|id| id.parse().ok());
+    let x = args.next().and_then(|x| x.parse().ok());
+    let y = args.next().and_then(|y| y.parse().ok());
+    let (Some(window), Some(x), Some(y)) = (window, x, y) else {
+        return writeln!(out, "usage: probe park <window-id> <x> <y>");
+    };
+    match park_window(out, WindowId(window), x, y) {
+        Ok(()) => Ok(()),
+        Err(error) => writeln!(out, "park failed: {error}"),
+    }
+}
+
 fn main() -> io::Result<()> {
     let mut out = io::stdout().lock();
     let trusted = micwm_macos::accessibility_trusted();
@@ -105,6 +171,8 @@ fn main() -> io::Result<()> {
                 Err(error) => writeln!(out, "dump failed: {error}"),
             }
         }
+        Some("displays") => print_displays(&mut out),
+        Some("park") => park(&mut out, args),
         Some(_) | None => {
             writeln!(out, "screen: {:?}", probe::screen())?;
             writeln!(out, "screen frame: {:?}", probe::screen_frame())?;
