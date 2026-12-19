@@ -3,8 +3,9 @@
 //! with a digit.
 //!
 //! The page keeps nothing of its own: the board is made from the state each time it
-//! is drawn or a pointer event arrives, and the drag, the scroll offset and the apps'
-//! faces live in [`State`], because the page is built again after every change.
+//! is drawn or a pointer event arrives, and the drag, the scroll offset, the page each
+//! crowded card shows and the apps' faces live in [`State`], because the page is built
+//! again after every change.
 
 mod draw;
 

@@ -15,7 +15,8 @@
 //!   `reset`, and after a [`State::load`] that found something changed (the window
 //!   reads everything again each time it comes to the front), so `build` may lay out
 //!   from `state.snapshot()` (rows that exist only while the border is on), and
-//!   whatever must outlive a rebuild (a scroll offset, a drag) belongs in `State`.
+//!   whatever must outlive a rebuild (a scroll offset, a drag, the page a crowded
+//!   card shows) belongs in `State`.
 //!   For anything else that changes what is drawn, call [`State::redraw`].
 //! - A control's `enabled` is `!locked && !state.frozen()`.
 
