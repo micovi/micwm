@@ -41,6 +41,8 @@ window writes it; it can also be edited by hand or by a script, followed by
 
 - `version` is required and must be `1`.
 - Every other key is optional. A missing key means the built-in default.
+- `null` for `gaps`, `default_layout` or `update_check` means the same as leaving the
+  key out.
 - `gaps` is a whole number from 0; `default_layout` is `"bsp"` or `"niri"`;
   `update_check` is `"daily"` or `"manual"`.
 - `border: null` or no `border` key means no border. Its fields have the ranges
@@ -194,7 +196,8 @@ The current version, the daily or manual choice (`update_check`), and "Check now
 ## Code
 
 - `crates/config/src/settings_file.rs`: `SettingsFile` (serde), `load`, `save`
-  (atomic), and applying it to a `Config`. `load` in `lib.rs` returns `Loaded`.
+  (atomic), and applying it to a `Config`. `load_pair` in `lib.rs` loads both files
+  and returns `Loaded`; `load` and `load_str` stay for `init.lua` alone.
   `Context` records which keys `m.set` assigned and which apps `m.rule` sent to a
   workspace.
 - `crates/core`: the `move-app` command, its parser entry, and its `World` method.

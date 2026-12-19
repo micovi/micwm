@@ -1,4 +1,4 @@
-//! `settings.json`: settings as data, written by the settings window.
+//! `settings.json`: settings as data, edited by hand, by a script, or through this type.
 //!
 //! The file is the base `init.lua` is evaluated over. See [`crate::load_pair`].
 

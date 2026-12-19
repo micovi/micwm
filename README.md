@@ -192,8 +192,8 @@ Two instances that both move windows would fight; do not run two real ones.
 
 ### settings.json
 
-`~/.config/micwm/settings.json`, next to `init.lua`, holds settings as data. The
-settings window writes it; it can also be edited by hand, followed by `micwm reload`.
+`~/.config/micwm/settings.json`, next to `init.lua`, holds settings as data. Edit it
+by hand or with a script, then run `micwm reload`.
 
 ```json
 {
@@ -209,12 +209,20 @@ settings window writes it; it can also be edited by hand, followed by `micwm rel
 }
 ```
 
-- `version` is required. Every other key is optional and has the meaning and the
-  ranges of the same field of `m.set`. `"border": null` or no `border` means no border.
+- `version` is required and must be `1`. Every other key is optional and has the
+  meaning and the ranges of the same field of `m.set`. `"border": null` or no `border`
+  means no border.
+- `null` for `gaps`, `default_layout` or `update_check` means the same as leaving the
+  key out: the built-in default.
+- Bundle IDs in `apps` are compared without case and written in lower case. The same
+  bundle ID twice, in different case, is an error.
 - With `app_workspaces.enabled`, each app's new windows open on its workspace, like
   `m.rule { app = ..., workspace = ... }`. With it off the list is kept and unused.
-- `init.lua` has the last word: a field given to `m.set` replaces the one of
-  `settings.json`, and an `m.rule` for an app wins over its entry in `apps`.
+- `init.lua` has the last word: a setting given to `m.set` makes the same key of
+  `settings.json` have no effect, and an `m.rule` for an app wins over its entry in
+  `apps`. An `init.lua` copied from an older default file has the line
+  `m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }`; remove it, or
+  the fields you want `settings.json` to decide.
 - An unknown key, a wrong type or a value out of range is reported like an error in
   `init.lua`, and the configuration in use stays.
 

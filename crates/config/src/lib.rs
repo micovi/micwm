@@ -91,6 +91,9 @@ pub const MEMORY_LIMIT_MIB: usize = 64;
 
 /// Loads the config file at `path`, without a `settings.json`.
 ///
+/// It does not read `settings.json`, whether or not one is next to `path`: use
+/// [`load_pair`] for the configuration the daemon runs with.
+///
 /// # Errors
 ///
 /// [`ErrorKind::Read`] when the file cannot be read (see
