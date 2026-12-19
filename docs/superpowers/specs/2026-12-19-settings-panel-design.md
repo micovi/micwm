@@ -95,9 +95,11 @@ There is no Save button.
 Sliders write on mouse up. If the write fails, the window shows the error in a red
 banner and puts the previous value back.
 
-If `settings.json` is invalid when the window opens, the window does not write over
-it. It shows the error and a "Reset settings" button, which writes a file with only
-`version`.
+If `settings.json` is invalid when the window opens, or when a change is about to be
+written, the window does not write over it. It shows the error, stops reacting, and
+offers a "Reset settings" button, which writes a file with only `version`. If the file
+can be read by the time the button is pressed, the button writes nothing and the
+window shows the file's values.
 
 ## Assigning an app
 

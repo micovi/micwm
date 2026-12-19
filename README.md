@@ -220,7 +220,10 @@ the note "set in init.lua" and does not react. To change it in the window, remov
 key from `m.set` in `init.lua` and run `micwm reload`.
 
 If `settings.json` has an error, the window shows it and changes nothing but for one
-button, "Reset settings", which replaces the file with an empty one.
+button, "Reset settings", which replaces the file with an empty one. This also holds
+when the file breaks while the window is open: the next change is not written, and the
+window shows the error. If you have repaired the file in the meantime, "Reset settings"
+leaves it alone and the window shows what it says.
 
 **The Workspaces page** assigns apps to workspaces. The switch at the top turns the
 whole feature on or off; while it is off the assignments are kept and apps open where

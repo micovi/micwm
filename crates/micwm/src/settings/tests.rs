@@ -289,16 +289,25 @@ fn a_change_that_cannot_be_written_changes_nothing_and_says_why() {
 }
 
 #[test]
-fn a_change_is_refused_while_the_file_cannot_be_read_and_reset_replaces_it() {
+fn a_change_to_a_file_that_cannot_be_read_writes_nothing_and_reports_the_file() {
     let dir = TempDir::new();
     let files = files(&dir);
     fs::write(&files.settings, "{").unwrap();
     let (sender, inputs) = crate::queue::queue();
-    let error = change(&files, &sender, Change::Gaps(12)).unwrap_err();
+    let snapshot = change(&files, &sender, Change::Gaps(12)).unwrap();
+    let error = snapshot.file_error.unwrap();
     assert!(error.contains("settings.json"), "{error}");
+    assert_eq!(snapshot.values.gaps, 8);
     assert_eq!(fs::read_to_string(&files.settings).unwrap(), "{");
     assert!(inputs.try_recv().is_err());
+}
 
+#[test]
+fn a_reset_replaces_a_file_that_cannot_be_read() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    fs::write(&files.settings, "{").unwrap();
+    let (sender, inputs) = crate::queue::queue();
     let snapshot = reset(&files, &sender).unwrap();
     assert_eq!(snapshot.file_error, None);
     assert_eq!(
@@ -306,6 +315,20 @@ fn a_change_is_refused_while_the_file_cannot_be_read_and_reset_replaces_it() {
         "{\n  \"version\": 1\n}\n"
     );
     assert_eq!(sent(&inputs), ["request Reload"]);
+}
+
+#[test]
+fn a_reset_leaves_a_file_that_has_been_repaired() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    let repaired = r#"{ "version": 1, "gaps": 20 }"#;
+    fs::write(&files.settings, repaired).unwrap();
+    let (sender, inputs) = crate::queue::queue();
+    let snapshot = reset(&files, &sender).unwrap();
+    assert_eq!(snapshot.file_error, None);
+    assert_eq!(snapshot.values.gaps, 20);
+    assert_eq!(fs::read_to_string(&files.settings).unwrap(), repaired);
+    assert!(sent(&inputs).is_empty());
 }
 
 #[test]
@@ -463,7 +486,8 @@ fn the_window_changes_the_files_through_its_actions() {
     assert_eq!(sent(&inputs), ["request Reload"]);
 
     fs::write(&opener.files.settings, "{").unwrap();
-    let error = (called.change)(Change::Gaps(4)).unwrap_err();
+    let refused = (called.change)(Change::Gaps(4)).unwrap();
+    let error = refused.file_error.unwrap();
     assert!(error.contains("settings.json"), "{error}");
     assert!(sent(&inputs).is_empty());
     let reset = (called.reset)().unwrap();

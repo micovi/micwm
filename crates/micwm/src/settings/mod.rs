@@ -47,7 +47,12 @@ impl Files {
 /// built-in defaults, and nothing is locked.
 #[must_use]
 pub fn snapshot(files: &Files) -> Snapshot {
-    let (file, file_error) = match read(files) {
+    snapshot_of(files, read(files))
+}
+
+/// The snapshot for `settings.json` as it was `read`.
+fn snapshot_of(files: &Files, read: Result<SettingsFile, String>) -> Snapshot {
+    let (file, file_error) = match read {
         Ok(file) => (file, None),
         Err(message) => (SettingsFile::default(), Some(message)),
     };
@@ -114,12 +119,18 @@ fn locked_apps(loaded: &Loaded) -> BTreeMap<String, String> {
 /// Writes one change to `settings.json`, asks the daemon to reload, and for an
 /// assignment sends the app's windows to the workspace.
 ///
+/// When the file cannot be read it is left alone and nothing is sent: the snapshot
+/// returned then says why in `file_error`, so the window offers its reset.
+///
 /// # Errors
 ///
-/// When the file cannot be read (it is then left alone), the change is not valid, or
-/// the file cannot be written. Nothing was changed and nothing was sent.
+/// When the change is not valid or the file cannot be written. Nothing was changed
+/// and nothing was sent.
 pub fn change(files: &Files, daemon: &DaemonSender, change: Change) -> Result<Snapshot, String> {
-    let mut file = read(files)?;
+    let mut file = match read(files) {
+        Ok(file) => file,
+        Err(message) => return Ok(snapshot_of(files, Err(message))),
+    };
     let moved = apply(&mut file, change)?;
     save(&file, files)?;
     reload(daemon);
@@ -161,12 +172,17 @@ fn save(file: &SettingsFile, files: &Files) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Replaces `settings.json` with an empty one and reloads.
+/// Replaces a `settings.json` that cannot be read with an empty one and reloads. A
+/// file that can be read now (it was repaired since the window last looked) is left
+/// alone: nothing is written or sent, and its snapshot is returned.
 ///
 /// # Errors
 ///
 /// When the file cannot be written. Nothing was sent.
 pub fn reset(files: &Files, daemon: &DaemonSender) -> Result<Snapshot, String> {
+    if let Ok(file) = read(files) {
+        return Ok(snapshot_of(files, Ok(file)));
+    }
     save(&SettingsFile::default(), files)?;
     reload(daemon);
     Ok(snapshot(files))
