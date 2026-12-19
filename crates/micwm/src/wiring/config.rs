@@ -1,4 +1,4 @@
-//! `init.lua` as the daemon's [`ConfigSource`].
+//! `init.lua` and `settings.json` as the daemon's [`ConfigSource`].
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use crate::seams::ConfigSource;
 /// The environment variable that names the config file.
 pub const CONFIG_ENV: &str = "MICWM_CONFIG";
 
-/// Loads one `init.lua`. A file that does not exist means the built-in defaults; a
-/// file with errors is an error, and the daemon then keeps what it has (the built-in
-/// defaults at start).
+/// Loads one `init.lua` over the `settings.json` next to it. A file that does not
+/// exist means the built-in defaults; a file with errors is an error, and the daemon
+/// then keeps what it has (the built-in defaults at start).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileConfig {
     path: PathBuf,
@@ -38,13 +38,18 @@ impl FileConfig {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// The settings file that is loaded under the config.
+    #[must_use]
+    pub fn settings_path(&self) -> PathBuf {
+        micwm_config::settings_path(&self.path)
+    }
 }
 
 impl ConfigSource for FileConfig {
     fn load(&self) -> Result<Config, String> {
-        match micwm_config::load(&self.path) {
-            Ok(config) => Ok(config),
-            Err(error) if error.is_not_found() => Ok(micwm_config::default_config()),
+        match micwm_config::load_pair(&self.path, &self.settings_path()) {
+            Ok(loaded) => Ok(loaded.config),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -108,5 +113,34 @@ mod tests {
         let expected = micwm_config::default_path();
         assert_eq!(FileConfig::at(None).path(), expected);
         assert_eq!(FileConfig::at(Some(OsString::new())).path(), expected);
+    }
+
+    #[test]
+    fn settings_json_next_to_the_config_is_read_under_it() {
+        let dir = TempDir::new();
+        let path = dir.path().join("init.lua");
+        let source = FileConfig::at(Some(path.clone().into_os_string()));
+        assert_eq!(source.settings_path(), dir.path().join("settings.json"));
+
+        fs::write(source.settings_path(), r#"{ "version": 1, "gaps": 20 }"#).unwrap();
+        let config = source.load().unwrap();
+        assert_eq!(config.settings.gaps, 20);
+        assert_eq!(config.bindings, micwm_config::default_config().bindings);
+
+        fs::write(&path, "require('micwm').set { gaps = 3 }\n").unwrap();
+        assert_eq!(source.load().unwrap().settings.gaps, 3);
+    }
+
+    #[test]
+    fn a_broken_settings_json_is_an_error_that_names_it() {
+        let dir = TempDir::new();
+        let path = dir.path().join("init.lua");
+        let source = FileConfig::at(Some(path.into_os_string()));
+        fs::write(source.settings_path(), r#"{ "version": 1, "gap": 20 }"#).unwrap();
+        let error = source.load().unwrap_err();
+        let settings = source.settings_path().display().to_string();
+        assert!(error.starts_with(&settings), "{error}");
+        assert!(error.contains("unknown field `gap`"), "{error}");
+        assert_eq!(source.fallback(), micwm_config::default_config());
     }
 }
