@@ -1,6 +1,6 @@
 //! Rendering every page, and the controls, to PNG files without showing a window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use micwm_core::{BorderColor, BorderStyle, UpdateCheck};
 use objc2::MainThreadMarker;
@@ -9,12 +9,15 @@ use objc2_app_kit::{NSApplication, NSWindow};
 use super::Settings;
 use crate::error::Error;
 use crate::ffi::onboarding::{self as native, Align, Canvas, Role};
+use crate::ffi::settings::{AppFace, app_at};
 use crate::onboarding::KeyPart;
 use crate::onboarding::pages::draw::card;
 use crate::onboarding::pages::rect;
 use crate::onboarding::style;
+use crate::settings::board::Board;
 use crate::settings::controls::{self, SliderHandlers, Switch};
 use crate::settings::drag::{Drag, Origin};
+use crate::settings::faces::Faces;
 use crate::settings::{Actions, Content, KeyRow, Page, layout};
 
 /// A picture [`snapshot`] takes.
@@ -24,13 +27,18 @@ struct Shot {
     page: Page,
     content: Content,
     drag: Drag,
+    /// How far the grid of the Workspaces page is scrolled.
+    scroll: f64,
+    /// Whether any app runs.
+    running: bool,
 }
 
-/// The app lifted in the dragging picture: it always runs, so it is in the tray unless
-/// the content assigns it.
-const LIFTED: &str = "com.apple.finder";
 /// The card the lifted icon is over: the third, workspace `3`.
 const TARGET: (usize, &str) = (2, "3");
+/// The workspace with more apps than a card shows, in its picture.
+const CROWDED: &str = "5";
+/// How many apps it has there.
+const CROWD: usize = 6;
 
 /// What the file error says in its picture.
 const SAMPLE_ERROR: &str = "/Users/someone/.config/micwm/settings.json: unknown key \
@@ -54,14 +62,26 @@ const EXTRA_KEYS: u8 = 9;
 /// # Errors
 ///
 /// When not on the main thread, a page cannot be rendered, or a file cannot be written.
-pub fn snapshot(content: Content, dir: &Path) -> std::io::Result<()> {
+pub fn snapshot(content: Content, running: &[PathBuf], dir: &Path) -> std::io::Result<()> {
     let mtm = MainThreadMarker::new().ok_or_else(|| std::io::Error::other(Error::NotMainThread))?;
     let _app = NSApplication::sharedApplication(mtm);
-    for shot in shots(content) {
+    let mut faces = Vec::new();
+    for path in running {
+        if let Some(face) = app_at(path) {
+            faces.push(face);
+        }
+    }
+    for shot in shots(content, &faces) {
         let name = shot.name;
-        let this = Settings::new(mtm, shot.content, idle());
+        let running = if shot.running {
+            faces.clone()
+        } else {
+            Vec::new()
+        };
+        let this = Settings::new(mtm, shot.content, idle(), Faces::fixed(running));
         this.state.show(shot.page);
         *this.state.drag.borrow_mut() = shot.drag;
+        this.state.scroll.set(shot.scroll);
         write(&this.window, name, dir, || this.rebuild())?;
     }
     let (window, root) = controls_sheet(mtm);
@@ -102,31 +122,107 @@ const fn file_name(page: Page) -> &'static str {
     }
 }
 
-/// Each page of the content as given, then the variants.
-fn shots(content: Content) -> Vec<Shot> {
-    let shot = |name, page, content| Shot {
+/// A picture of `page` with nothing held and nothing scrolled.
+const fn shot(name: &'static str, page: Page, content: Content) -> Shot {
+    Shot {
         name,
         page,
         content,
         drag: Drag::Idle,
+        scroll: 0.0,
+        running: true,
+    }
+}
+
+/// The board the Workspaces page shows for `content` while `running` run.
+fn board(content: &Content, running: &[AppFace]) -> Board {
+    let mut ids = Vec::new();
+    for face in running {
+        ids.push(face.id.clone());
+    }
+    let snapshot = &content.snapshot;
+    Board::new(&snapshot.values.assignments, &snapshot.locks.apps, &ids)
+}
+
+/// The first app of the tray lifted over the target card; nothing lifted when the
+/// tray is empty.
+fn lifted(board: &Board) -> Drag {
+    let Some(app) = board.tray.first() else {
+        return Drag::Idle;
     };
+    let target = layout::card(TARGET.0, 0.0);
+    Drag::Dragging {
+        app: app.clone(),
+        from: Origin::Tray,
+        pointer: (target.x + target.w / 2.0, target.y + target.h / 2.0),
+        target: Some(TARGET.1.to_owned()),
+    }
+}
+
+/// The first app that can be moved, selected; nothing selected when there is none.
+fn selected(board: &Board) -> Drag {
+    for column in &board.columns {
+        for seat in &column.apps {
+            if !seat.locked {
+                return Drag::Selected {
+                    app: seat.app.clone(),
+                    from: Origin::Workspace(column.name.clone()),
+                };
+            }
+        }
+    }
+    Drag::Idle
+}
+
+/// The Workspaces page with an icon lifted, an icon selected, assignments off, the
+/// grid scrolled to its end, a card with more apps than it shows, and nothing at all.
+fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
+    let page = Page::Workspaces;
+    let board = board(content, running);
+    let mut off = content.clone();
+    off.snapshot.values.assignments_enabled = false;
+    let mut crowded = content.clone();
+    let assignments = &mut crowded.snapshot.values.assignments;
+    for workspace in assignments.values_mut() {
+        CROWDED.clone_into(workspace);
+    }
+    for app in &board.tray {
+        if assignments.len() < CROWD {
+            assignments.insert(app.clone(), CROWDED.to_owned());
+        }
+    }
+    let mut empty = content.clone();
+    empty.snapshot.values.assignments.clear();
+    empty.snapshot.locks.apps.clear();
+    vec![
+        Shot {
+            drag: lifted(&board),
+            ..shot("workspaces-dragging", page, content.clone())
+        },
+        Shot {
+            drag: selected(&board),
+            ..shot("workspaces-selected", page, content.clone())
+        },
+        shot("workspaces-off", page, off),
+        Shot {
+            scroll: layout::max_scroll(board.columns.len()),
+            ..shot("workspaces-scrolled", page, content.clone())
+        },
+        shot("workspaces-crowded", page, crowded),
+        Shot {
+            running: false,
+            ..shot("workspaces-empty", page, empty)
+        },
+    ]
+}
+
+/// Each page of the content as given, then the variants.
+fn shots(content: Content, running: &[AppFace]) -> Vec<Shot> {
     let mut shots = Vec::new();
     for page in Page::ALL {
         shots.push(shot(file_name(page), page, content.clone()));
     }
-    let target = layout::card(TARGET.0, 0.0);
-    shots.push(Shot {
-        drag: Drag::Dragging {
-            app: LIFTED.to_owned(),
-            from: Origin::Tray,
-            pointer: (target.x + target.w / 2.0, target.y + target.h / 2.0),
-            target: Some(TARGET.1.to_owned()),
-        },
-        ..shot("workspaces-dragging", Page::Workspaces, content.clone())
-    });
-    let mut off = content.clone();
-    off.snapshot.values.assignments_enabled = false;
-    shots.push(shot("workspaces-off", Page::Workspaces, off));
+    shots.extend(workspaces_variants(&content, running));
     let mut long = content.clone();
     for number in 1..=EXTRA_KEYS {
         long.keys.push(KeyRow {

@@ -115,7 +115,6 @@ impl Painter {
     }
 
     /// Strokes a rounded rectangle with a dashed line inside its edge.
-    #[expect(dead_code, reason = "used by the settings window, added next")]
     pub fn dashed(&self, rect: Box2, radius: f64, role: Role, width: f64) {
         self.color(role).setStroke();
         let path = edge(rect, radius, width);
@@ -127,7 +126,6 @@ impl Painter {
 
     /// Draws the icon of the app at `bundle_path` in `rect`, or a rounded grey square
     /// with `fallback`'s first letter when the path is `None` or has no icon.
-    #[expect(dead_code, reason = "used by the settings window, added next")]
     pub fn app_icon(&self, bundle_path: Option<&Path>, rect: Box2, fallback: &str) {
         // The workspace has a generic icon for every path, also for one that is gone.
         let path = bundle_path

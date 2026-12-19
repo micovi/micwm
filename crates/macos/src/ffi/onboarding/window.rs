@@ -10,10 +10,10 @@ use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceCustomization,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBackingStoreType,
     NSBitmapImageFileType, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
-    NSWindowWillCloseNotification,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowDidBecomeKeyNotification,
+    NSWindowStyleMask, NSWindowTitleVisibility, NSWindowWillCloseNotification,
 };
-use objc2_foundation::{NSDictionary, NSNotification, NSNotificationCenter};
+use objc2_foundation::{NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName};
 
 use super::ns_rect;
 use crate::onboarding::art::Box2;
@@ -76,38 +76,75 @@ pub fn set_appearance(window: &NSWindow, dark: bool) {
     window.setAppearance(appearance.as_deref());
 }
 
+/// What tells an observer of a window apart, to end the observing with.
+type Token = Retained<ProtocolObject<dyn NSObjectProtocol>>;
+
+/// Calls `call` each time `window` posts the notification `name`.
+fn observe(window: &NSWindow, name: &NSNotificationName, call: impl Fn() + 'static) -> Token {
+    let block = RcBlock::new(move |_note: NonNull<NSNotification>| call());
+    let object: &AnyObject = window.as_ref();
+    // SAFETY: the object is the window the notification is about, and the block has
+    // the signature the method needs. With a nil queue the block runs on the posting
+    // thread; `NSWindow` posts its notifications on the main thread, where windows
+    // live, so the non-`Send` closure never leaves the main thread.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(name),
+            Some(object),
+            None,
+            &block,
+        )
+    }
+}
+
+fn unobserve(token: &Token) {
+    let token: &AnyObject = token.as_ref();
+    // SAFETY: the token is the observer `addObserverForName:` returned.
+    unsafe { NSNotificationCenter::defaultCenter().removeObserver(token) };
+}
+
 /// Watches a window closing. The watch ends when dropped.
 pub struct CloseWatch {
-    token: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    token: Token,
 }
 
 impl CloseWatch {
     /// Calls `closed` when `window` is about to close.
     pub fn new(_mtm: MainThreadMarker, window: &NSWindow, closed: impl Fn() + 'static) -> Self {
-        let block = RcBlock::new(move |_note: NonNull<NSNotification>| closed());
-        let object: &AnyObject = window.as_ref();
-        // SAFETY: the name is an immutable AppKit constant, the object is the window
-        // the notification is about, and the block has the signature the method needs.
-        // With a nil queue the block runs on the posting thread; `NSWindow` posts
-        // WillClose on the main thread, where windows live (`_mtm`), so the non-`Send`
-        // closure never leaves the main thread.
-        let token = unsafe {
-            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-                Some(NSWindowWillCloseNotification),
-                Some(object),
-                None,
-                &block,
-            )
-        };
-        Self { token }
+        // SAFETY: the name is an immutable AppKit constant.
+        let name = unsafe { NSWindowWillCloseNotification };
+        Self {
+            token: observe(window, name, closed),
+        }
     }
 }
 
 impl Drop for CloseWatch {
     fn drop(&mut self) {
-        let token: &AnyObject = self.token.as_ref();
-        // SAFETY: the token is the observer `addObserverForName:` returned.
-        unsafe { NSNotificationCenter::defaultCenter().removeObserver(token) };
+        unobserve(&self.token);
+    }
+}
+
+/// Watches a window taking the keyboard. The watch ends when dropped.
+pub struct KeyWatch {
+    token: Token,
+}
+
+impl KeyWatch {
+    /// Calls `became_key` each time `window` becomes the key window: when it is
+    /// opened, and when the user comes back to it from another window or app.
+    pub fn new(_mtm: MainThreadMarker, window: &NSWindow, became_key: impl Fn() + 'static) -> Self {
+        // SAFETY: the name is an immutable AppKit constant.
+        let name = unsafe { NSWindowDidBecomeKeyNotification };
+        Self {
+            token: observe(window, name, became_key),
+        }
+    }
+}
+
+impl Drop for KeyWatch {
+    fn drop(&mut self) {
+        unobserve(&self.token);
     }
 }
 

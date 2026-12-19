@@ -17,7 +17,7 @@ pub use self::scene::Scene;
 pub use self::shell::{copy, open_url, reveal};
 pub use self::timer::{Ticker, soon};
 pub use self::window::{
-    CloseWatch, bring_forward, cross_fade, new_window, set_appearance, window_png,
+    CloseWatch, KeyWatch, bring_forward, cross_fade, new_window, set_appearance, window_png,
 };
 
 use objc2::rc::Retained;

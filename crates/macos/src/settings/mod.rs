@@ -3,6 +3,7 @@
 pub mod board;
 mod controls;
 pub mod drag;
+mod faces;
 pub mod layout;
 mod pages;
 mod sidebar;
@@ -10,7 +11,7 @@ mod state;
 mod window;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use micwm_core::{BorderStyle, LayoutKind, UpdateCheck};
 
@@ -168,19 +169,30 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 }
 
 /// Renders every page in light and dark to `<dir>/<page>-<light|dark>.png` without
-/// showing the window, plus `workspaces-dragging-*.png` (an icon lifted over card 3),
-/// `workspaces-off-*.png` (assignments disabled), `general-locked-*.png` (all four
-/// settings locked), `general-custom-*.png` (values written by hand: gaps beyond the
-/// slider, a colour that is no swatch; telemetry refused by the environment),
-/// `general-plain-*.png` (no border, nothing locked), `general-error-*.png` (a file
-/// error with the reset button under the fullest page: all four settings locked),
-/// `keys-scroll-*.png` (more keys than fit), `updates-manual-*.png` (the policy
-/// unlocked and manual) and `controls-*.png` (the controls on, off and locked).
+/// showing the window. `running` are the app bundles shown as the running apps,
+/// whatever runs; those the content assigns no workspace wait in the tray. The
+/// variants:
+///
+/// - `workspaces-dragging-*.png`: the first app of the tray lifted over card 3.
+/// - `workspaces-selected-*.png`: the first assigned app selected.
+/// - `workspaces-off-*.png`: assignments disabled.
+/// - `workspaces-scrolled-*.png`: the grid scrolled to its end.
+/// - `workspaces-crowded-*.png`: six apps on workspace 5.
+/// - `workspaces-empty-*.png`: no assignments, no rules, nothing running.
+/// - `general-locked-*.png`: all four settings locked.
+/// - `general-custom-*.png`: values written by hand: gaps beyond the slider, a colour
+///   that is no swatch; telemetry refused by the environment.
+/// - `general-plain-*.png`: no border, nothing locked.
+/// - `general-error-*.png`: a file error with the reset button under the fullest
+///   page: all four settings locked.
+/// - `keys-scroll-*.png`: more keys than fit.
+/// - `updates-manual-*.png`: the policy unlocked and manual.
+/// - `controls-*.png`: the controls on, off and locked.
 ///
 /// # Errors
 ///
 /// When not on the main thread, a page cannot be rendered, or a file cannot be written.
 #[doc(hidden)]
-pub fn snapshot(content: Content, dir: &Path) -> std::io::Result<()> {
-    window::snapshot(content, dir)
+pub fn snapshot(content: Content, running: &[PathBuf], dir: &Path) -> std::io::Result<()> {
+    window::snapshot(content, running, dir)
 }

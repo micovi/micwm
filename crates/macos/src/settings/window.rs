@@ -9,11 +9,14 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSWindow;
 
 use crate::error::Error;
-use crate::ffi::onboarding::{self as native, Align, Canvas, CloseWatch, Painter, Role, text_size};
+use crate::ffi::onboarding::{
+    self as native, Align, Canvas, CloseWatch, KeyWatch, Painter, Role, text_size,
+};
 use crate::onboarding::pages::button::{Face, Look, button, button_width, card_button};
 use crate::onboarding::pages::draw::{card, ellipsize};
 use crate::onboarding::pages::rect;
 use crate::onboarding::style;
+use crate::settings::faces::Faces;
 use crate::settings::state::{Refresh, State};
 use crate::settings::{Actions, Content, Page, layout, pages, sidebar};
 
@@ -41,6 +44,8 @@ struct Settings {
     stale: Cell<bool>,
     closed: Cell<bool>,
     watch: RefCell<Option<CloseWatch>>,
+    /// Looks again at which apps run each time the user comes back to the window.
+    back: RefCell<Option<KeyWatch>>,
 }
 
 thread_local! {
@@ -59,14 +64,23 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
         native::bring_forward(&open.window, mtm);
         return Ok(());
     }
-    let this = Settings::new(mtm, content, actions);
+    let this = Settings::new(mtm, content, actions, Faces::live());
     let weak = Weak::clone(&this.me);
     *this.watch.borrow_mut() = Some(CloseWatch::new(mtm, &this.window, move || {
         if let Some(this) = weak.upgrade() {
             this.on_close();
         }
     }));
+    let weak = Weak::clone(&this.me);
+    *this.back.borrow_mut() = Some(KeyWatch::new(mtm, &this.window, move || {
+        if let Some(this) = weak.upgrade() {
+            this.state.faces.refresh(mtm);
+            this.state.redraw();
+        }
+    }));
     OPEN.with(|open| *open.borrow_mut() = Some(Rc::clone(&this)));
+    // The root takes the keys, for the Workspaces page.
+    this.window.makeFirstResponder(Some(&this.root));
     native::bring_forward(&this.window, mtm);
     // Before the app's run loop starts the app cannot take the focus yet; ask again
     // once the loop runs.
@@ -80,14 +94,23 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 }
 
 impl Settings {
-    fn new(mtm: MainThreadMarker, content: Content, actions: Actions) -> Rc<Self> {
+    /// A window that is not shown yet. `faces` knows the running apps: the system's,
+    /// or a fixed list for the pictures.
+    fn new(mtm: MainThreadMarker, content: Content, actions: Actions, faces: Faces) -> Rc<Self> {
         let (window, background) = native::new_window(mtm, (layout::WIDTH, layout::HEIGHT));
         let root = Canvas::new(mtm, pages::frame());
         background.addSubview(&root);
         root.on_draw(|p| {
             p.fill(rect(0.0, 0.0, p.width(), p.height()), 0.0, Role::Paper);
         });
-        let state = State::new(content, actions);
+        let state = State::new(content, actions, faces);
+        state.faces.refresh(mtm);
+        // Keys go to the board of the Workspaces page while it is shown; every other
+        // key is left to the window, as without a handler.
+        let keyed = Rc::clone(&state);
+        root.on_key(move |code| {
+            keyed.page() == Page::Workspaces && pages::workspaces::key(&keyed, code)
+        });
         let stage = Canvas::new(mtm, pages::frame());
         root.addSubview(&stage);
         root.addSubview(&sidebar::build(mtm, &state));
@@ -105,6 +128,7 @@ impl Settings {
             stale: Cell::new(false),
             closed: Cell::new(false),
             watch: RefCell::new(None),
+            back: RefCell::new(None),
         });
         let weak = Weak::clone(&this.me);
         this.state.on_refresh(move |what| {

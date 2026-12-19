@@ -1,6 +1,5 @@
 //! What the settings window asks the system: which apps run, where an app is
 //! installed and what it is called, and the panel to choose an app with.
-#![expect(dead_code, reason = "used by the settings window, added next")]
 
 use std::path::{Path, PathBuf};
 

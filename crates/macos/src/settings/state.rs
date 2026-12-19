@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::settings::drag::Drag;
+use crate::settings::faces::Faces;
 use crate::settings::{Actions, Change, Content, KeyRow, Page, Snapshot, Telemetry};
 
 /// What the state asks of the window after something changed.
@@ -54,15 +55,20 @@ pub struct State {
     pub telemetry: Cell<Telemetry>,
     /// Where the drag or the selection on the Workspaces page is.
     pub drag: RefCell<Drag>,
+    /// How far the grid of the Workspaces page is scrolled down.
+    pub scroll: Cell<f64>,
+    /// The names and icons of the apps on the Workspaces page.
+    pub faces: Faces,
     /// What the window calls. Use [`State::apply`] and [`State::reset`] instead of
     /// `actions.change` and `actions.reset`.
     pub actions: Actions,
 }
 
 impl State {
-    /// The state of a window opened with `content`, on the General page.
+    /// The state of a window opened with `content`, on the General page, that knows
+    /// apps by `faces`.
     #[must_use]
-    pub fn new(content: Content, actions: Actions) -> Rc<Self> {
+    pub fn new(content: Content, actions: Actions, faces: Faces) -> Rc<Self> {
         Rc::new(Self {
             snapshot: RefCell::new(content.snapshot),
             error: RefCell::new(None),
@@ -75,6 +81,8 @@ impl State {
             login: Cell::new(content.login),
             telemetry: Cell::new(content.telemetry),
             drag: RefCell::new(Drag::Idle),
+            scroll: Cell::new(0.0),
+            faces,
             actions,
         })
     }
@@ -119,10 +127,6 @@ impl State {
 
     /// Draws the whole window again. Call it after changing what a page shows without
     /// [`State::apply`]: `login`, `telemetry`, `drag`, a page's own cells.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the pages, added next")
-    )]
     pub fn redraw(&self) {
         self.ask(Refresh::Redraw);
     }
@@ -183,6 +187,7 @@ mod tests {
     use micwm_core::{LayoutKind, UpdateCheck};
 
     use super::*;
+    use crate::settings::faces::Faces;
     use crate::settings::{Locks, Values};
 
     fn snapshot(gaps: u32) -> Snapshot {
@@ -242,7 +247,7 @@ mod tests {
             },
             telemetry_allowed: true,
         };
-        State::new(content, actions(reset))
+        State::new(content, actions(reset), Faces::fixed(Vec::new()))
     }
 
     /// The refreshes a state asked for.

@@ -38,6 +38,8 @@ pub const ICON: f64 = 30.0;
 pub const ICON_STEP: f64 = 34.0;
 /// The width of the tray's label, before its first icon.
 pub const TRAY_LABEL: f64 = 72.0;
+/// Apps the tray shows: as many as fit with the add button after them.
+pub const TRAY_APPS: usize = 11;
 /// Icons a card shows before it counts the rest.
 pub const CARD_ICONS: usize = 4;
 /// How far the pointer moves before a press becomes a drag.
@@ -255,6 +257,15 @@ mod tests {
         );
         assert_eq!(hit(center(tray_icon(1)), &board, 0.0), Hit::Add);
         assert_eq!(hit(center(tray_icon(2)), &board, 0.0), Hit::Nothing);
+    }
+
+    #[test]
+    fn a_full_tray_keeps_the_add_button_inside() {
+        let add = tray_icon(TRAY_APPS);
+        let tray = tray();
+        assert!(add.x + add.w <= tray.x + tray.w - 10.0);
+        let next = tray_icon(TRAY_APPS + 1);
+        assert!(next.x + next.w > tray.x + tray.w - 10.0);
     }
 
     #[test]
