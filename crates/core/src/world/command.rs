@@ -38,6 +38,10 @@ impl World {
             Command::MoveToWorkspaceFollow(name) => {
                 self.move_to_workspace(&name, Follow::Follow, out)
             }
+            Command::MoveApp { app, workspace } => {
+                self.move_app(&app, &workspace, out);
+                Ok(())
+            }
             Command::Layout(kind) => self.set_layout(kind, out),
             Command::Close => {
                 out.close = Some(self.focused_window().ok_or(Error::NoFocusedWindow)?);
@@ -292,6 +296,13 @@ impl World {
         }
         Ok(())
     }
+
+    /// `move-app`: sends every window of an app to a workspace.
+    #[expect(
+        clippy::unused_self,
+        reason = "a stub until the next change fills it in"
+    )]
+    fn move_app(&mut self, _app: &str, _workspace: &str, _out: &mut Out) {}
 
     fn set_layout(&mut self, kind: LayoutKind, out: &mut Out) -> Result<(), Error> {
         let (screen, gaps) = (self.monitor.screen, self.gaps());

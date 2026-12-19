@@ -90,6 +90,14 @@ pub enum Command {
     /// show that workspace, and keep the window focused. The flag may also come
     /// before the name.
     MoveToWorkspaceFollow(String),
+    /// `move-app <bundle-id> <workspace>`: send every window of an app to a
+    /// workspace. The bundle ID is compared without case.
+    MoveApp {
+        /// The bundle ID of the app.
+        app: String,
+        /// The workspace name.
+        workspace: String,
+    },
     /// `layout bsp|niri`: choose the layout of the visible workspace.
     Layout(LayoutKind),
     /// `close`: ask the focused window to close.
@@ -133,6 +141,7 @@ impl fmt::Display for Command {
             Self::MoveToWorkspaceFollow(name) => {
                 write!(f, "move-to-workspace {name} {FOLLOW}")
             }
+            Self::MoveApp { app, workspace } => write!(f, "move-app {app} {workspace}"),
             Self::Layout(kind) => write!(f, "layout {kind}"),
             Self::Close => f.write_str("close"),
             Self::Retile => f.write_str("retile"),
@@ -222,6 +231,13 @@ impl<'a> Arguments<'a> {
         }
     }
 
+    /// A bundle ID and a workspace name.
+    fn move_app(&mut self) -> Result<Command, ParseError> {
+        let app = self.next("a bundle ID")?.to_owned();
+        let workspace = self.name()?;
+        Ok(Command::MoveApp { app, workspace })
+    }
+
     fn resize(&mut self) -> Result<Command, ParseError> {
         let direction = self.direction()?;
         let percent = self.next("a percent")?.parse()?;
@@ -250,7 +266,7 @@ fn exec(rest: &str) -> Result<Command, ParseError> {
 }
 
 /// The command names, in the order of the grammar.
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 15] = [
     "focus",
     "move",
     "swap",
@@ -260,6 +276,7 @@ const NAMES: [&str; 14] = [
     "split",
     "workspace",
     "move-to-workspace",
+    "move-app",
     "layout",
     "close",
     "retile",
@@ -279,6 +296,7 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "split" => Command::Split(arguments.direction()?),
         "workspace" => arguments.workspace()?,
         "move-to-workspace" => arguments.move_to_workspace()?,
+        "move-app" => arguments.move_app()?,
         "layout" => Command::Layout(arguments.next("`bsp` or `niri`")?.parse()?),
         "close" => Command::Close,
         "retile" => Command::Retile,
