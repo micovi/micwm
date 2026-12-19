@@ -165,6 +165,7 @@ fn command_text() -> impl Strategy<Value = String> {
     ];
     let name = prop::sample::select(vec!["1", "2", "web"]);
     let mode = prop::sample::select(vec!["default", "resize", "nope"]);
+    let monitor = prop::sample::select(vec!["left", "right", "up", "down", "next", "prev"]);
     prop_oneof![
         3 => direction.clone().prop_map(|d| format!("focus {d}")),
         1 => Just("focus next".to_owned()),
@@ -181,6 +182,9 @@ fn command_text() -> impl Strategy<Value = String> {
         1 => Just("workspace back".to_owned()),
         3 => name.clone().prop_map(|n| format!("move-to-workspace {n}")),
         1 => name.prop_map(|n| format!("move-to-workspace {n} --follow")),
+        2 => monitor.clone().prop_map(|m| format!("focus-monitor {m}")),
+        2 => monitor.clone().prop_map(|m| format!("move-to-monitor {m}")),
+        2 => monitor.prop_map(|m| format!("move-workspace-to-monitor {m}")),
         1 => Just("layout bsp".to_owned()),
         1 => Just("layout niri".to_owned()),
         1 => Just("close".to_owned()),

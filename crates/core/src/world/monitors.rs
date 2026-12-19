@@ -1,9 +1,12 @@
-//! Monitors connecting, disconnecting, and changing shape.
+//! Monitors connecting, disconnecting, and changing shape, and the commands that
+//! name a monitor.
 
 use std::collections::BTreeSet;
 
 use super::workspace::Workspace;
-use super::{Monitor, Out, World};
+use super::{Monitor, Out, Request, World};
+use crate::command::MonitorTarget;
+use crate::error::Error;
 use crate::event::EventKind;
 use crate::ids::WorkspaceId;
 use crate::monitor::{MonitorId, MonitorInfo};
@@ -111,4 +114,105 @@ impl World {
         out.touch();
         id
     }
+
+    /// The index of the monitor a target names, seen from the focused one. `None`
+    /// without a monitor on that side, and for `next` and `prev` with one monitor.
+    fn monitor_toward(&self, target: MonitorTarget) -> Option<usize> {
+        let infos = self.infos();
+        let from = self.focused_index();
+        let found = match target {
+            MonitorTarget::Direction(direction) => {
+                crate::monitor::neighbor(&infos, from, direction)
+            }
+            MonitorTarget::Next => step(&infos, from, Step::Forward),
+            MonitorTarget::Prev => step(&infos, from, Step::Back),
+        };
+        found.filter(|index| *index != from)
+    }
+
+    /// The workspace shown on the monitor a target names.
+    pub(super) fn visible_toward(&self, target: MonitorTarget) -> Option<WorkspaceId> {
+        let index = self.monitor_toward(target)?;
+        self.monitors.get(index).map(|monitor| monitor.visible)
+    }
+
+    /// `focus-monitor`: the monitor gets the focus, and so does the focused window of
+    /// the workspace it shows.
+    pub(super) fn focus_monitor(&mut self, target: MonitorTarget, out: &mut Out) {
+        if let Some(visible) = self.visible_toward(target) {
+            self.switch_to(visible, out);
+        }
+    }
+
+    /// `move-to-monitor`: the focused window joins the workspace shown on the monitor
+    /// and keeps the focus there.
+    pub(super) fn move_to_monitor(
+        &mut self,
+        target: MonitorTarget,
+        out: &mut Out,
+    ) -> Result<(), Error> {
+        let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
+        let Some(to) = self.visible_toward(target) else {
+            return Ok(());
+        };
+        let from = self.current();
+        self.assume_native_focus();
+        self.send_window(id, from, to);
+        out.touch();
+        self.show(to, out);
+        self.focus_moved(to, Request::Ours, out);
+        Ok(())
+    }
+
+    /// `move-workspace-to-monitor`: the focused workspace is shown on the monitor,
+    /// which becomes its home and takes the focus. The workspace that monitor showed
+    /// is hidden there, and the monitor left behind shows a fallback.
+    pub(super) fn move_workspace_to_monitor(&mut self, target: MonitorTarget, out: &mut Out) {
+        let (from, moved) = (self.focused_index(), self.current());
+        let Some(to) = self.monitor_toward(target) else {
+            return;
+        };
+        let Some(home) = self.monitors.get(to).map(|m| m.info.id.clone()) else {
+            return;
+        };
+        self.assume_native_focus();
+        if let Some(workspace) = self.workspaces.get_mut(&moved) {
+            workspace.home = home.clone();
+        }
+        if let Some(monitor) = self.monitors.get_mut(to) {
+            monitor.visible = moved;
+        }
+        let mut taken = BTreeSet::new();
+        for (index, monitor) in self.monitors.iter().enumerate() {
+            if index != from {
+                taken.insert(monitor.visible);
+            }
+        }
+        let fallback = self.fallback_for(from, &taken, out);
+        if let Some(monitor) = self.monitors.get_mut(from) {
+            monitor.visible = fallback;
+        }
+        self.focused = home;
+        out.touch();
+        self.focus_moved(moved, Request::Ours, out);
+    }
+}
+
+/// Which way `next` and `prev` go through the monitors.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Forward,
+    Back,
+}
+
+/// The monitor after or before `from`, going left to right, then top to bottom, and
+/// wrapping around.
+fn step(infos: &[MonitorInfo], from: usize, step: Step) -> Option<usize> {
+    let order = crate::monitor::ordered(infos);
+    let at = order.iter().position(|index| *index == from)?;
+    let ahead = match step {
+        Step::Forward => 1,
+        Step::Back => order.len().saturating_sub(1),
+    };
+    order.get((at + ahead) % order.len()).copied()
 }

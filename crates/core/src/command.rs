@@ -58,10 +58,47 @@ pub enum FocusTarget {
     Target(Target),
 }
 
+/// Which monitor a monitor command means, seen from the focused one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MonitorTarget {
+    /// The monitor on that side.
+    Direction(Direction),
+    /// The next monitor from left to right, then top to bottom, wrapping around.
+    Next,
+    /// The previous monitor in that order, wrapping around.
+    Prev,
+}
+
+impl fmt::Display for MonitorTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Direction(direction) => write!(f, "{direction}"),
+            Self::Next => f.write_str("next"),
+            Self::Prev => f.write_str("prev"),
+        }
+    }
+}
+
+impl FromStr for MonitorTarget {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Ok(direction) = s.parse() {
+            return Ok(Self::Direction(direction));
+        }
+        match s {
+            "next" => Ok(Self::Next),
+            "prev" => Ok(Self::Prev),
+            other => Err(ParseError::InvalidMonitorTarget(other.to_owned())),
+        }
+    }
+}
+
 /// A command that changes state. See the crate docs for the text grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// `focus <direction>|next|prev|<target>`.
+    /// `focus <direction>|next|prev|<target>`. A direction without a window on that
+    /// side leads to the monitor there.
     Focus(FocusTarget),
     /// `move <direction>`: move the focused tiled window within its layout.
     Move(Direction),
@@ -80,16 +117,27 @@ pub enum Command {
     Float,
     /// `split <direction>`: put the next new window on that side of the focused one.
     Split(Direction),
-    /// `workspace <name>`: show a workspace, creating it when needed. Never `back`.
+    /// `workspace <name>`: show a workspace on its monitor and focus that monitor,
+    /// creating the workspace on the focused monitor when needed. Never `back`.
     Workspace(String),
-    /// `workspace back`: show the workspace that was visible before the current one.
+    /// `workspace back`: show the workspace that had the focus before the current one.
     WorkspaceBack,
-    /// `move-to-workspace <name>`: send the focused window to a workspace.
+    /// `move-to-workspace <name>`: send the focused window to a workspace. On one
+    /// shown on another monitor it is on screen there at once.
     MoveToWorkspace(String),
     /// `move-to-workspace <name> --follow`: send the focused window to a workspace,
     /// show that workspace, and keep the window focused. The flag may also come
     /// before the name.
     MoveToWorkspaceFollow(String),
+    /// `focus-monitor <direction>|next|prev`: focus a monitor and the focused window
+    /// of the workspace it shows.
+    FocusMonitor(MonitorTarget),
+    /// `move-to-monitor <direction>|next|prev`: send the focused window to the
+    /// workspace shown on a monitor; the focus follows it.
+    MoveToMonitor(MonitorTarget),
+    /// `move-workspace-to-monitor <direction>|next|prev`: move the focused workspace
+    /// to a monitor, show it there, and make that monitor its home.
+    MoveWorkspaceToMonitor(MonitorTarget),
     /// `layout bsp|niri`: choose the layout of the visible workspace.
     Layout(LayoutKind),
     /// `close`: ask the focused window to close.
@@ -132,6 +180,11 @@ impl fmt::Display for Command {
             Self::MoveToWorkspace(name) => write!(f, "move-to-workspace {name}"),
             Self::MoveToWorkspaceFollow(name) => {
                 write!(f, "move-to-workspace {name} {FOLLOW}")
+            }
+            Self::FocusMonitor(target) => write!(f, "focus-monitor {target}"),
+            Self::MoveToMonitor(target) => write!(f, "move-to-monitor {target}"),
+            Self::MoveWorkspaceToMonitor(target) => {
+                write!(f, "move-workspace-to-monitor {target}")
             }
             Self::Layout(kind) => write!(f, "layout {kind}"),
             Self::Close => f.write_str("close"),
@@ -180,6 +233,10 @@ impl<'a> Arguments<'a> {
             "prev" => Ok(FocusTarget::Prev),
             target => Ok(FocusTarget::Target(target.parse()?)),
         }
+    }
+
+    fn monitor(&mut self) -> Result<MonitorTarget, ParseError> {
+        self.next("a direction, `next`, or `prev`")?.parse()
     }
 
     /// `workspace <name>` or `workspace back`.
@@ -250,7 +307,7 @@ fn exec(rest: &str) -> Result<Command, ParseError> {
 }
 
 /// The command names, in the order of the grammar.
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 17] = [
     "focus",
     "move",
     "swap",
@@ -260,6 +317,9 @@ const NAMES: [&str; 14] = [
     "split",
     "workspace",
     "move-to-workspace",
+    "focus-monitor",
+    "move-to-monitor",
+    "move-workspace-to-monitor",
     "layout",
     "close",
     "retile",
@@ -279,6 +339,9 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "split" => Command::Split(arguments.direction()?),
         "workspace" => arguments.workspace()?,
         "move-to-workspace" => arguments.move_to_workspace()?,
+        "focus-monitor" => Command::FocusMonitor(arguments.monitor()?),
+        "move-to-monitor" => Command::MoveToMonitor(arguments.monitor()?),
+        "move-workspace-to-monitor" => Command::MoveWorkspaceToMonitor(arguments.monitor()?),
         "layout" => Command::Layout(arguments.next("`bsp` or `niri`")?.parse()?),
         "close" => Command::Close,
         "retile" => Command::Retile,

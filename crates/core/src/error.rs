@@ -29,6 +29,9 @@ pub enum ParseError {
     /// Not a non-zero whole number from -100 to 100.
     #[error("invalid percent `{0}` (expected a non-zero whole number from -100 to 100)")]
     InvalidPercent(String),
+    /// Not a direction, `next`, or `prev`.
+    #[error("`{0}` is not a direction, `next`, or `prev`")]
+    InvalidMonitorTarget(String),
     /// Not `bsp` or `niri`.
     #[error("invalid layout `{0}`")]
     InvalidLayout(String),

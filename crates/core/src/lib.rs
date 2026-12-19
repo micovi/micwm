@@ -36,12 +36,12 @@
 //!
 //! | [`Input`] | Meaning |
 //! |---|---|
-//! | `WindowAppeared(WindowInfo)` | A window exists. New windows get the rules applied, join a workspace next to its focused window, and take that workspace's focus. For a known window the description is updated; an ignored window whose kind changed joins the layout. |
+//! | `WindowAppeared(WindowInfo)` | A window exists. New windows get the rules applied, join a workspace next to its focused window, and take that workspace's focus: the workspace a rule names, else the one shown on the monitor the window opened on. For a known window the description is updated; an ignored window whose kind changed joins the layout. |
 //! | `WindowGone(WindowId)` | The window is gone for certain (never send this for a timeout). Dropped while locked. Focus goes to the window of the workspace that had it before, else a neighbor in layout order. |
-//! | `WindowFocused(WindowId)` | The system focused a window. A window on a hidden workspace makes that workspace visible, unless the report repeats the previous one, is the first after a `Focus` effect for another window, or is the first after the visible workspace lost its last window (see [Focus](#focus)). |
+//! | `WindowFocused(WindowId)` | The system focused a window. Its workspace becomes the focused one: a hidden workspace is shown on its monitor, and that monitor gets the focus. A window on another workspace than the focused one is not followed when the report repeats the previous one, is the first after a `Focus` effect for another window, or is the first after the focused workspace lost its last window (see [Focus](#focus)). |
 //! | `NativeStateChanged { id, state }` | Fullscreen and minimized windows leave the layout and are inserted again, next to the focused window, when they return to `Normal`. A minimized window hands the focus on like a closed one. |
-//! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window on screen that is larger than requested gets that size as its minimum and the layout makes room (see [Minimum sizes](#minimum-sizes)); one that is smaller is not asked again; a visible floating window keeps the observed frame. |
-//! | `MonitorsChanged(Vec<MonitorInfo>)` | The connected monitors, all of them: sent at start and whenever displays, the Dock, or the menu bar change. Layouts fill the usable area of their monitor again. An empty list is dropped. |
+//! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window on screen that is larger than requested gets that size as its minimum and the layout makes room (see [Minimum sizes](#minimum-sizes)); one that is smaller is not asked again; a visible floating window keeps the observed frame. A window on screen whose center the user moved onto another monitor joins the workspace shown there, and takes the focus along when it had it; frames at a parking place and answers to a request teach nothing about that. |
+//! | `MonitorsChanged(Vec<MonitorInfo>)` | The connected monitors, all of them: sent at start and whenever displays, the Dock, or the menu bar change. A monitor that stays keeps the workspace it shows; a new one shows the workspace it showed when it was last connected, else another workspace at home there, else a new empty one named with the lowest unused number. Workspaces of a monitor that is gone are hidden on the primary monitor until it returns. Layouts fill the usable area of their monitor again and parked windows move to the new parking places. When the focused monitor is gone the primary one has the focus. An empty list is dropped. |
 //! | `Sweep(Vec<WindowInfo>)` | Full reconcile: unknown windows appear, missing ones are removed (not while locked), and every frame that is off is written again. Each window gets at most one `SetFrame`, its final one, however many windows the sweep adds. Frames in a sweep teach no minimum sizes. Send `WindowFocused` for the frontmost window afterwards. |
 //! | `LockChanged(LockState)` | While locked, `WindowGone` and `Sweep` remove nothing. |
 //! | `Command(Command)` | A parsed command; see the grammar below. |
@@ -53,7 +53,7 @@
 //! # Effects
 //!
 //! `apply` returns effects in this order: [`Effect::SetFrame`] for windows of the
-//! visible workspace, `SetFrame` for windows being parked, at most one
+//! workspaces that are shown, `SetFrame` for windows being parked, at most one
 //! [`Effect::Focus`], at most one [`Effect::Close`], at most one [`Effect::Exec`], at
 //! most one [`Effect::ToggleShortcuts`], then [`Effect::Publish`] events.
 //! A `SetFrame` is emitted only when the frame differs from the last one requested for
@@ -69,11 +69,11 @@
 //!
 //! # Focus
 //!
-//! When the focused window of the visible workspace goes away (`WindowGone`, or
+//! When the focused window of the focused workspace goes away (`WindowGone`, or
 //! minimized, which includes its app being hidden), the window of that workspace
 //! that had the focus most recently gets it, else its neighbor in layout order, and a
 //! `Focus` effect follows. When no window is left the workspace stays visible and
-//! empty, and the next `WindowFocused` naming a window on a hidden workspace is the
+//! empty, and the next `WindowFocused` naming a window on another workspace is the
 //! system's own pick (often another window of the same app): it is dropped and
 //! recorded, so its repeats are dropped too. Any other report, a later one, or one
 //! after a workspace switch is followed as usual, so Cmd-Tab to an app on another
@@ -81,7 +81,7 @@
 //!
 //! # Minimum sizes
 //!
-//! A tiled window of the visible workspace (not zoomed) that reports a frame larger
+//! A tiled window of a shown workspace (not zoomed) that reports a frame larger
 //! than requested on an axis has that length as its minimum. Within a split, a child
 //! then gets at least the minimum of its windows (summed with the gaps along the
 //! split, the largest across it) and its sibling the rest; the stored ratio does not
@@ -104,9 +104,30 @@
 //! # Workspaces and parking
 //!
 //! Workspaces are virtual and created on demand by name; `1` exists from the start and
-//! none is ever deleted. The visible workspace is the focused one. Windows of the other
-//! workspaces are parked: moved so their top-left corner is one point inside the
-//! bottom-right corner of the screen, keeping the size they have on screen.
+//! none is ever deleted. There is one set of workspaces for all monitors.
+//!
+//! - Every workspace has a *home*: the monitor it belongs to. A workspace created by
+//!   name is at home on the focused monitor; `move-workspace-to-monitor` changes the
+//!   home.
+//! - The *host* of a workspace is the monitor it is laid out and parked on: its home
+//!   while that monitor is connected, else the primary monitor.
+//! - Every connected monitor shows exactly one workspace, one that it hosts, and no
+//!   workspace is shown on two monitors. [`World::monitors`] lists them.
+//! - One monitor has the focus ([`World::focused_monitor`]). The workspace it shows is
+//!   the focused workspace, and the focused window of that workspace is
+//!   [`World::focused_window`]. Commands that name no workspace act on it.
+//!
+//! The windows of a shown workspace fill the usable area of its host. The windows of
+//! every other workspace are parked for their host, keeping the size they have on
+//! screen, at the first of these places ([`monitor::park_frame`]):
+//!
+//! 1. the top-left corner of the window one point inside the bottom-right corner of the
+//!    host's usable area, when the window then meets no other monitor;
+//! 2. else its top-right corner one point inside the bottom-left corner of that area,
+//!    under the same test;
+//! 3. else its top-left corner one point inside the bottom-right corner of the monitor
+//!    that reaches furthest right, then furthest down, beyond which no monitor lies.
+//!
 //! [`World::restore_frames`] gives the on-screen frame of every parked window; the
 //! daemon persists it and writes those frames when it quits.
 //!
@@ -128,15 +149,19 @@
 //!           | "move" direction
 //!           | "swap" target
 //!           | "resize" direction percent
-//!           | "zoom" | "float" | "close"
+//!           | "zoom" | "float" | "close" | "retile"
 //!           | "split" direction
 //!           | "workspace" (name | "back")
 //!           | "move-to-workspace" ("--follow" name | name ["--follow"])
+//!           | "focus-monitor" monitor
+//!           | "move-to-monitor" monitor
+//!           | "move-workspace-to-monitor" monitor
 //!           | "layout" ("bsp" | "niri")
 //!           | "mode" name
 //!           | "shortcuts"
 //!           | "exec" shell-line
 //! direction = "left" | "right" | "up" | "down"
+//! monitor   = direction | "next" | "prev"
 //! percent   = whole number, -100..100, not 0
 //! target    = "focused" | "window:" id | "workspace:" id | "#" position | name
 //! name      = one word without ":", not starting with "#", not "focused"
@@ -145,29 +170,33 @@
 //!
 //! | Command | Behavior |
 //! |---|---|
-//! | `focus <direction>` | Nearest tiled window of the visible workspace by frame geometry; floating windows are never the target. No neighbor: nothing happens. |
+//! | `focus <direction>` | Nearest tiled window of the focused workspace by frame geometry; floating windows are never the target. Without one, the monitor on that side gets the focus: the nearest tiled window of the workspace it shows is focused, else the focused window of that workspace, else nothing on an empty one. Without a monitor there either, nothing happens; with no focused window that fails with [`Error::NoFocusedWindow`]. |
 //! | `focus next` / `prev` | Layout order (tiled, then floating), wrapping. |
-//! | `focus <target>` | Focuses a window anywhere, showing its workspace. |
+//! | `focus <target>` | Focuses a window anywhere, showing its workspace on its monitor. |
 //! | `move <direction>` | Exchanges the focused tiled window with its neighbor across the nearest split. |
 //! | `swap <target>` | Exchanges the focused tiled window with another tiled window, also across workspaces. |
 //! | `resize <direction> <percent>` | Moves the focused window's edge toward the direction by a percentage of the parent split. A window without a split on that side moves its opposite edge the same way. Ratios stay within 10%..90%. |
 //! | `zoom` | Toggles zoom of the focused tiled window. |
-//! | `float` | Toggles the focused window between tiled and floating. A window that starts to float is centered in the screen inside the gaps, 60% wide and 70% tall, never below its known minimum. |
+//! | `float` | Toggles the focused window between tiled and floating. A window that starts to float is centered in the usable area of its monitor inside the gaps, 60% wide and 70% tall, never below its known minimum. |
 //! | `split <direction>` | The next window inserted goes on that side of its anchor. |
-//! | `workspace <name>` | Shows the workspace, creating it when needed. |
-//! | `workspace back` | Shows the workspace that was visible before the current one; repeated, it toggles between the two. Without one it does nothing. `back` is reserved here: a workspace named `back` (a rule can create one) is not shown by `workspace back`; focusing one of its windows shows it, and `move-to-workspace back` still sends windows there. |
-//! | `move-to-workspace <name>` | Sends the focused window there without following it. |
+//! | `workspace <name>` | Shows the workspace on its monitor and focuses that monitor; one already shown on another monitor only gets the focus. A new name creates the workspace on the focused monitor. |
+//! | `workspace back` | Shows the workspace that had the focus before the current one, on its monitor; repeated, it toggles between the two. Without one it does nothing. `back` is reserved here: a workspace named `back` (a rule can create one) is not shown by `workspace back`; focusing one of its windows shows it, and `move-to-workspace back` still sends windows there. |
+//! | `move-to-workspace <name>` | Sends the focused window there without following it. On a workspace shown on another monitor the window is on screen at once. |
 //! | `move-to-workspace <name> --follow` | Sends the focused window there, shows that workspace, and keeps the window focused. The flag may come before the name. |
-//! | `layout bsp` / `niri` | Sets the layout of the visible workspace. `niri` fails with [`Error::UnsupportedLayout`] in v1. |
+//! | `focus-monitor <direction>` / `next` / `prev` | Focuses a monitor and the focused window of the workspace it shows; an empty one is focused too. A direction means the monitor that lies wholly on that side and shares the longest stretch of that edge, then the nearest. `next` and `prev` go through the monitors from left to right, then top to bottom, and wrap around. Without a monitor there, and with one monitor, nothing happens. |
+//! | `move-to-monitor <direction>` / `next` / `prev` | Sends the focused window to the workspace shown on that monitor; the focus goes with it. Fails with [`Error::NoFocusedWindow`] without one; without a monitor there nothing happens. |
+//! | `move-workspace-to-monitor <direction>` / `next` / `prev` | Shows the focused workspace on that monitor, which becomes its home and gets the focus. The workspace that monitor showed is hidden there. The monitor left behind shows the previous workspace when it hosts it, else its oldest workspace that is not shown, else a new empty one named with the lowest unused number. Without a monitor there nothing happens. |
+//! | `layout bsp` / `niri` | Sets the layout of the focused workspace. `niri` fails with [`Error::UnsupportedLayout`] in v1. |
 //! | `close` | Emits [`Effect::Close`]; the window leaves the model on `WindowGone`. |
-//! | `retile` | Requests the layout frame of every tiled window of the visible workspace again and forgets their learned minimum sizes, so windows moved or resized with the mouse go back. Floating windows and hidden workspaces are left alone. |
+//! | `retile` | Requests the layout frame of every tiled window of the focused workspace again and forgets their learned minimum sizes, so windows moved or resized with the mouse go back. Floating windows and hidden workspaces are left alone. |
 //! | `mode <name>` | Switches the binding mode; unknown names fail with [`Error::UnknownMode`]. |
 //! | `shortcuts` | Emits [`Effect::ToggleShortcuts`]; the world does not change. |
 //! | `exec <shell command>` | Emits [`Effect::Exec`] with the rest of the line; the world does not change. |
 //!
 //! Targets are described at [`Target`]. Queries (`ls`, `inspect`, `whoami`) are not
 //! commands; the daemon answers them from the read API: [`World::windows`],
-//! [`World::workspaces`], [`World::focused_window`], [`World::mode`],
+//! [`World::workspaces`], [`World::monitors`], [`World::focused_monitor`],
+//! [`World::focused_window`], [`World::mode`],
 //! [`World::revision`], [`World::resolve`], [`World::window_of_pid`].
 //!
 //! # Geometry
@@ -199,7 +228,7 @@ mod testing;
 pub mod window;
 pub mod world;
 
-pub use crate::command::{Command, FocusTarget, Percent};
+pub use crate::command::{Command, FocusTarget, MonitorTarget, Percent};
 pub use crate::config::{
     BorderColor, BorderStyle, Config, DEFAULT_MODE, Rule, Settings, UpdateCheck,
 };

@@ -324,6 +324,286 @@ fn focusing_a_window_on_the_other_monitor_focuses_that_monitor() {
     assert_eq!(shown_on(&world, "a"), "1");
 }
 
+fn c() -> MonitorInfo {
+    mon("c", Rect::new(1800, 0, 800, 600), false)
+}
+
+fn focused_on(world: &World) -> &str {
+    &world.focused_monitor().info.id.0
+}
+
+#[test]
+fn focus_monitor_focuses_the_window_there() {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    world.apply(Input::WindowFocused(id(1))).unwrap();
+    let effects = run(&mut world, "focus-monitor right");
+    assert_eq!(focus_effect(&effects), Some(3));
+    assert_eq!(set_frames(&effects), vec![]);
+    assert_eq!(focused_on(&world), "b");
+    assert!(events(&effects).contains(&focused(3, 2)));
+}
+
+#[test]
+fn focus_monitor_reaches_an_empty_monitor() {
+    let mut world = two();
+    let effects = run(&mut world, "focus-monitor next");
+    assert_eq!(focus_effect(&effects), None);
+    assert_eq!(set_frames(&effects), vec![]);
+    assert_eq!(focused_on(&world), "b");
+    assert_eq!(world.focused_window(), None);
+    // A new workspace is created on the monitor that has the focus.
+    run(&mut world, "workspace 9");
+    assert_eq!(shown_on(&world, "b"), "9");
+    assert_eq!(shown_on(&world, "a"), "1");
+}
+
+#[test]
+fn monitor_commands_do_nothing_without_a_monitor_there() {
+    let mut world = two();
+    for text in [
+        "focus-monitor left",
+        "move-to-monitor up",
+        "move-workspace-to-monitor down",
+    ] {
+        assert_eq!(run(&mut world, text), vec![], "{text}");
+    }
+    let mut alone = world_with(2);
+    for text in [
+        "focus-monitor next",
+        "focus-monitor prev",
+        "move-to-monitor next",
+        "move-workspace-to-monitor prev",
+        "move-workspace-to-monitor right",
+    ] {
+        assert_eq!(run(&mut alone, text), vec![], "{text}");
+    }
+    assert_eq!(alone.workspaces().len(), 1);
+}
+
+#[test]
+fn next_and_prev_wrap() {
+    let mut world = two();
+    // Listed out of order: the order is by position, not by the platform's list.
+    world.apply(monitors_changed(vec![a(), c(), b()])).unwrap();
+    assert_eq!(focused_on(&world), "a");
+    run(&mut world, "focus-monitor next");
+    assert_eq!(focused_on(&world), "b");
+    run(&mut world, "focus-monitor next");
+    assert_eq!(focused_on(&world), "c");
+    run(&mut world, "focus-monitor next");
+    assert_eq!(focused_on(&world), "a");
+    run(&mut world, "focus-monitor prev");
+    assert_eq!(focused_on(&world), "c");
+    run(&mut world, "focus-monitor prev");
+    assert_eq!(focused_on(&world), "b");
+}
+
+#[test]
+fn a_direction_names_the_adjacent_monitor() {
+    let mut world = two();
+    world.apply(monitors_changed(vec![a(), b(), c()])).unwrap();
+    run(&mut world, "focus-monitor right");
+    assert_eq!(focused_on(&world), "b");
+    run(&mut world, "focus-monitor right");
+    assert_eq!(focused_on(&world), "c");
+    assert_eq!(run(&mut world, "focus-monitor right"), vec![]);
+    assert_eq!(run(&mut world, "focus-monitor up"), vec![]);
+    run(&mut world, "focus-monitor left");
+    assert_eq!(focused_on(&world), "b");
+}
+
+#[test]
+fn move_to_monitor_takes_the_focus_along() {
+    let mut world = two();
+    let effects = run(&mut world, "move-to-monitor right");
+    assert_eq!(set_frames(&effects), vec![(1, A), (2, B)]);
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(focused_on(&world), "b");
+    assert_eq!(tiled(&world, 1), vec![1]);
+    assert_eq!(tiled(&world, 2), vec![2]);
+    assert!(events(&effects).contains(&focused(2, 2)));
+}
+
+#[test]
+fn move_to_monitor_needs_a_focused_window() {
+    let mut world = World::new(config(), a());
+    world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(
+        fail(&mut world, "move-to-monitor right"),
+        Error::NoFocusedWindow
+    );
+    // Also when no monitor is on that side.
+    assert_eq!(
+        fail(&mut world, "move-to-monitor left"),
+        Error::NoFocusedWindow
+    );
+}
+
+#[test]
+fn move_workspace_to_monitor_changes_its_home() {
+    let mut world = two();
+    let effects = run(&mut world, "move-workspace-to-monitor right");
+    // 500x600 halves of A become 400x600 halves of B.
+    assert_eq!(
+        set_frames(&effects),
+        vec![
+            (1, Rect::new(1000, 0, 400, 600)),
+            (2, Rect::new(1400, 0, 400, 600))
+        ]
+    );
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(shown_on(&world, "b"), "1");
+    // B's old workspace 2 is hidden on B; A got a new empty workspace.
+    assert_eq!(shown_on(&world, "a"), "3");
+    assert_eq!(focused_on(&world), "b");
+    let view = world.workspace_by_id(WorkspaceId(1)).unwrap();
+    assert_eq!(view.monitor.0, "b");
+    // The home moved: after an unplug and replug it returns to B.
+    world.apply(monitors_changed(vec![a()])).unwrap();
+    world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(shown_on(&world, "b"), "1");
+}
+
+#[test]
+fn move_workspace_to_monitor_parks_what_the_monitor_showed() {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    let effects = run(&mut world, "move-workspace-to-monitor next");
+    // Window 3 filled B. Its workspace stays at home on B, which has A on its left
+    // and parks in its bottom-right corner.
+    assert_eq!(
+        set_frames(&effects),
+        vec![
+            (1, Rect::new(1000, 0, 400, 600)),
+            (2, Rect::new(1400, 0, 400, 600)),
+            (3, Rect::new(1799, 599, 800, 600)),
+        ]
+    );
+    assert_eq!(
+        world.workspace_by_id(WorkspaceId(2)).unwrap().monitor.0,
+        "b"
+    );
+}
+
+#[test]
+fn the_monitor_a_workspace_left_shows_the_previous_one() {
+    let mut world = two();
+    run(&mut world, "workspace 3");
+    run(&mut world, "workspace 1");
+    run(&mut world, "move-workspace-to-monitor right");
+    assert_eq!(shown_on(&world, "b"), "1");
+    assert_eq!(shown_on(&world, "a"), "3");
+    assert_eq!(world.workspaces().len(), 3);
+}
+
+#[test]
+fn focus_in_a_direction_crosses_to_the_next_monitor() {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    world.apply(Input::WindowFocused(id(2))).unwrap();
+    let effects = run(&mut world, "focus right");
+    assert_eq!(focus_effect(&effects), Some(3));
+    assert_eq!(set_frames(&effects), vec![]);
+    assert_eq!(focused_on(&world), "b");
+    let effects = run(&mut world, "focus left");
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(focused_on(&world), "a");
+}
+
+#[test]
+fn focus_in_a_direction_stays_on_the_monitor_while_a_window_is_there() {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    world.apply(Input::WindowFocused(id(1))).unwrap();
+    let effects = run(&mut world, "focus right");
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(focused_on(&world), "a");
+}
+
+#[test]
+fn focus_across_monitors_picks_the_nearest_window_not_the_focused_one() {
+    let mut world = two();
+    for n in [3, 4] {
+        world
+            .apply(appear_at(n, Rect::new(1100, 100, 400, 300)))
+            .unwrap();
+    }
+    // B shows 3 | 4 and its workspace focuses 4.
+    assert_eq!(
+        world.workspace_by_id(WorkspaceId(2)).unwrap().focused,
+        Some(id(4))
+    );
+    let effects = run(&mut world, "focus right");
+    assert_eq!(focus_effect(&effects), Some(3));
+}
+
+#[test]
+fn focus_across_monitors_takes_the_focused_window_when_none_is_tiled() {
+    let mut world = two();
+    let floating = WindowInfo {
+        frame: Rect::new(1100, 100, 400, 300),
+        ..info(3, "com.example.app3", WindowKind::Floating)
+    };
+    world.apply(Input::WindowAppeared(floating)).unwrap();
+    let effects = run(&mut world, "focus right");
+    assert_eq!(focus_effect(&effects), Some(3));
+    assert_eq!(focused_on(&world), "b");
+}
+
+#[test]
+fn focus_in_a_direction_reaches_an_empty_monitor() {
+    let mut world = two();
+    let effects = run(&mut world, "focus right");
+    assert_eq!(focus_effect(&effects), None);
+    assert_eq!(focused_on(&world), "b");
+    // From the empty monitor a direction leads back to a window.
+    let effects = run(&mut world, "focus left");
+    assert_eq!(focus_effect(&effects), Some(2));
+    assert_eq!(focused_on(&world), "a");
+}
+
+#[test]
+fn focus_in_a_direction_without_a_window_or_a_monitor_there_fails() {
+    let mut world = two();
+    run(&mut world, "focus-monitor right");
+    assert_eq!(fail(&mut world, "focus right"), Error::NoFocusedWindow);
+    assert_eq!(fail(&mut world, "focus up"), Error::NoFocusedWindow);
+    // With a focused window it is not an error.
+    run(&mut world, "focus-monitor left");
+    assert_eq!(run(&mut world, "focus up"), vec![]);
+}
+
+#[test]
+fn workspace_names_a_workspace_on_any_monitor() {
+    let mut world = two();
+    let effects = run(&mut world, "workspace 2");
+    assert_eq!(set_frames(&effects), vec![]);
+    assert_eq!(focused_on(&world), "b");
+    run(&mut world, "workspace back");
+    assert_eq!(focused_on(&world), "a");
+    run(&mut world, "workspace 9");
+    assert_eq!(shown_on(&world, "a"), "9");
+    assert_eq!(shown_on(&world, "b"), "2");
+}
+
+#[test]
+fn move_to_workspace_shown_elsewhere_puts_the_window_on_screen_there() {
+    let mut world = two();
+    let effects = run(&mut world, "move-to-workspace 2");
+    assert_eq!(set_frames(&effects), vec![(1, A), (2, B)]);
+    assert_eq!(focused_on(&world), "a");
+    assert_eq!(focus_effect(&effects), Some(1));
+}
+
 proptest! {
     /// Apps that refuse frames are not dragging their windows: every request is
     /// answered in the end and each window stays on the monitor it opened on.
