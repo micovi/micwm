@@ -1,6 +1,6 @@
 //! Inputs from the platform: windows appearing, leaving, and changing.
 
-use super::{Echo, FocusRequest, Out, Request, Window, World};
+use super::{Echo, FocusRequest, Out, Placed, Request, Window, World};
 use crate::config::{Config, DEFAULT_MODE};
 use crate::event::{EventKind, LockState};
 use crate::geometry::{Rect, Size};
@@ -54,9 +54,14 @@ impl World {
             .is_some_and(|window| window.state().is_arranged() && !self.is_shown(window.workspace))
     }
 
-    /// Where a new floating window goes. One found exactly at the parking corner was
-    /// left there by a run that could not put it back; it is centered on the screen.
-    fn floating_frame_for(&self, frame: Rect) -> Rect {
+    /// Where a new window floats: where it is, on the display it is on. One found
+    /// exactly at a parking place was left there by a run that could not put it back;
+    /// it is centered on the monitor that holds its one visible point.
+    fn floating_place_for(&self, frame: Rect) -> Placed {
+        self.placed_where_it_is(self.off_the_parking_place(frame))
+    }
+
+    fn off_the_parking_place(&self, frame: Rect) -> Rect {
         if !self.is_park_position(frame) {
             return frame;
         }
@@ -90,7 +95,7 @@ impl World {
             kind,
             native,
             requested: Some(frame),
-            floating_frame: self.floating_frame_for(frame),
+            floating: self.floating_place_for(frame),
             home: None,
             minimum: Size::default(),
             learned: Size::default(),
@@ -165,12 +170,12 @@ impl World {
             return;
         }
         let (kind, workspace) = self.classify(info, out);
-        let floating_frame = self.floating_frame_for(info.frame);
+        let floating = self.floating_place_for(info.frame);
         if let Some(window) = self.windows.get_mut(&id) {
             window.kind = kind;
             window.workspace = workspace;
             window.requested = Some(info.frame);
-            window.floating_frame = floating_frame;
+            window.floating = floating;
         }
         self.joined(id, out);
     }
@@ -310,13 +315,14 @@ impl World {
     }
 
     /// The on-screen frame of a window that is parked now, `None` for any other.
-    fn parked_frame_home(&self, id: WindowId) -> Option<Rect> {
+    fn parked_frame_home(&self, id: WindowId) -> Option<Placed> {
         let window = self.windows.get(&id)?;
         if self.is_shown(window.workspace) {
             return None;
         }
         let workspace = self.workspace(window.workspace)?;
-        self.on_screen_frames(workspace).get(&id).copied()
+        let frame = self.on_screen_frames(workspace).get(&id).copied()?;
+        Some(self.placed_on_host(window.workspace, frame))
     }
 
     /// A window went fullscreen or was minimized. A fullscreen window keeps its focus; a
@@ -386,6 +392,7 @@ impl World {
         let had_focus = self.focused_window() == Some(id);
         let focus_there = self.workspace(to).and_then(|ws| ws.focused);
         self.send_window(id, from, to);
+        self.dropped(id, to);
         out.touch();
         if had_focus {
             self.show(to, out);
@@ -400,6 +407,21 @@ impl World {
             }
             // It is the only window there: on the current workspace it has the focus.
             None => self.focus_moved(to, Request::Ours, out),
+        }
+    }
+
+    /// A floating window stays where the user dropped it: that is its place on the
+    /// monitor of its new workspace.
+    fn dropped(&mut self, id: WindowId, workspace: WorkspaceId) {
+        let Some(frame) = self.windows.get(&id).map(|window| window.info.frame) else {
+            return;
+        };
+        let place = self.placed_on_host(workspace, frame);
+        if let Some(window) = self.windows.get_mut(&id)
+            && window.state() == WindowState::Floating
+        {
+            window.floating = place;
+            window.requested = Some(frame);
         }
     }
 
@@ -468,12 +490,25 @@ impl World {
         }
     }
 
+    /// Records the frame a window was seen at. A floating window on screen keeps the
+    /// frame the user gave it as its place, with these exceptions:
+    ///
+    /// - A frame at a parking place: a late report from before the window came back
+    ///   on screen.
+    /// - The frame last requested: the answer to that request. The place stays as it
+    ///   is, which for a window on another display than the one it was put on is
+    ///   where it goes back to.
+    /// - A frame on another monitor than the one that hosts its workspace: the window
+    ///   is on its way there, or the system moved it while displays changed.
     fn record_frame(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
         let parked = self.is_park_position(frame);
-        let shown = self
-            .windows
-            .get(&id)
-            .is_some_and(|window| self.is_shown(window.workspace));
+        let Some(window) = self.windows.get(&id) else {
+            return;
+        };
+        let shown = self.is_shown(window.workspace);
+        let host = self.host(window.workspace);
+        let at_home = crate::monitor::containing(&self.monitors, frame) == host;
+        let place = self.placed_on_host(window.workspace, frame);
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
@@ -481,11 +516,9 @@ impl World {
             window.info.frame = frame;
             out.touch();
         }
-        // A floating window keeps the frame the user gave it. A frame at the parking
-        // corner is a late report from before the window came back on screen.
         let floating = window.state() == WindowState::Floating && shown;
-        if floating && !parked {
-            window.floating_frame = frame;
+        if floating && !parked && at_home && window.requested != Some(frame) {
+            window.floating = place;
             window.requested = Some(frame);
         }
     }

@@ -39,6 +39,49 @@ impl AsRef<MonitorInfo> for Monitor {
     }
 }
 
+/// A frame and the display it was chosen on, so that the place can be found again
+/// when the display moves or changes size, or when another one takes its part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Placed {
+    frame: Rect,
+    /// The frame of the display.
+    display: Rect,
+}
+
+impl Placed {
+    /// The frame on a monitor. On the display it was chosen on it is the frame as it
+    /// is. On any other it keeps its distance from the display's top-left corner, and
+    /// is then moved, and shrunk when it must be, to lie inside the usable area.
+    fn on(self, host: &MonitorInfo) -> Rect {
+        if host.frame == self.display {
+            return self.frame;
+        }
+        let moved = Rect {
+            x: self
+                .frame
+                .x
+                .saturating_sub(self.display.x)
+                .saturating_add(host.frame.x),
+            y: self
+                .frame
+                .y
+                .saturating_sub(self.display.y)
+                .saturating_add(host.frame.y),
+            ..self.frame
+        };
+        within(moved, host.usable)
+    }
+}
+
+/// A rectangle moved into an area by the shortest way, and shrunk to it where it is
+/// larger.
+fn within(rect: Rect, area: Rect) -> Rect {
+    let (w, h) = (rect.w.min(area.w), rect.h.min(area.h));
+    let x = rect.x.min(area.right().saturating_sub(w)).max(area.x);
+    let y = rect.y.min(area.bottom().saturating_sub(h)).max(area.y);
+    Rect::new(x, y, w, h)
+}
+
 /// A window in the model.
 #[derive(Debug, Clone)]
 struct Window {
@@ -52,11 +95,11 @@ struct Window {
     /// `None` after the window was out of the layout: its real frame is unknown.
     requested: Option<Rect>,
     /// Where the window sits on screen while it floats.
-    floating_frame: Rect,
+    floating: Placed,
     /// The on-screen frame of a window that left the layout (minimized, or its app
     /// hidden) while it was parked. It still sits at the parking corner and must be
     /// put back at quit like every parked window.
-    home: Option<Rect>,
+    home: Option<Placed>,
     /// The smallest size the layout gives the window, learned from frames it refused
     /// to shrink to. Zero on an axis without a known minimum.
     minimum: Size,
@@ -283,11 +326,34 @@ impl World {
         self.monitors.iter().position(|m| m.info.id == *id)
     }
 
+    /// The monitor a workspace is laid out and parked on.
+    fn host_info(&self, workspace: WorkspaceId) -> Option<&MonitorInfo> {
+        self.monitors.get(self.host(workspace)).map(|m| &m.info)
+    }
+
     /// The usable area a workspace is laid out in.
     fn area_of(&self, workspace: WorkspaceId) -> Rect {
-        self.monitors
-            .get(self.host(workspace))
-            .map_or(Rect::new(0, 0, 0, 0), |m| m.info.usable)
+        self.host_info(workspace)
+            .map_or(Rect::new(0, 0, 0, 0), |info| info.usable)
+    }
+
+    /// A frame chosen on the display that hosts a workspace.
+    fn placed_on_host(&self, workspace: WorkspaceId, frame: Rect) -> Placed {
+        let display = self.host_info(workspace).map_or(frame, |info| info.frame);
+        Placed { frame, display }
+    }
+
+    /// A frame chosen on the display it is on.
+    fn placed_where_it_is(&self, frame: Rect) -> Placed {
+        let index = crate::monitor::containing(&self.monitors, frame);
+        let display = self.monitors.get(index).map_or(frame, |m| m.info.frame);
+        Placed { frame, display }
+    }
+
+    /// Where a window floats on the monitor that hosts its workspace now.
+    fn floating_frame(&self, window: &Window) -> Rect {
+        self.host_info(window.workspace)
+            .map_or(window.floating.frame, |host| window.floating.on(host))
     }
 
     /// Whether a frame sits where some monitor parks a window of its size.

@@ -166,7 +166,7 @@ impl World {
         let window = self.windows.get(&focused)?;
         let floats = self.workspace(here)?.floating.contains(&focused);
         Some(if floats {
-            window.floating_frame
+            self.floating_frame(window)
         } else {
             window.info.frame
         })
@@ -280,6 +280,9 @@ impl World {
         let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
         let current = self.current();
         let (screen, gaps) = (self.area_of(current), self.gaps());
+        let area = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
+        let minimum = self.windows.get(&id).map(|window| window.minimum);
+        let place = self.placed_on_host(current, centered(area, minimum.unwrap_or_default()));
         let (Some(window), Some(workspace)) =
             (self.windows.get_mut(&id), self.workspaces.get_mut(&current))
         else {
@@ -288,8 +291,7 @@ impl World {
         match window.state() {
             WindowState::Tiled => {
                 window.kind = WindowKind::Floating;
-                let area = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
-                window.floating_frame = centered(area, window.minimum);
+                window.floating = place;
                 workspace.add_floating(id);
             }
             WindowState::Floating => {

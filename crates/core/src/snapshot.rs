@@ -80,8 +80,14 @@ pub struct WindowSnapshot {
     pub workspace: String,
     /// The effective kind, after rules and `float`: `tiled` or `floating`.
     pub kind: WindowKind,
-    /// Where the window sits while it floats.
+    /// Where the window sits while it floats, on the display it was put there.
     pub floating_frame: Rect,
+    /// The frame of that display. On another display, or once this one moved or
+    /// changed size, the window keeps its distance from the display's top-left corner
+    /// and is moved inside the usable area. `None`, as in files written before this
+    /// was saved, means the display that hosts the window's workspace at the restore.
+    #[serde(default)]
+    pub floating_display: Option<Rect>,
     /// The minimum size learned for it; zero on an axis without one.
     pub minimum: Size,
 }

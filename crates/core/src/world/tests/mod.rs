@@ -1,4 +1,5 @@
 mod commands;
+mod floating;
 mod focus_loss;
 mod inputs;
 mod invariants;

@@ -20,13 +20,14 @@ impl World {
         minimums
     }
 
-    /// Where the arranged windows of a workspace sit when it is visible.
+    /// Where the arranged windows of a workspace sit when it is visible: the tiled
+    /// ones in the usable area of its host, the floating ones at their place on it.
     pub(super) fn on_screen_frames(&self, workspace: &Workspace) -> BTreeMap<WindowId, Rect> {
         let minimums = self.minimums();
         let mut frames = workspace.frames(self.area_of(workspace.id), self.gaps(), &minimums);
         for id in &workspace.floating {
             if let Some(window) = self.windows.get(id) {
-                frames.insert(*id, window.floating_frame);
+                frames.insert(*id, self.floating_frame(window));
             }
         }
         frames
@@ -94,14 +95,16 @@ impl World {
     }
 
     /// The on-screen frame of every parked window, including windows that left the
-    /// layout while parked (minimized, or their app hidden). The daemon saves this on
+    /// layout while parked (minimized, or their app hidden), each on the monitor that
+    /// hosts its workspace now. The daemon saves this on
     /// each change and writes these frames at quit, on a signal, and after a crash.
     #[must_use]
     pub fn restore_frames(&self) -> BTreeMap<WindowId, Rect> {
         let mut frames = BTreeMap::new();
         for (id, window) in &self.windows {
-            if let Some(home) = window.home {
-                frames.insert(*id, home);
+            let host = self.host_info(window.workspace);
+            if let (Some(home), Some(host)) = (window.home, host) {
+                frames.insert(*id, home.on(host));
             }
         }
         for workspace in self.workspaces.values() {

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::workspace::Workspace;
-use super::{Echo, Out, Window, World};
+use super::{Echo, Out, Placed, Window, World};
 use crate::event::Effect;
 use crate::geometry::Rect;
 use crate::ids::{WindowId, WorkspaceId};
@@ -46,7 +46,8 @@ impl World {
                 app_id: window.info.app_id.clone(),
                 workspace: self.name_of(window.workspace),
                 kind: window.kind,
-                floating_frame: window.floating_frame,
+                floating_frame: window.floating.frame,
+                floating_display: Some(window.floating.display),
                 minimum: window.minimum,
             });
         }
@@ -113,6 +114,9 @@ impl World {
     /// - A window of the snapshot that is not present is dropped and its split
     ///   collapses. A workspace may end up empty; it is kept.
     /// - A present window that is not restored joins as a new window would, with rules.
+    /// - A floating window is on screen on the monitor that hosts its workspace: at
+    ///   its saved frame on the display it was put on, else at the same distance from
+    ///   the top-left corner of the host, moved inside its usable area.
     /// - A workspace keeps its home monitor, connected or not; one without a home in
     ///   the snapshot is at home on the primary monitor. It is laid out in the area
     ///   of its host: its home when connected, else the primary monitor.
@@ -143,16 +147,13 @@ impl World {
         snapshot.validate()?;
         let kept = kept_windows(snapshot, present);
         let ids = workspace_ids(snapshot);
-        let mut windows = BTreeMap::new();
+        self.workspaces = self.restored_workspaces(snapshot, &kept);
+        self.windows = BTreeMap::new();
         for (info, saved) in kept.values() {
             let workspace = ids.get(saved.workspace.as_str()).copied();
-            windows.insert(
-                info.id,
-                restored_window(info, saved, workspace.unwrap_or(WorkspaceId(1))),
-            );
+            let window = self.restored_window(info, saved, workspace.unwrap_or(WorkspaceId(1)));
+            self.windows.insert(info.id, window);
         }
-        self.workspaces = self.restored_workspaces(snapshot, &kept);
-        self.windows = windows;
         self.next_workspace = u32::try_from(snapshot.workspaces.len())
             .unwrap_or(u32::MAX)
             .saturating_add(1);
@@ -250,6 +251,32 @@ impl World {
         self.previous = self.previous.filter(|id| *id != self.current());
     }
 
+    /// A window of the snapshot as it is now. Its floating place counts as chosen on
+    /// the display the snapshot names, else on the one that hosts its workspace.
+    fn restored_window(
+        &self,
+        info: &WindowInfo,
+        saved: &WindowSnapshot,
+        workspace: WorkspaceId,
+    ) -> Window {
+        let here = self.placed_on_host(workspace, saved.floating_frame);
+        Window {
+            info: info.clone(),
+            workspace,
+            kind: saved.kind,
+            native: NativeState::Normal,
+            requested: Some(info.frame),
+            floating: Placed {
+                display: saved.floating_display.unwrap_or(here.display),
+                ..here
+            },
+            home: None,
+            minimum: saved.minimum,
+            learned: saved.minimum,
+            earlier: Vec::new(),
+        }
+    }
+
     /// Puts restored windows that were in no list (minimized or fullscreen at the
     /// snapshot) into their workspace's layout, without taking its focus.
     fn place_out_of_layout(&mut self, kept: &BTreeMap<WindowId, (&WindowInfo, &WindowSnapshot)>) {
@@ -324,19 +351,4 @@ fn restored_workspace(
         .zoomed
         .filter(|window| present(*window) && workspace.focused == Some(*window));
     workspace
-}
-
-fn restored_window(info: &WindowInfo, saved: &WindowSnapshot, workspace: WorkspaceId) -> Window {
-    Window {
-        info: info.clone(),
-        workspace,
-        kind: saved.kind,
-        native: NativeState::Normal,
-        requested: Some(info.frame),
-        floating_frame: saved.floating_frame,
-        home: None,
-        minimum: saved.minimum,
-        learned: saved.minimum,
-        earlier: Vec::new(),
-    }
 }
