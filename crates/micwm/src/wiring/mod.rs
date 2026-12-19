@@ -245,6 +245,40 @@ fn settings_opener(files: Files, daemon: DaemonSender, menu: Weak<MenuContext>) 
     })
 }
 
+/// The menu's context, which also opens the settings window. The menu opens the
+/// window and the window uses the menu's context, so the opener holds the context
+/// weakly: the caller keeps the context alive.
+fn shared_context(
+    sender: &DaemonSender,
+    config: &FileConfig,
+    state: &Path,
+    after_stop: &Rc<Cell<AfterStop>>,
+) -> Rc<MenuContext> {
+    Rc::new_cyclic(|menu| {
+        menu_context(
+            sender.clone(),
+            (config.path(), state),
+            Rc::clone(after_stop),
+            settings_opener(Files::of(config), sender.clone(), Weak::clone(menu)),
+        )
+    })
+}
+
+/// Logs the version, whether this is a dry run, and the files in use.
+fn announce_start(writes: Writes, paths: &ServerPaths, config: &FileConfig) {
+    log::info(&format!(
+        "micwm {} starting{}: socket {}, state {}, config {}",
+        env!("CARGO_PKG_VERSION"),
+        match writes {
+            Writes::Real => "",
+            Writes::DryRun => " as a DRY RUN (no window is moved, focused, or closed)",
+        },
+        paths.socket.display(),
+        paths.state.display(),
+        config.path().display(),
+    ));
+}
+
 fn prepare_start(writes: Writes) -> anyhow::Result<Option<u64>> {
     if writes == Writes::DryRun {
         return Ok(None);
@@ -281,17 +315,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     signals::forward_shutdown(&sender).context("installing the signal handler")?;
 
     let config = FileConfig::from_env();
-    log::info(&format!(
-        "micwm {} starting{}: socket {}, state {}, config {}",
-        env!("CARGO_PKG_VERSION"),
-        match options.writes {
-            Writes::Real => "",
-            Writes::DryRun => " as a DRY RUN (no window is moved, focused, or closed)",
-        },
-        paths.socket.display(),
-        paths.state.display(),
-        config.path().display(),
-    ));
+    announce_start(options.writes, &paths, &config);
     // Inert in a dry run and in builds without an app key.
     crate::telemetry::start(&paths.state, options.writes);
     let platform_inputs = sender
@@ -307,16 +331,8 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     }
     let hotkeys = hotkey_sink(options, &sender);
     let after_stop = Rc::new(Cell::new(AfterStop::Exit));
-    // The menu opens the settings window and the window uses the menu's context, so
-    // the opener holds the context weakly; `context` lives until this function ends.
-    let context = Rc::new_cyclic(|menu| {
-        menu_context(
-            sender.clone(),
-            (config.path(), &paths.state),
-            Rc::clone(&after_stop),
-            settings_opener(Files::of(&config), sender.clone(), Weak::clone(menu)),
-        )
-    });
+    // Lives until this function ends.
+    let context = shared_context(&sender, &config, &paths.state, &after_stop);
     let open_settings = Rc::clone(&context.open_settings);
     let menu_bar = match MenuBarItem::new() {
         Ok(item) => Some(StatusMenu::new(item, Rc::clone(&context))),
