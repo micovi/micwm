@@ -31,6 +31,8 @@ struct Shot {
     scroll: f64,
     /// Whether any app runs.
     running: bool,
+    /// How many clicks the "+N" chip of the crowded card has had.
+    turns: u8,
 }
 
 /// The card the lifted icon is over: the third, workspace `3`.
@@ -83,6 +85,9 @@ pub fn snapshot(content: Content, running: &[PathBuf], dir: &Path) -> std::io::R
         this.state.show(shot.page);
         *this.state.drag.borrow_mut() = shot.drag;
         this.state.scroll.set(shot.scroll);
+        for _ in 0..shot.turns {
+            this.state.turn(CROWDED);
+        }
         write(&this.window, name, dir, || this.rebuild())?;
     }
     let (window, root) = controls_sheet(mtm);
@@ -133,6 +138,7 @@ const fn shot(name: &'static str, page: Page, content: Content) -> Shot {
         drag: Drag::Idle,
         scroll: 0.0,
         running: true,
+        turns: 0,
     }
 }
 
@@ -177,7 +183,8 @@ fn selected(board: &Board) -> Drag {
 }
 
 /// The Workspaces page with an icon lifted, an icon selected, assignments off, the
-/// grid scrolled to its end, a card with more apps than it shows, and nothing at all.
+/// grid scrolled to its end, a card with more apps than it shows on its first and on
+/// its second page, and nothing at all.
 fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
     let page = Page::Workspaces;
     let board = board(content, running);
@@ -210,7 +217,11 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
             scroll: layout::max_scroll(board.columns.len()),
             ..shot("workspaces-scrolled", page, content.clone())
         },
-        shot("workspaces-crowded", page, crowded),
+        shot("workspaces-crowded", page, crowded.clone()),
+        Shot {
+            turns: 1,
+            ..shot("workspaces-paged", page, crowded)
+        },
         Shot {
             running: false,
             ..shot("workspaces-empty", page, empty)

@@ -184,6 +184,7 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 /// - `workspaces-off-*.png`: assignments disabled.
 /// - `workspaces-scrolled-*.png`: the grid scrolled to its end.
 /// - `workspaces-crowded-*.png`: six apps on workspace 5.
+/// - `workspaces-paged-*.png`: the same after a click on the card's "+3".
 /// - `workspaces-empty-*.png`: no assignments, no rules, nothing running.
 /// - `general-locked-*.png`: all four settings locked.
 /// - `general-custom-*.png`: values written by hand: gaps beyond the slider, a colour

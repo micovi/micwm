@@ -169,7 +169,12 @@ The advanced page.
 - A tray under the grid with the running apps that have no assignment, at most 11 of
   them, and a "+" that opens a file panel at `/Applications` to pick any app.
 - An app in `Locked.apps` is shown on the workspace its rule names, with a lock, and
-  cannot be dragged.
+  cannot be dragged. On a card the apps that can be moved come first, then the locked
+  ones.
+- A card has four icon slots. With more than four apps it shows three and a "+N" chip
+  in the last slot, N being the apps not shown. A click on the chip shows the next
+  three, and after the last page the first again. The chip works with the toggle off
+  too, and a drop on it is a drop on its card.
 - An assigned app that is not installed is shown as a tile with a letter. There is no
   tooltip: the hint line under the grid shows its name while it is selected or
   dragged.

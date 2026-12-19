@@ -13,6 +13,7 @@ use crate::onboarding::style;
 use crate::settings::board::{Board, Column};
 use crate::settings::controls;
 use crate::settings::drag::Drag;
+use crate::settings::layout::Pages;
 use crate::settings::pages::heading;
 use crate::settings::state::State;
 use crate::settings::{Page, layout};
@@ -45,6 +46,13 @@ const NAME: Font = Font {
     size: 11.5,
     weight: Weight::Medium,
     family: Family::Mono,
+    tracking: 0.0,
+};
+/// The count on the chip of a crowded card.
+const MORE: Font = Font {
+    size: 11.5,
+    weight: Weight::Medium,
+    family: Family::Sans,
     tracking: 0.0,
 };
 /// How much of an icon's side is clear around the app's shape. The squares drawn
@@ -99,6 +107,8 @@ struct Scene<'a> {
     state: &'a State,
     mtm: MainThreadMarker,
     board: Board,
+    /// Which page of its apps each crowded card shows.
+    pages: Pages,
     drag: Drag,
     scroll: f64,
     mode: Mode,
@@ -150,6 +160,7 @@ pub fn page(p: &Painter, state: &State, mtm: MainThreadMarker) {
         mtm,
         scroll: scroll_of(state, &board),
         board,
+        pages: state.pages.borrow().clone(),
         drag: state.drag.borrow().clone(),
         mode: mode_of(&snapshot),
     };
@@ -194,8 +205,8 @@ fn workspace(p: &Painter, scene: &Scene, frame: Box2, column: &Column) {
     let left = frame.x + frame.w - style::CARD_PAD - text_size(&name, NAME).0;
     let ink = (NAME, Role::Secondary);
     p.text(&name, (left, frame.y + NAME_TOP), ink, Align::Left);
-    let (icons, rest) = layout::shown(column.apps.len());
-    for (slot, seat) in column.apps.iter().take(icons).enumerate() {
+    let (seats, rest) = layout::seats(column, &scene.pages);
+    for (slot, seat) in seats.iter().enumerate() {
         let at = layout::card_icon(frame, slot);
         icon_in_seat(p, scene, at, &seat.app);
         if seat.locked {
@@ -203,11 +214,22 @@ fn workspace(p: &Painter, scene: &Scene, frame: Box2, column: &Column) {
         }
     }
     if rest > 0 {
-        let at = layout::card_icon(frame, icons);
-        let center = (at.x + at.w / 2.0, centered(at, style::STRONG));
-        let ink = (style::STRONG, Role::Secondary);
-        p.text(&format!("+{rest}"), center, ink, Align::Center);
+        more(p, layout::more_chip(frame), rest);
     }
+}
+
+/// The chip of a crowded card: how many of its apps are not shown, on a tile like
+/// the add button's, because a click on it shows the next ones.
+fn more(p: &Painter, at: Box2, rest: usize) {
+    let tile = inset(at, (at.w * ICON_MARGIN).round());
+    p.fill(tile, tile.w * ICON_ROUNDING, Role::Quaternary);
+    let center = (at.x + at.w / 2.0, centered(at, MORE));
+    p.text(
+        &format!("+{rest}"),
+        center,
+        (MORE, Role::Secondary),
+        Align::Center,
+    );
 }
 
 /// An app's icon, or a square with its initial when it is not installed.

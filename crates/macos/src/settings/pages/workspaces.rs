@@ -233,7 +233,8 @@ fn pointer(view: &View, event: Pointer) {
 }
 
 /// Moves the drag, the selection or the scroll offset along with a pointer event.
-/// The grid scrolls whatever the mode; everything else needs assignments to be on.
+/// The grid scrolls and a crowded card shows its next apps whatever the mode;
+/// everything else needs assignments to be on.
 fn react(state: &State, event: Pointer) -> Reaction {
     let snapshot = state.snapshot();
     let board = state.board();
@@ -249,6 +250,7 @@ fn react(state: &State, event: Pointer) -> Reaction {
             });
         }
         (Pointer::Down(at), Mode::Live) => return down(state, &board, at),
+        (Pointer::Down(at), Mode::Off | Mode::Frozen) => return peek(state, &board, at),
         (Pointer::Dragged(at), Mode::Live) => {
             let target = layout::target(at, &board, scroll);
             advance(state, |drag| drag.moved(at, target));
@@ -258,26 +260,48 @@ fn react(state: &State, event: Pointer) -> Reaction {
             *state.drag.borrow_mut() = drag;
             settle(state, outcome);
         }
-        (Pointer::Down(_) | Pointer::Dragged(_) | Pointer::Up(_), Mode::Off | Mode::Frozen) => {
+        (Pointer::Dragged(_) | Pointer::Up(_), Mode::Off | Mode::Frozen) => {
             return Reaction::Ignored;
         }
     }
     Reaction::Changed
 }
 
+/// What is at `at` on the board as the page shows it now.
+fn hit_at(state: &State, board: &Board, at: (f64, f64)) -> Hit {
+    layout::hit(at, board, scroll_of(state, board), &state.pages.borrow())
+}
+
 /// The mouse went down at `at`: on an icon it starts a press, anywhere else it ends
-/// the selection; on the add button it also asks for the panel.
+/// the selection; on the add button it also asks for the panel, and on the "+N" chip
+/// of a crowded card it shows the card's next apps.
 fn down(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
-    let (icon, reaction) = match layout::hit(at, board, scroll_of(state, board)) {
+    let (icon, reaction) = match hit_at(state, board, at) {
         Hit::Seat { app } => {
             let icon = board.origin(&app).map(|(from, locked)| (app, from, locked));
             (icon, Reaction::Changed)
         }
         Hit::Add => (None, Reaction::Add),
+        Hit::More { workspace } => {
+            state.turn(&workspace);
+            (None, Reaction::Changed)
+        }
         Hit::Card { .. } | Hit::Nothing => (None, Reaction::Changed),
     };
     advance(state, |drag| drag.press(icon, at));
     reaction
+}
+
+/// The mouse went down at `at` while the board does not react: the "+N" chip of a
+/// crowded card still shows the card's next apps, as the grid still scrolls.
+fn peek(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
+    match hit_at(state, board, at) {
+        Hit::More { workspace } => {
+            state.turn(&workspace);
+            Reaction::Changed
+        }
+        Hit::Seat { .. } | Hit::Card { .. } | Hit::Add | Hit::Nothing => Reaction::Ignored,
+    }
 }
 
 /// Opens the panel to choose an app. The chosen app waits in the tray, unless it has
@@ -636,6 +660,68 @@ mod tests {
             assert_eq!(*state.drag.borrow(), Drag::Idle);
             assert!(log.borrow().is_empty());
             assert_eq!(react(&state, Pointer::Scrolled(10.0)), Reaction::Changed);
+        }
+    }
+
+    /// A snapshot with seven apps, `a.0` to `a.6`, on workspace 5 and none elsewhere.
+    fn crowded(enabled: bool, error: Option<&str>) -> Snapshot {
+        let mut start = snapshot(enabled, error);
+        start.values.assignments.clear();
+        for number in 0..7 {
+            let assignments = &mut start.values.assignments;
+            assignments.insert(format!("a.{number}"), "5".to_owned());
+        }
+        start
+    }
+
+    #[test]
+    fn a_click_on_the_chip_of_a_crowded_card_shows_its_next_apps() {
+        let (state, log) = state(crowded(true, None));
+        let frame = layout::card(4, 0.0);
+        let chip = center(layout::more_chip(frame));
+        let first = center(layout::card_icon(frame, 0));
+        *state.drag.borrow_mut() = Drag::Selected {
+            app: "a.0".to_owned(),
+            from: Origin::Workspace("5".to_owned()),
+        };
+        assert_eq!(react(&state, Pointer::Down(chip)), Reaction::Changed);
+        let _ = react(&state, Pointer::Up(chip));
+        assert_eq!(
+            *state.drag.borrow(),
+            Drag::Idle,
+            "the selection is out of sight"
+        );
+        // The first slot now holds the fourth app, and it can be picked up.
+        let _ = react(&state, Pointer::Down(first));
+        let _ = react(&state, Pointer::Up(first));
+        assert_eq!(state.drag.borrow().selected(), Some("a.3"));
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_drop_on_the_chip_goes_to_its_card() {
+        let (state, log) = state(crowded(true, None));
+        state.faces.add(face("a.waiting"));
+        let chip = center(layout::more_chip(layout::card(4, 0.0)));
+        let _ = react(&state, Pointer::Down(center(layout::tray_icon(0))));
+        let _ = react(&state, Pointer::Dragged(chip));
+        let _ = react(&state, Pointer::Up(chip));
+        let sent = Change::Assign {
+            app: "a.waiting".to_owned(),
+            workspace: "5".to_owned(),
+        };
+        assert_eq!(*log.borrow(), vec![sent]);
+        assert!(state.pages.borrow().is_empty(), "a drop turns no page");
+    }
+
+    #[test]
+    fn the_chip_still_turns_the_page_while_off_or_frozen() {
+        for start in [crowded(false, None), crowded(true, Some("bad"))] {
+            let (state, _) = state(start);
+            let chip = center(layout::more_chip(layout::card(4, 0.0)));
+            assert_eq!(react(&state, Pointer::Down(chip)), Reaction::Changed);
+            assert_eq!(state.pages.borrow().get("5"), Some(&1));
+            assert_eq!(*state.drag.borrow(), Drag::Idle);
         }
     }
 

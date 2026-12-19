@@ -11,7 +11,8 @@ use std::rc::Rc;
 use crate::settings::board::Board;
 use crate::settings::drag::Drag;
 use crate::settings::faces::Faces;
-use crate::settings::{Actions, Change, Content, KeyRow, Page, Snapshot, Telemetry, layout};
+use crate::settings::layout::{self, Pages};
+use crate::settings::{Actions, Change, Content, KeyRow, Page, Snapshot, Telemetry};
 
 /// What the state asks of the window after something changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,8 @@ pub struct State {
     pub drag: RefCell<Drag>,
     /// How far the grid of the Workspaces page is scrolled down.
     pub scroll: Cell<f64>,
+    /// Which page of its apps each crowded card of the Workspaces page shows.
+    pub pages: RefCell<Pages>,
     /// The names and icons of the apps on the Workspaces page.
     pub faces: Faces,
     /// What the window calls. Use [`State::apply`] and [`State::reset`] instead of
@@ -79,6 +82,7 @@ impl State {
             telemetry: Cell::new(content.telemetry),
             drag: RefCell::new(Drag::Idle),
             scroll: Cell::new(0.0),
+            pages: RefCell::new(Pages::new()),
             faces,
             actions,
         })
@@ -152,12 +156,20 @@ impl State {
     }
 
     /// Lets go of a pressed, dragged or selected app that is no longer where it was
-    /// picked up. Call it after the running apps changed; the state does it itself
-    /// after the snapshot changed.
+    /// picked up, and forgets the page of a card that is no longer crowded. Call it
+    /// after the running apps changed; the state does it itself after the snapshot
+    /// changed.
     pub fn steady(&self) {
+        let board = self.board();
         let drag = self.drag.replace(Drag::Idle);
-        let kept = drag.kept_on(&self.board());
-        *self.drag.borrow_mut() = kept;
+        *self.drag.borrow_mut() = drag.kept_on(&board);
+        layout::forget_uncrowded(&mut self.pages.borrow_mut(), &board);
+    }
+
+    /// Shows the next apps of the crowded card of `workspace`, after a click on its
+    /// "+N" chip; after the last ones, the first again. The caller redraws.
+    pub fn turn(&self, workspace: &str) {
+        layout::turn(&mut self.pages.borrow_mut(), &self.board(), workspace);
     }
 
     /// Reads everything again with `actions.reload` and shows it: see [`State::load`].
@@ -573,5 +585,36 @@ mod tests {
         assert_eq!(board.columns[3].apps.len(), 1);
         assert_eq!(board.tray.len(), layout::TRAY_APPS);
         assert_eq!(board.tray.first().map(String::as_str), Some("a.app19"));
+    }
+
+    /// A snapshot with `apps` apps, `a.0` and so on, on workspace 5.
+    fn crowd(apps: usize) -> Snapshot {
+        let mut snapshot = snapshot(8);
+        for number in 0..apps {
+            let assignments = &mut snapshot.values.assignments;
+            assignments.insert(format!("a.{number}"), "5".to_owned());
+        }
+        snapshot
+    }
+
+    #[test]
+    fn a_crowded_card_keeps_its_page_until_it_is_no_longer_crowded() {
+        let state = state(crowd(7), Err(String::new()));
+        state.turn("5");
+        state.turn("5");
+        assert_eq!(state.pages.borrow().get("5"), Some(&2));
+        state.load(content(crowd(6)));
+        assert_eq!(state.pages.borrow().get("5"), Some(&2), "still crowded");
+        state.load(content(crowd(4)));
+        assert!(state.pages.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_page_after_the_last_is_the_first() {
+        let state = state(crowd(5), Err(String::new()));
+        state.turn("5");
+        assert_eq!(state.pages.borrow().get("5"), Some(&1));
+        state.turn("5");
+        assert!(state.pages.borrow().is_empty());
     }
 }

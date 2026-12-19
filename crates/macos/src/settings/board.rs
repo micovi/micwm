@@ -28,7 +28,9 @@ pub struct Seat {
 pub struct Column {
     /// The workspace name.
     pub name: String,
-    /// Its apps: locked ones first, then assigned ones, each group by bundle ID.
+    /// Its apps: the assigned ones, which can be moved, then the locked ones, each
+    /// group by bundle ID. A card shows only its first few apps at once, and the ones
+    /// that can be moved are the ones to reach first.
     pub apps: Vec<Seat>,
 }
 
@@ -98,19 +100,19 @@ fn column(
     locked: &BTreeMap<String, String>,
 ) -> Column {
     let mut apps = Vec::new();
-    for (app, workspace) in locked {
-        if workspace == name {
-            apps.push(Seat {
-                app: app.clone(),
-                locked: true,
-            });
-        }
-    }
     for (app, workspace) in assigned {
         if workspace == name && !locked.contains_key(app) {
             apps.push(Seat {
                 app: app.clone(),
                 locked: false,
+            });
+        }
+    }
+    for (app, workspace) in locked {
+        if workspace == name {
+            apps.push(Seat {
+                app: app.clone(),
+                locked: true,
             });
         }
     }
@@ -176,6 +178,24 @@ mod tests {
                 locked: true
             }]
         );
+    }
+
+    #[test]
+    fn a_card_has_the_apps_that_can_be_moved_before_the_locked_ones() {
+        let assigned = map(&[("a.two", "2"), ("a.four", "2"), ("a.five", "3")]);
+        let locked = map(&[("a.one", "2"), ("a.three", "2")]);
+        let board = Board::new(&assigned, &locked, &[]);
+        let mut seats = Vec::new();
+        for seat in &board.columns[1].apps {
+            seats.push((seat.app.as_str(), seat.locked));
+        }
+        let wanted = [
+            ("a.four", false),
+            ("a.two", false),
+            ("a.one", true),
+            ("a.three", true),
+        ];
+        assert_eq!(seats, wanted);
     }
 
     #[test]

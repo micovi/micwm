@@ -240,7 +240,9 @@ you are.
 - Without dragging: click an app, then press 1 to 9 to assign it, ⌫ to remove it, or
   esc to cancel.
 - An app that an `m.rule` in `init.lua` sends to a workspace is shown on that workspace
-  with a lock and cannot be moved here.
+  with a lock and cannot be moved here. On a card, the apps you can move come first.
+- A card with more than four apps shows three and a "+N" for the others. Click "+N" to
+  see the next three; after the last ones the first come back.
 - An assigned app that is not installed is shown as a tile with a letter; select it
   and the line under the cards shows its name.
 
