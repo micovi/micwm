@@ -309,6 +309,175 @@ fn a_failed_save_says_why_and_keeps_the_old_file() {
     assert_eq!(fs::read_to_string(&blocker).unwrap(), "x");
 }
 
+/// Saves `file` into an empty directory, which has to stay empty, and returns why
+/// the save was refused.
+fn refused(file: &SettingsFile) -> SettingsErrorKind {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.json");
+    let error = file.save(&path).unwrap_err();
+    assert_eq!(error.path, path.display().to_string());
+    assert_eq!(file.to_json(), Err(error.kind.clone()));
+    assert!(names_in(&dir.0).is_empty(), "a file was written");
+    error.kind
+}
+
+fn bordered(width: u32, radius: u32) -> SettingsFile {
+    SettingsFile {
+        border: Some(BorderStyle {
+            width,
+            radius,
+            color: BorderColor::Accent,
+        }),
+        ..SettingsFile::default()
+    }
+}
+
+fn assigning(app: &str, workspace: &str) -> SettingsFile {
+    SettingsFile {
+        app_workspaces: AppWorkspaces {
+            enabled: true,
+            apps: BTreeMap::from([(app.to_owned(), workspace.to_owned())]),
+        },
+        ..SettingsFile::default()
+    }
+}
+
+fn not_valid(what: &str, value: &str, expected: &'static str) -> SettingsErrorKind {
+    SettingsErrorKind::Invalid {
+        what: what.to_owned(),
+        value: value.to_owned(),
+        expected,
+    }
+}
+
+#[test]
+fn a_border_width_out_of_range_is_not_saved() {
+    let kind = refused(&bordered(99, 0));
+    assert_eq!(kind, not_valid("`border.width`", "99", "1 to 20"));
+    assert_eq!(
+        parse(r#"{ "version": 1, "border": { "width": 99 } }"#),
+        Err(kind)
+    );
+}
+
+#[test]
+fn a_border_radius_out_of_range_is_not_saved() {
+    let kind = refused(&bordered(1, 41));
+    assert_eq!(kind, not_valid("`border.radius`", "41", "0 to 40"));
+    assert_eq!(
+        parse(r#"{ "version": 1, "border": { "radius": 41 } }"#),
+        Err(kind)
+    );
+}
+
+#[test]
+fn a_workspace_that_is_not_a_name_is_not_saved() {
+    let kind = refused(&assigning("a.b", "focused"));
+    let SettingsErrorKind::Invalid { what, value, .. } = &kind else {
+        panic!("not an invalid value: {kind}");
+    };
+    assert_eq!(
+        (what.as_str(), value.as_str()),
+        ("the workspace of `a.b`", "focused")
+    );
+    let text = r#"{ "version": 1, "app_workspaces": { "apps": { "a.b": "focused" } } }"#;
+    assert_eq!(parse(text), Err(kind));
+}
+
+#[test]
+fn an_empty_bundle_id_is_not_saved() {
+    let kind = refused(&assigning("", "1"));
+    assert_eq!(
+        kind,
+        not_valid("a key of `app_workspaces.apps`", "", "a bundle ID")
+    );
+    let text = r#"{ "version": 1, "app_workspaces": { "apps": { "": "1" } } }"#;
+    assert_eq!(parse(text), Err(kind));
+}
+
+#[test]
+fn a_bundle_id_with_an_upper_case_letter_is_not_saved() {
+    let kind = refused(&assigning("com.apple.Safari", "web"));
+    assert_eq!(
+        kind,
+        not_valid(
+            "a key of `app_workspaces.apps`",
+            "com.apple.Safari",
+            "a lower-case bundle ID"
+        )
+    );
+}
+
+#[test]
+fn an_app_listed_twice_has_its_own_error() {
+    let text = r#"{ "version": 1, "app_workspaces": { "apps": { "a.B": "1", "A.b": "2" } } }"#;
+    let kind = parse(text).unwrap_err();
+    assert_eq!(
+        kind,
+        SettingsErrorKind::Duplicate {
+            app: "a.b".to_owned()
+        }
+    );
+    assert_eq!(
+        kind.to_string(),
+        "`a.b` is listed twice in `app_workspaces.apps`"
+    );
+}
+
+#[test]
+fn assigning_lower_cases_the_app_and_replaces_its_workspace() {
+    let mut apps = AppWorkspaces::default();
+    assert_eq!(apps.assign("com.apple.Safari", "web"), Ok(()));
+    assert_eq!(apps.assign("COM.apple.safari", "2"), Ok(()));
+    assert_eq!(
+        apps.apps,
+        BTreeMap::from([("com.apple.safari".to_owned(), "2".to_owned())])
+    );
+    assert!(!apps.enabled);
+    let file = SettingsFile {
+        app_workspaces: apps,
+        ..SettingsFile::default()
+    };
+    assert_eq!(parse(&file.to_json().unwrap()), Ok(file));
+}
+
+#[test]
+fn assigning_refuses_what_would_not_load_and_changes_nothing() {
+    let mut apps = AppWorkspaces::default();
+    apps.assign("a.b", "1").unwrap();
+    let before = apps.clone();
+    assert_eq!(
+        apps.assign("", "1"),
+        Err(not_valid(
+            "a key of `app_workspaces.apps`",
+            "",
+            "a bundle ID"
+        ))
+    );
+    for workspace in ["", "focused", "#1", "a:b", "two words"] {
+        let SettingsErrorKind::Invalid { what, value, .. } =
+            apps.assign("A.B", workspace).unwrap_err()
+        else {
+            panic!("not an invalid value for {workspace:?}");
+        };
+        assert_eq!(
+            (what.as_str(), value.as_str()),
+            ("the workspace of `a.b`", workspace)
+        );
+    }
+    assert_eq!(apps, before);
+}
+
+#[test]
+fn unassigning_ignores_case_and_says_whether_the_app_was_assigned() {
+    let mut apps = AppWorkspaces::default();
+    apps.assign("com.apple.safari", "web").unwrap();
+    assert!(!apps.unassign("com.apple.finder"));
+    assert!(apps.unassign("com.Apple.Safari"));
+    assert!(apps.apps.is_empty());
+    assert!(!apps.unassign("com.apple.safari"));
+}
+
 fn settings_file() -> impl Strategy<Value = SettingsFile> {
     let layout = prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]);
     let check = prop::sample::select(vec![UpdateCheck::Daily, UpdateCheck::Manual]);

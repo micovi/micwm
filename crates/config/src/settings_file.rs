@@ -21,6 +21,8 @@ pub const SETTINGS_FILE_NAME: &str = "settings.json";
 const WORKSPACE_NAME: &str =
     "a workspace name (one word without `:`, not `focused`, no leading `#`)";
 
+const APP_KEY: &str = "a key of `app_workspaces.apps`";
+
 /// The settings of one `settings.json`. A `None` means the key is absent and the
 /// built-in default applies; `border: None` also means no border.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -42,8 +44,32 @@ pub struct SettingsFile {
 pub struct AppWorkspaces {
     /// Whether the assignments become rules.
     pub enabled: bool,
-    /// The workspace name of each app, by lower-cased bundle ID.
+    /// The workspace name of each app, by lower-cased bundle ID. Change it with
+    /// [`AppWorkspaces::assign`] and [`AppWorkspaces::unassign`], which keep the keys
+    /// in lower case; a file with another key is not saved.
     pub apps: BTreeMap<String, String>,
+}
+
+impl AppWorkspaces {
+    /// Assigns the app with bundle ID `app` to the workspace named `workspace`, in
+    /// place of the workspace it had. The bundle ID is stored in lower case.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsErrorKind::Invalid`] for an empty bundle ID and for a workspace that
+    /// is not a workspace name. Nothing is changed then.
+    pub fn assign(&mut self, app: &str, workspace: &str) -> Result<(), SettingsErrorKind> {
+        let app = app.to_ascii_lowercase();
+        assignment(&app, workspace)?;
+        self.apps.insert(app, workspace.to_owned());
+        Ok(())
+    }
+
+    /// Removes the assignment of the app with bundle ID `app`, compared without case.
+    /// Returns whether the app was assigned.
+    pub fn unassign(&mut self, app: &str) -> bool {
+        self.apps.remove(&app.to_ascii_lowercase()).is_some()
+    }
 }
 
 /// Why a `settings.json` could not be read or written, and which file.
@@ -89,6 +115,12 @@ pub enum SettingsErrorKind {
     /// missing `version`, or a value of the wrong type.
     #[error("{0}")]
     Json(String),
+    /// Two keys of `app_workspaces.apps` are the same bundle ID in different case.
+    #[error("`{app}` is listed twice in `app_workspaces.apps`")]
+    Duplicate {
+        /// The bundle ID, in lower case.
+        app: String,
+    },
     /// The file has a `version` this crate does not read.
     #[error("version {0} is not supported; this micwm reads version {SETTINGS_VERSION}")]
     Version(u32),
@@ -183,18 +215,25 @@ const fn update_check_name(check: UpdateCheck) -> &'static str {
     }
 }
 
-fn ranged(
-    value: Option<u32>,
-    default: u32,
+fn in_range(
+    value: u32,
     range: &std::ops::RangeInclusive<u32>,
     names: (&str, &'static str),
-) -> Result<u32, SettingsErrorKind> {
-    let value = value.unwrap_or(default);
+) -> Result<(), SettingsErrorKind> {
     if range.contains(&value) {
-        Ok(value)
+        Ok(())
     } else {
         Err(invalid(names.0, &value.to_string(), names.1))
     }
+}
+
+/// `style` when its width and radius are in range. Reading and saving both use it.
+fn checked(style: BorderStyle) -> Result<BorderStyle, SettingsErrorKind> {
+    let width = ("`border.width`", "1 to 20");
+    in_range(style.width, &BorderStyle::WIDTHS, width)?;
+    let radius = ("`border.radius`", "0 to 40");
+    in_range(style.radius, &BorderStyle::RADII, radius)?;
+    Ok(style)
 }
 
 fn border(raw: RawBorder) -> Result<BorderStyle, SettingsErrorKind> {
@@ -204,19 +243,9 @@ fn border(raw: RawBorder) -> Result<BorderStyle, SettingsErrorKind> {
             .ok_or_else(|| invalid("`border.color`", &text, "\"accent\" or \"#rrggbb\""))?,
         None => default.color,
     };
-    Ok(BorderStyle {
-        width: ranged(
-            raw.width,
-            default.width,
-            &BorderStyle::WIDTHS,
-            ("`border.width`", "1 to 20"),
-        )?,
-        radius: ranged(
-            raw.radius,
-            default.radius,
-            &BorderStyle::RADII,
-            ("`border.radius`", "0 to 40"),
-        )?,
+    checked(BorderStyle {
+        width: raw.width.unwrap_or(default.width),
+        radius: raw.radius.unwrap_or(default.radius),
         color,
     })
 }
@@ -228,27 +257,43 @@ fn color_text(color: BorderColor) -> String {
     }
 }
 
+/// Checks one assignment: a bundle ID that is not empty and a workspace name.
+fn assignment(app: &str, workspace: &str) -> Result<(), SettingsErrorKind> {
+    if app.is_empty() {
+        return Err(invalid(APP_KEY, app, "a bundle ID"));
+    }
+    if !is_name(workspace) {
+        let what = format!("the workspace of `{app}`");
+        return Err(invalid(&what, workspace, WORKSPACE_NAME));
+    }
+    Ok(())
+}
+
+/// The assignments of a file that is being read, by lower-cased bundle ID.
 fn apps(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, SettingsErrorKind> {
     let mut apps = BTreeMap::new();
     for (app, workspace) in raw {
-        if app.is_empty() {
-            return Err(invalid(
-                "a key of `app_workspaces.apps`",
-                &app,
-                "a bundle ID",
-            ));
-        }
-        if !is_name(&workspace) {
-            let what = format!("the workspace of `{app}`");
-            return Err(invalid(&what, &workspace, WORKSPACE_NAME));
-        }
+        assignment(&app, &workspace)?;
         let app = app.to_ascii_lowercase();
         if apps.insert(app.clone(), workspace).is_some() {
-            let message = format!("`{app}` is listed twice in `app_workspaces.apps`");
-            return Err(SettingsErrorKind::Json(message));
+            return Err(SettingsErrorKind::Duplicate { app });
         }
     }
     Ok(apps)
+}
+
+/// The assignments of a file that is being written: those of `apps`, which have to be
+/// what [`apps`] returns for them.
+fn saved_apps(
+    apps: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, SettingsErrorKind> {
+    for (app, workspace) in apps {
+        assignment(app, workspace)?;
+        if *app != app.to_ascii_lowercase() {
+            return Err(invalid(APP_KEY, app, "a lower-case bundle ID"));
+        }
+    }
+    Ok(apps.clone())
 }
 
 /// The file a save to `path` has to replace: the one `path` resolves to when it exists,
@@ -285,7 +330,8 @@ impl SettingsFile {
     /// # Errors
     ///
     /// [`SettingsErrorKind::Json`] for text that is not JSON, an unknown key, a missing
-    /// `version`, a value of the wrong type, and an app listed twice;
+    /// `version`, and a value of the wrong type;
+    /// [`SettingsErrorKind::Duplicate`] for an app listed twice;
     /// [`SettingsErrorKind::Version`] for another version, whatever else the file holds;
     /// [`SettingsErrorKind::Invalid`] for a value out of range.
     pub fn from_json(text: &str) -> Result<Self, SettingsErrorKind> {
@@ -326,8 +372,14 @@ impl SettingsFile {
     ///
     /// # Errors
     ///
-    /// [`SettingsErrorKind::Json`] when serialization fails.
+    /// [`SettingsErrorKind::Invalid`] for settings that [`SettingsFile::from_json`]
+    /// would not return: a border width or radius out of range, a workspace that is
+    /// not a workspace name, and a bundle ID that is empty or not in lower case.
     pub fn to_json(&self) -> Result<String, SettingsErrorKind> {
+        let border = match self.border {
+            Some(style) => Some(checked(style)?),
+            None => None,
+        };
         let raw = Raw {
             version: SETTINGS_VERSION,
             gaps: self.gaps,
@@ -335,16 +387,17 @@ impl SettingsFile {
             update_check: self
                 .update_check
                 .map(|check| update_check_name(check).to_owned()),
-            border: self.border.map(|style| RawBorder {
+            border: border.map(|style| RawBorder {
                 width: Some(style.width),
                 radius: Some(style.radius),
                 color: Some(color_text(style.color)),
             }),
             app_workspaces: RawApps {
                 enabled: self.app_workspaces.enabled,
-                apps: self.app_workspaces.apps.clone(),
+                apps: saved_apps(&self.app_workspaces.apps)?,
             },
         };
+        // Strings and whole numbers always serialize, so this error does not happen.
         let mut text = serde_json::to_string_pretty(&raw)
             .map_err(|error| SettingsErrorKind::Json(error.to_string()))?;
         text.push('\n');
@@ -381,8 +434,10 @@ impl SettingsFile {
     ///
     /// # Errors
     ///
-    /// [`SettingsErrorKind::Write`] when the directory or the file cannot be written;
-    /// the file at `path` is then as it was. The error names `path` as given.
+    /// As [`SettingsFile::to_json`] for settings that would not load, before anything
+    /// is written; [`SettingsErrorKind::Write`] when the directory or the file cannot
+    /// be written. The file at `path` is then as it was. The error names `path` as
+    /// given.
     pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
         let fail = |kind| SettingsError {
             path: path.display().to_string(),
