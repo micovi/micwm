@@ -42,6 +42,11 @@ pub enum Input {
         /// Its frame on screen.
         frame: Rect,
     },
+    /// The left mouse button was released somewhere: a drag, if there was one, is
+    /// over. A window on screen that the user left with its center on another monitor
+    /// joins the workspace shown there. Frame reports alone never do that, since the
+    /// system also moves windows while displays change.
+    PointerReleased,
     /// The connected monitors, all of them. Sent at start and whenever displays, the
     /// Dock, or the menu bar change. An empty list is dropped: macOS reports none for
     /// a moment while displays reconfigure.

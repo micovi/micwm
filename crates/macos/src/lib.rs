@@ -50,6 +50,7 @@
 //! | A window was minimized, restored, or entered or left native fullscreen | `NativeStateChanged` |
 //! | A window stopped or started being shown: a background tab, another Space, a hidden app | `NativeStateChanged` with `Minimized` or `Normal` |
 //! | A window moved or changed size, and after every frame write | `FrameObserved` |
+//! | The left mouse button was released in another app, after the frame of the frontmost app's focused window | `PointerReleased` |
 //! | Screens, the Dock, or the menu bar changed | `MonitorsChanged` with every screen |
 //! | The screen was locked or unlocked | `LockChanged` |
 //!

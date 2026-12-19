@@ -131,6 +131,7 @@ fn request(window: &mut Window, frame: Rect, place: Place) {
         }
     }
     window.requested = Some(frame);
+    window.moved = false;
     let position = (frame.x, frame.y);
     match place {
         Place::Shown => {}

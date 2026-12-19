@@ -275,6 +275,7 @@ impl World {
             learned: saved.minimum,
             earlier: Vec::new(),
             parks: Vec::new(),
+            moved: false,
         }
     }
 

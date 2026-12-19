@@ -333,12 +333,25 @@ fn on_signal(shared: &Arc<Shared>, signal: Signal, app: Option<&AppInfo>) {
     }
 }
 
-/// The user clicked somewhere in another app. A window closed with its close button
-/// while it was not focused often goes without a destroyed notification, so every
-/// app is asked to compare its window list with what is known.
+/// The user released the left mouse button somewhere in another app.
+///
+/// A window closed with its close button while it was not focused often goes
+/// without a destroyed notification, so every app is asked to compare its window
+/// list with what is known.
+///
+/// The release also ends a drag. The app in front reports it, after the frame of
+/// its focused window; when that app has no thread the input is sent from here.
 fn on_click(shared: &Arc<Shared>) {
-    if shared.active.load(Ordering::SeqCst) {
-        let _ = ask_all(shared, || Request::Recheck);
+    if !shared.active.load(Ordering::SeqCst) {
+        return;
+    }
+    let _ = ask_all(shared, || Request::Recheck);
+    let pid = shared.frontmost.load(Ordering::SeqCst);
+    let asked = lock(&shared.apps)
+        .get(&pid)
+        .is_some_and(|handle| handle.send(Request::PointerReleased));
+    if !asked {
+        shared.sink.send(Input::PointerReleased);
     }
 }
 

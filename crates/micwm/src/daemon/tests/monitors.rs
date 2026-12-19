@@ -96,6 +96,27 @@ fn a_switch_on_one_monitor_leaves_the_other_alone() {
     assert_eq!(rig.daemon.world().focused_monitor().info, left());
 }
 
+fn workspace_of(rig: &Rig, window: u32) -> micwm_core::WorkspaceId {
+    let window = rig.daemon.world().window(WindowId(window));
+    window.unwrap().workspace
+}
+
+#[test]
+fn a_window_follows_to_another_monitor_when_the_pointer_is_released() {
+    let mut rig = rig_with_monitors(vec![left(), right()]);
+    rig.input(Input::WindowAppeared(on(&left(), 1)));
+    let dropped = on(&right(), 1).frame;
+    rig.input(Input::FrameObserved {
+        id: WindowId(1),
+        frame: dropped,
+    });
+    // Where a window is while it is dragged changes nothing.
+    assert_eq!(workspace_of(&rig, 1).0, 1);
+    rig.input(Input::PointerReleased);
+    assert_eq!(workspace_of(&rig, 1).0, 2);
+    assert_eq!(focused(&rig), right());
+}
+
 #[test]
 fn an_unreadable_display_list_keeps_the_last_one() {
     let mut rig = rig_with_monitors(vec![left(), right()]);

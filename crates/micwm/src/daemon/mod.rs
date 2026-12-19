@@ -473,6 +473,7 @@ impl<P: Desktop> Daemon<P> {
             | Input::WindowFocused(_)
             | Input::NativeStateChanged { .. }
             | Input::FrameObserved { .. }
+            | Input::PointerReleased
             | Input::MonitorsChanged(_)
             | Input::LockChanged(_)
             | Input::Command(_)

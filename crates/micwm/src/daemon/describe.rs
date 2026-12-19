@@ -32,6 +32,7 @@ fn platform(input: &Input) -> String {
         Input::WindowFocused(id) => format!("window focused: {id}"),
         Input::NativeStateChanged { id, state } => format!("native state of {id}: {state:?}"),
         Input::FrameObserved { id, frame } => format!("frame of {id} observed: {frame}"),
+        Input::PointerReleased => "pointer released".to_owned(),
         Input::MonitorsChanged(monitors) => {
             let mut text = format!("monitors: {}", monitors.len());
             for info in monitors {

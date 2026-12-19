@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use super::minimums::{app, settle};
+use super::minimums::{app, settle_with};
 use super::*;
 
 /// Monitor A with tiled windows 1 and 2 on workspace 1, monitor B to its right.
@@ -291,19 +291,44 @@ fn a_rule_still_decides_the_workspace() {
     assert_eq!(tiled(&world, 1), vec![3]);
 }
 
+/// The user drags a window to `frame` and lets go of it there.
+fn drag(world: &mut World, window: u32, frame: Rect) -> Vec<Effect> {
+    assert_eq!(observe(world, window, frame), vec![]);
+    release(world)
+}
+
+fn release(world: &mut World) -> Vec<Effect> {
+    world.apply(Input::PointerReleased).unwrap()
+}
+
 #[test]
 fn a_window_dragged_to_another_monitor_joins_its_workspace() {
     let mut world = two();
-    let effects = observe(&mut world, 2, Rect::new(1200, 50, 500, 600));
+    let effects = drag(&mut world, 2, Rect::new(1200, 50, 500, 600));
     assert_eq!(tiled(&world, 1), vec![1]);
     assert_eq!(tiled(&world, 2), vec![2]);
     assert_eq!(set_frames(&effects), vec![(1, A), (2, B)]);
+    // Letting go of the pointer again changes nothing more.
+    assert_eq!(release(&mut world), vec![]);
+}
+
+#[test]
+fn a_window_on_its_way_to_another_monitor_stays_on_its_workspace() {
+    let mut world = two();
+    // The pointer is still down: nothing is laid out again under the window.
+    for x in [600, 900, 1200] {
+        assert_eq!(observe(&mut world, 2, Rect::new(x, 50, 500, 600)), vec![]);
+    }
+    assert_eq!(tiled(&world, 1), vec![1, 2]);
+    // The user takes it back before letting go.
+    assert_eq!(drag(&mut world, 2, Rect::new(450, 50, 500, 600)), vec![]);
+    assert_eq!(tiled(&world, 1), vec![1, 2]);
 }
 
 #[test]
 fn the_focus_follows_the_focused_window_dragged_to_another_monitor() {
     let mut world = two();
-    let effects = observe(&mut world, 2, Rect::new(1200, 50, 500, 600));
+    let effects = drag(&mut world, 2, Rect::new(1200, 50, 500, 600));
     assert_eq!(world.focused_monitor().info.id.0, "b");
     assert_eq!(world.focused_window(), Some(id(2)));
     // The system has the focus on it already.
@@ -324,7 +349,7 @@ fn a_window_dragged_without_the_focus_does_not_take_it() {
         .unwrap();
     assert_eq!(world.focused_window(), Some(id(2)));
     // Window 1 goes to B, where window 3 has the focus of its workspace.
-    let effects = observe(&mut world, 1, Rect::new(1200, 50, 500, 600));
+    let effects = drag(&mut world, 1, Rect::new(1200, 50, 500, 600));
     assert_eq!(tiled(&world, 2), vec![3, 1]);
     assert_eq!(world.focused_monitor().info.id.0, "a");
     assert_eq!(world.focused_window(), Some(id(2)));
@@ -337,11 +362,31 @@ fn a_window_dragged_without_the_focus_does_not_take_it() {
 }
 
 #[test]
+fn a_window_dragged_without_the_focus_leaves_a_zoom_where_it_lands() {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    run(&mut world, "focus-monitor right");
+    run(&mut world, "zoom");
+    run(&mut world, "focus-monitor left");
+    let effects = drag(&mut world, 1, Rect::new(1200, 50, 500, 600));
+    let there = world.workspace_by_id(WorkspaceId(2)).unwrap();
+    assert_eq!(there.zoomed, Some(id(3)));
+    assert_eq!(there.focused, Some(id(3)));
+    // Window 1 is tiled underneath the zoomed window, which keeps the whole area.
+    assert_eq!(
+        set_frames(&effects),
+        vec![(2, A), (1, Rect::new(1400, 0, 400, 600))]
+    );
+}
+
+#[test]
 fn a_window_dragged_onto_the_empty_focused_monitor_is_focused() {
     let mut world = two();
     run(&mut world, "workspace 2");
     assert_eq!(world.focused_window(), None);
-    let effects = observe(&mut world, 1, Rect::new(1200, 50, 500, 600));
+    let effects = drag(&mut world, 1, Rect::new(1200, 50, 500, 600));
     assert_eq!(world.focused_window(), Some(id(1)));
     assert_eq!(focus_effect(&effects), Some(1));
 }
@@ -351,19 +396,20 @@ fn a_floating_window_dragged_to_another_monitor_stays_where_it_was_dropped() {
     let mut world = two();
     world.apply(appear(3, WindowKind::Floating)).unwrap();
     let dropped = Rect::new(1200, 50, 400, 300);
-    let effects = observe(&mut world, 3, dropped);
+    let effects = drag(&mut world, 3, dropped);
     assert_eq!(set_frames(&effects), vec![]);
     let view = world.workspace_by_id(WorkspaceId(2)).unwrap();
     assert_eq!(view.floating, vec![id(3)]);
     assert_eq!(world.focused_monitor().info.id.0, "b");
     // Its answer to nothing: the frame is the one it has.
-    assert_eq!(observe(&mut world, 3, dropped), vec![]);
+    assert_eq!(drag(&mut world, 3, dropped), vec![]);
+    assert_eq!(world.layout_frames(WorkspaceId(2)), vec![(id(3), dropped)]);
 }
 
 #[test]
 fn a_window_dragged_within_its_monitor_stays_on_its_workspace() {
     let mut world = two();
-    assert_eq!(observe(&mut world, 2, Rect::new(450, 50, 500, 600)), vec![]);
+    assert_eq!(drag(&mut world, 2, Rect::new(450, 50, 500, 600)), vec![]);
     assert_eq!(tiled(&world, 1), vec![1, 2]);
 }
 
@@ -373,6 +419,7 @@ fn a_window_that_refuses_its_size_and_reaches_across_the_edge_is_not_dragged() {
     // Asked for the right half of A, window 2 kept 1100 points of width: its center
     // is on B, but it did not move.
     observe(&mut world, 2, Rect::new(500, 0, 1100, 600));
+    release(&mut world);
     assert_eq!(tiled(&world, 1), vec![1, 2]);
     assert_eq!(tiled(&world, 2), Vec::<u32>::new());
 }
@@ -380,12 +427,12 @@ fn a_window_that_refuses_its_size_and_reaches_across_the_edge_is_not_dragged() {
 #[test]
 fn a_late_answer_from_the_monitor_a_window_left_does_not_send_it_back() {
     let mut world = two();
-    observe(&mut world, 2, Rect::new(1200, 50, 500, 600));
+    drag(&mut world, 2, Rect::new(1200, 50, 500, 600));
     // The answer to the frame requested on A arrives after the window joined B.
-    assert_eq!(observe(&mut world, 2, RIGHT), vec![]);
+    assert_eq!(drag(&mut world, 2, RIGHT), vec![]);
     assert_eq!(tiled(&world, 2), vec![2]);
     // So does the answer to the frame requested on B.
-    assert_eq!(observe(&mut world, 2, B), vec![]);
+    assert_eq!(drag(&mut world, 2, B), vec![]);
     assert_eq!(tiled(&world, 2), vec![2]);
 }
 
@@ -394,7 +441,7 @@ fn a_report_from_the_parking_place_moves_no_window() {
     let mut world = two();
     run(&mut world, "workspace 3");
     let parked = Rect::new(-499, 599, 500, 600);
-    assert_eq!(observe(&mut world, 1, parked), vec![]);
+    assert_eq!(drag(&mut world, 1, parked), vec![]);
     assert_eq!(tiled(&world, 1), vec![1, 2]);
 }
 
@@ -422,8 +469,56 @@ fn a_late_report_from_a_parking_place_on_another_monitor_moves_no_window() {
         assert_eq!(set_frames(&run(&mut world, "zoom")).len(), 1);
     }
     // The report of the parked frame arrives only now. One point of it is on C.
-    assert_eq!(observe(&mut world, 1, parked), vec![]);
+    assert_eq!(drag(&mut world, 1, parked), vec![]);
     assert_eq!(tiled(&world, 2), vec![1, 2]);
+}
+
+/// [`two`] with windows 3 and 4 on B, after B was unplugged: the system moved its
+/// windows onto A and reported their frames before the new list of monitors arrived.
+fn unplugged_after_the_frame_reports() -> World {
+    let mut world = two();
+    for n in [3, 4] {
+        world
+            .apply(appear_at(n, Rect::new(1100, 100, 400, 300)))
+            .unwrap();
+    }
+    for n in [3, 4] {
+        assert_eq!(
+            observe(&mut world, n, Rect::new(100, 100, 400, 300)),
+            vec![]
+        );
+    }
+    assert_eq!(tiled(&world, 2), vec![3, 4]);
+    let parked = Rect::new(999, 599, 500, 600);
+    let effects = world.apply(monitors_changed(vec![a()])).unwrap();
+    assert_eq!(set_frames(&effects), vec![(3, parked), (4, parked)]);
+    world
+}
+
+#[test]
+fn frames_the_system_writes_before_a_monitor_goes_move_no_window() {
+    let mut world = unplugged_after_the_frame_reports();
+    // A click anywhere is not the end of a drag of these windows.
+    assert_eq!(release(&mut world), vec![]);
+    assert_eq!(tiled(&world, 1), vec![1, 2]);
+    assert_eq!(tiled(&world, 2), vec![3, 4]);
+}
+
+#[test]
+fn windows_the_system_moved_off_a_monitor_are_back_on_it_when_it_returns() {
+    let mut world = unplugged_after_the_frame_reports();
+    let effects = world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(
+        set_frames(&effects),
+        vec![
+            (3, Rect::new(1000, 0, 400, 600)),
+            (4, Rect::new(1400, 0, 400, 600)),
+        ]
+    );
+    // A click before the windows answered ends no drag: they were last seen on A,
+    // where the system had put them.
+    assert_eq!(release(&mut world), vec![]);
+    assert_eq!(tiled(&world, 2), vec![3, 4]);
 }
 
 #[test]
@@ -723,7 +818,8 @@ fn move_to_workspace_shown_elsewhere_puts_the_window_on_screen_there() {
 
 proptest! {
     /// Apps that refuse frames are not dragging their windows: every request is
-    /// answered in the end and each window stays on the monitor it opened on.
+    /// answered in the end and each window stays on the monitor it opened on, also
+    /// when the pointer is released after every single answer.
     #[test]
     fn answers_to_frame_requests_end_and_move_no_window_to_another_monitor(
         apps in prop::collection::vec(app(), 1..6),
@@ -735,7 +831,7 @@ proptest! {
             let n = u32::try_from(n).unwrap();
             let x = if *on_b { 1100 } else { 100 };
             let effects = world.apply(appear_at(n, Rect::new(x, 100, 400, 300))).unwrap();
-            let settled = settle(&mut world, &apps, &effects, 4000);
+            let settled = settle_with(&mut world, &apps, &effects, 4000, &[Input::PointerReleased]);
             prop_assert!(settled.is_some(), "frame requests did not end");
         }
         for (n, on_b) in (1..=apps.len()).zip(&on_b) {

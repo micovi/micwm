@@ -47,6 +47,10 @@ impl World {
                 visible: placeholder,
             })
             .collect();
+        // Where the windows were last seen says nothing under the new arrangement.
+        for window in self.windows.values_mut() {
+            window.moved = false;
+        }
         self.assign_visible(&wanted, out);
         self.refocus(before, out);
         out.publish(EventKind::MonitorsChanged);

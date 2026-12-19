@@ -117,6 +117,10 @@ struct Window {
     /// window came on screen, whatever the monitors are now and whatever size the
     /// window has by then.
     parks: Vec<(i32, i32)>,
+    /// Whether the last frame report shows the window where nothing the model asked
+    /// for put it: the user is moving it. Ends with the next frame request for the
+    /// window and with every change of the monitors.
+    moved: bool,
 }
 
 /// How many earlier frame requests a window remembers.
@@ -226,9 +230,10 @@ impl World {
     /// world as it was. Inputs about unknown windows are dropped without error.
     pub fn apply(&mut self, input: Input) -> Result<Vec<Effect>, Error> {
         let mut out = Out::default();
-        // Minimums that went down take effect with anything but a frame report.
+        // Minimums that went down take effect with anything but a frame report and the
+        // end of a drag, which says no more than the frame reports before it.
         let settle = match &input {
-            Input::FrameObserved { .. } => false,
+            Input::FrameObserved { .. } | Input::PointerReleased => false,
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::WindowFocused(_)
@@ -245,6 +250,7 @@ impl World {
             Input::WindowFocused(id) => self.window_focused(id, &mut out),
             Input::NativeStateChanged { id, state } => self.native_changed(id, state, &mut out),
             Input::FrameObserved { id, frame } => self.frame_observed(id, frame, &mut out),
+            Input::PointerReleased => self.pointer_released(&mut out),
             Input::MonitorsChanged(list) => self.monitors_changed(list, &mut out),
             Input::Sweep(infos) => self.sweep(infos, &mut out),
             Input::LockChanged(lock) => self.lock_changed(lock, &mut out),

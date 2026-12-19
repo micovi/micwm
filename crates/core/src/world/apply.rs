@@ -101,6 +101,7 @@ impl World {
             learned: Size::default(),
             earlier: Vec::new(),
             parks: Vec::new(),
+            moved: false,
         };
         self.windows.insert(id, window);
         out.touch();
@@ -349,50 +350,65 @@ impl World {
     }
 
     /// A frame report. A tiled window on screen that is larger than requested has
-    /// that size as its minimum, and a window moved onto another monitor joins the
-    /// workspace shown there.
+    /// that size as its minimum. Where the window is now is remembered; whether it
+    /// changes workspace is decided when the pointer is released.
     pub(super) fn frame_observed(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
-        let dragged = self.dragged_to(id, frame);
+        let moved = self.is_moved_to(id, frame);
         self.learn_minimum(id, frame, out);
         self.record_frame(id, frame, out);
-        if let Some((from, to)) = dragged {
-            self.follow_drag(id, from, to, out);
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.moved = moved;
         }
     }
 
-    /// The workspace a frame report takes a window from and the one it takes it to:
-    /// for a window on screen whose center the user moved onto another monitor, the
-    /// workspace shown there. Hidden windows are never re-assigned from their frame,
-    /// and these reports are not a move by the user:
+    /// Whether a frame report shows a window where the user put it. These reports
+    /// are not a move by the user:
     ///
     /// - One from a parking place: a late report from before the window came on screen.
     /// - One with the position of the frame last requested or of an earlier request:
     ///   the answer to that request. A window that only refused its size may reach
     ///   across the edge of its monitor, and the answer to a request made before the
     ///   window changed monitors must not send it back.
-    fn dragged_to(&self, id: WindowId, frame: Rect) -> Option<(WorkspaceId, WorkspaceId)> {
-        let window = self.windows.get(&id)?;
-        let from = window.workspace;
-        if !window.state().is_arranged() || !self.is_shown(from) || self.is_from_parking(id, frame)
-        {
-            return None;
-        }
-        let ours = window.requested.iter().chain(&window.earlier);
-        for request in ours {
-            if (request.x, request.y) == (frame.x, frame.y) {
-                return None;
+    fn is_moved_to(&self, id: WindowId, frame: Rect) -> bool {
+        let Some(window) = self.windows.get(&id) else {
+            return false;
+        };
+        let mut ours = window.requested.iter().chain(&window.earlier);
+        !self.is_from_parking(id, frame)
+            && !ours.any(|request| (request.x, request.y) == (frame.x, frame.y))
+    }
+
+    /// The pointer was released: a window the user moved is where it stays. Each
+    /// arranged window of a shown workspace that was last seen, moved by the user,
+    /// with its center on another monitor joins the workspace shown there. Hidden
+    /// windows are never re-assigned from their frame.
+    pub(super) fn pointer_released(&mut self, out: &mut Out) {
+        let ids: Vec<WindowId> = self.windows.keys().copied().collect();
+        for id in ids {
+            if let Some((from, to)) = self.dropped_on(id) {
+                self.follow_drag(id, from, to, out);
             }
         }
-        let to = self.shown_at(frame)?;
+    }
+
+    /// The workspace a window was dragged from and the one it was dropped on.
+    fn dropped_on(&self, id: WindowId) -> Option<(WorkspaceId, WorkspaceId)> {
+        let window = self.windows.get(&id)?;
+        let from = window.workspace;
+        if !window.moved || !window.state().is_arranged() || !self.is_shown(from) {
+            return None;
+        }
+        let index = crate::monitor::holding_center(&self.monitors, window.info.frame)?;
+        let to = self.monitors.get(index)?.visible;
         (to != from).then_some((from, to))
     }
 
     /// Moves a dragged window to the workspace shown where the user dropped it. When
     /// it had the focus, the focus goes with it to that monitor; else it joins without
-    /// taking the focus from a window there.
+    /// taking the focus, or a zoom, from a window there.
     fn follow_drag(&mut self, id: WindowId, from: WorkspaceId, to: WorkspaceId, out: &mut Out) {
         let had_focus = self.focused_window() == Some(id);
-        let focus_there = self.workspace(to).and_then(|ws| ws.focused);
+        let there = self.workspace(to).map(|ws| (ws.focused, ws.zoomed));
         self.send_window(id, from, to);
         self.dropped(id, to);
         out.touch();
@@ -401,27 +417,30 @@ impl World {
             self.focus_moved(to, Request::Native, out);
             return;
         }
-        match focus_there {
-            Some(_) => {
+        match there {
+            Some((Some(focused), zoomed)) => {
                 if let Some(workspace) = self.workspaces.get_mut(&to) {
-                    workspace.set_focus(focus_there);
+                    workspace.set_focus(Some(focused));
+                    workspace.zoomed = zoomed;
                 }
             }
             // It is the only window there: on the current workspace it has the focus.
-            None => self.focus_moved(to, Request::Ours, out),
+            Some((None, _)) | None => self.focus_moved(to, Request::Ours, out),
         }
     }
 
-    /// A floating window stays where the user dropped it: that is its place on the
-    /// monitor of its new workspace.
+    /// The drag of a window is over. A floating one stays where the user dropped it:
+    /// that is its place on the monitor of its new workspace.
     fn dropped(&mut self, id: WindowId, workspace: WorkspaceId) {
         let Some(frame) = self.windows.get(&id).map(|window| window.info.frame) else {
             return;
         };
         let place = self.placed_on_host(workspace, frame);
-        if let Some(window) = self.windows.get_mut(&id)
-            && window.state() == WindowState::Floating
-        {
+        let Some(window) = self.windows.get_mut(&id) else {
+            return;
+        };
+        window.moved = false;
+        if window.state() == WindowState::Floating {
             window.floating = place;
             window.requested = Some(frame);
         }
@@ -535,6 +554,7 @@ impl World {
             // The swept frame is the truth; a window found elsewhere is put back.
             if let Some(window) = self.windows.get_mut(&id) {
                 window.requested = Some(frame);
+                window.moved = false;
             }
         }
         match self.lock {

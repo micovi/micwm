@@ -203,14 +203,28 @@ pub(super) fn settle(
     first: &[Effect],
     limit: usize,
 ) -> Option<usize> {
+    settle_with(world, apps, first, limit, &[])
+}
+
+/// Like [`settle`], with `between` applied after every answer; the frames those
+/// inputs request are answered too.
+pub(super) fn settle_with(
+    world: &mut World,
+    apps: &[App],
+    first: &[Effect],
+    limit: usize,
+    between: &[Input],
+) -> Option<usize> {
     let mut pending: VecDeque<(u32, Rect)> = set_frames(first).into();
     let mut requests = pending.len();
     let mut round = 0;
     while let Some((window, frame)) = pending.pop_front() {
         round += 1;
         let app = &apps[usize::try_from(window).unwrap() - 1];
-        let effects = observe(world, window, app.answer(frame, round));
-        let frames = set_frames(&effects);
+        let mut frames = set_frames(&observe(world, window, app.answer(frame, round)));
+        for input in between {
+            frames.extend(set_frames(&world.apply(input.clone()).unwrap()));
+        }
         requests += frames.len();
         if requests > limit {
             return None;

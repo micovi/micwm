@@ -264,7 +264,8 @@ pub fn observe(
     Observation { center, token }
 }
 
-/// A global monitor for mouse clicks in other apps. Dropping it removes the monitor.
+/// A global monitor for releases of the left mouse button in other apps: the end of a
+/// click or of a drag. Dropping it removes the monitor.
 pub struct ClickMonitor(Retained<AnyObject>);
 
 impl Drop for ClickMonitor {
