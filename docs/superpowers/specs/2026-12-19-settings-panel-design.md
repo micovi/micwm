@@ -114,8 +114,9 @@ A new command in `micwm-core`:
 move-app <bundle-id> <workspace>
 ```
 
-It moves every managed window of the app to the workspace, keeping each window's
-tiled or floating state. Focus follows the same rule as `move-to-workspace`. An app
+It moves every tiled, floating and minimized window of the app to the workspace,
+keeping each window's tiled or floating state. Ignored windows and windows in native
+fullscreen stay. Focus follows the same rule as `move-to-workspace`. An app
 with no windows is not an error. It is available from the command line and in
 bindings like every other command.
 

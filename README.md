@@ -118,6 +118,7 @@ micwm workspace web                 # workspaces are created on first use
 micwm workspace back                # the workspace shown before; again to return
 micwm move-to-workspace web         # send the focused window, stay here
 micwm move-to-workspace web --follow    # send it and go along
+micwm move-app com.spotify.client 9 # send every Spotify window to workspace 9
 micwm focus finder                  # by app name, window:<id>, #<position>, focused
 micwm close
 micwm retile                        # put windows moved by hand back in place

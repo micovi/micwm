@@ -239,6 +239,7 @@ command   = "focus" (direction | "next" | "prev" | target)
           | "zoom" | "float" | "close" | "split" direction
           | "workspace" (name | "back")
           | "move-to-workspace" ("--follow" name | name ["--follow"])
+          | "move-app" bundle-id name
           | "layout" ("bsp" | "niri") | "mode" name
 direction = "left" | "right" | "up" | "down"
 percent   = whole number, -100..100, not 0
@@ -257,6 +258,10 @@ its windows shows it, and `move-to-workspace back` still sends windows to it.
 `move-to-workspace <name> --follow` sends the focused window, shows that workspace, and
 keeps the window focused (`Focus` effect); without the flag the user stays. Other words
 starting with `--` are rejected there.
+
+`move-app <bundle-id> <name>` sends every tiled, floating and minimized window of an
+app to a workspace. The bundle ID is compared without case. Ignored windows and windows
+in native fullscreen stay where they are.
 
 `focus <direction>` picks the nearest tiled window by frame geometry (never a floating
 one); `move` exchanges with the neighbor across

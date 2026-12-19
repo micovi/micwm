@@ -129,6 +129,7 @@
 //!           | "split" direction
 //!           | "workspace" (name | "back")
 //!           | "move-to-workspace" ("--follow" name | name ["--follow"])
+//!           | "move-app" bundle-id name
 //!           | "layout" ("bsp" | "niri")
 //!           | "mode" name
 //!           | "shortcuts"
@@ -137,6 +138,7 @@
 //! percent   = whole number, -100..100, not 0
 //! target    = "focused" | "window:" id | "workspace:" id | "#" position | name
 //! name      = one word without ":", not starting with "#", not "focused"
+//! bundle-id = one word, compared without case
 //! shell-line = the rest of the text, trimmed; never empty
 //! ```
 //!
@@ -155,6 +157,7 @@
 //! | `workspace back` | Shows the workspace that was visible before the current one; repeated, it toggles between the two. Without one it does nothing. `back` is reserved here: a workspace named `back` (a rule can create one) is not shown by `workspace back`; focusing one of its windows shows it, and `move-to-workspace back` still sends windows there. |
 //! | `move-to-workspace <name>` | Sends the focused window there without following it. |
 //! | `move-to-workspace <name> --follow` | Sends the focused window there, shows that workspace, and keeps the window focused. The flag may come before the name. |
+//! | `move-app <bundle-id> <name>` | Sends every tiled, floating and minimized window of the app there, creating the workspace when a window moves. Ignored windows and windows in native fullscreen stay. An app without windows is not an error. |
 //! | `layout bsp` / `niri` | Sets the layout of the visible workspace. `niri` fails with [`Error::UnsupportedLayout`] in v1. |
 //! | `close` | Emits [`Effect::Close`]; the window leaves the model on `WindowGone`. |
 //! | `retile` | Requests the layout frame of every tiled window of the visible workspace again and forgets their learned minimum sizes, so windows moved or resized with the mouse go back. Floating windows and hidden workspaces are left alone. |
