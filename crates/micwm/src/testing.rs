@@ -89,6 +89,8 @@ pub struct FakeState {
     pub borders: Vec<Option<Border>>,
     /// Every overlay given to `show_shortcuts` as its section titles and generation.
     pub shortcuts: Vec<Option<(Vec<String>, u64)>>,
+    /// How often `show_settings` was called.
+    pub settings: usize,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -133,6 +135,7 @@ impl FakePlatform {
             indicator: None,
             borders: Vec::new(),
             shortcuts: Vec::new(),
+            settings: 0,
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
@@ -163,6 +166,11 @@ impl FakePlatform {
     /// The overlays given to `show_shortcuts` since the last call.
     pub fn take_shortcuts(&self) -> Vec<Option<(Vec<String>, u64)>> {
         std::mem::take(&mut self.state().shortcuts)
+    }
+
+    /// How often `show_settings` was called since the last call.
+    pub fn take_settings(&self) -> usize {
+        std::mem::take(&mut self.state().settings)
     }
 
     /// The borders given to `show_border` since the last call.
@@ -263,6 +271,10 @@ impl Desktop for FakePlatform {
             (titles, generation)
         });
         self.state().shortcuts.push(shown);
+    }
+
+    fn show_settings(&mut self) {
+        self.state().settings += 1;
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

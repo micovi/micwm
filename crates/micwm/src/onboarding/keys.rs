@@ -228,6 +228,7 @@ fn group(config: &Config, mode: &str) -> Vec<Grouped> {
     out.extend(singles(&mut left, "Shortcuts", |c| {
         *c == Command::Shortcuts
     }));
+    out.extend(singles(&mut left, "Settings", |c| *c == Command::Settings));
     out.extend(execs(&mut left));
     out.extend(singles(&mut left, "Back to default", |c| {
         *c == Command::Mode(DEFAULT_MODE.to_owned())
@@ -696,6 +697,19 @@ mod tests {
         assert_eq!(resize[0].parts, caps(&["H", "J", "K", "L"]));
         assert_eq!(resize[1].label, "Back to default");
         assert_eq!(resize[1].parts, caps(&["esc"]));
+    }
+
+    #[test]
+    fn settings_has_its_own_row_after_shortcuts_and_before_the_programs() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            m.bind("alt-return", "exec open -na Terminal")
+            m.bind("alt-comma", "settings")
+            m.bind("alt-shift-slash", "shortcuts")"#,
+        ));
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Shortcuts", "Settings", "Open Terminal"]);
+        assert_eq!(rows[1].parts, caps(&["⌥", ","]));
     }
 
     #[test]

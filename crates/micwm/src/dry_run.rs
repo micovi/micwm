@@ -83,6 +83,11 @@ impl<P: Desktop> Desktop for DryRun<P> {
     fn show_indicator(&mut self, indicator: &Indicator) {
         self.inner.show_indicator(indicator);
     }
+
+    /// Opened for real: the window moves no windows.
+    fn show_settings(&mut self) {
+        self.inner.show_settings();
+    }
 }
 
 #[cfg(test)]
@@ -106,6 +111,13 @@ mod tests {
         assert!(dry.flush(Duration::ZERO));
         assert_eq!(fake.take_calls(), vec![]);
         assert_eq!(fake.state().flushes, 0);
+    }
+
+    #[test]
+    fn the_settings_window_opens_for_real() {
+        let fake = FakePlatform::new();
+        DryRun::new(fake.clone()).show_settings();
+        assert_eq!(fake.take_settings(), 1);
     }
 
     #[test]

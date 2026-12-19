@@ -129,17 +129,26 @@ pub struct MacDesktop {
     shortcuts: Option<ShortcutsOverlay>,
     /// Where the overlay's timeout goes.
     daemon: DaemonSender,
+    /// Opens the settings window, or brings the open one to the front.
+    open_settings: Rc<dyn Fn()>,
 }
 
 impl MacDesktop {
     /// Wraps a started backend and the menu bar item that shows the workspaces.
-    pub const fn new(backend: Backend, menu_bar: Option<StatusMenu>, daemon: DaemonSender) -> Self {
+    /// `open_settings` opens the settings window.
+    pub fn new(
+        backend: Backend,
+        menu_bar: Option<StatusMenu>,
+        daemon: DaemonSender,
+        open_settings: Rc<dyn Fn()>,
+    ) -> Self {
         Self {
             backend,
             menu_bar,
             border: None,
             shortcuts: None,
             daemon,
+            open_settings,
         }
     }
 }
@@ -266,6 +275,10 @@ impl Desktop for MacDesktop {
                 "the shortcuts overlay will not hide by itself: {error}"
             ));
         }
+    }
+
+    fn show_settings(&mut self) {
+        (self.open_settings)();
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

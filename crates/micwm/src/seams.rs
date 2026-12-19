@@ -211,6 +211,10 @@ pub trait Desktop: Platform {
     fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
         let _ = (sheet, generation);
     }
+
+    /// Opens the settings window, or brings the open one to the front. The default
+    /// opens nothing.
+    fn show_settings(&mut self) {}
 }
 
 /// The ring around the focused window.

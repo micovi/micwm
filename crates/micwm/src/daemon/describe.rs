@@ -66,6 +66,7 @@ pub fn effect(effect: &Effect) -> String {
         Effect::Close(window) => format!("close {window}"),
         Effect::Exec(line) => format!("exec {line}"),
         Effect::ToggleShortcuts => "toggle the shortcuts overlay".to_owned(),
+        Effect::OpenSettings => "open the settings window".to_owned(),
         Effect::Publish(event) => {
             format!("publish {:?} at revision {}", event.kind, event.revision.0)
         }

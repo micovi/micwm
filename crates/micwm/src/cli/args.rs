@@ -19,6 +19,7 @@ Window commands (the same text works in init.lua bindings):
                                    --follow: go along with the window
   move-app <bundle-id> <name>      send every window of an app to a workspace
   layout bsp|niri                  mode <name>
+  settings                         open the settings window
   exec <shell command>             run it with /bin/sh -c, without waiting
 
 Queries:

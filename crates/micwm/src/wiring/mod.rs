@@ -209,6 +209,7 @@ fn menu_context(
     daemon: DaemonSender,
     (config, state): (&Path, &Path),
     after_stop: Rc<Cell<AfterStop>>,
+    open_settings: Rc<dyn Fn()>,
 ) -> MenuContext {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     MenuContext {
@@ -222,6 +223,7 @@ fn menu_context(
         set_login: Box::new(service::set_login),
         telemetry: crate::telemetry::settings::path(state),
         telemetry_env: crate::telemetry::settings::environment(|name| std::env::var_os(name)),
+        open_settings,
     }
 }
 
@@ -287,6 +289,8 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     }
     let hotkeys = hotkey_sink(options, &sender);
     let after_stop = Rc::new(Cell::new(AfterStop::Exit));
+    // Replaced by the real window in a later change.
+    let open_settings: Rc<dyn Fn()> = Rc::new(|| log::warn("the settings window is not built yet"));
     let menu_bar = match MenuBarItem::new() {
         Ok(item) => Some(StatusMenu::new(
             item,
@@ -294,6 +298,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
                 sender.clone(),
                 (config.path(), &paths.state),
                 Rc::clone(&after_stop),
+                Rc::clone(&open_settings),
             ),
         )),
         Err(error) => {
@@ -313,7 +318,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         writes: options.writes,
     };
 
-    let desktop = MacDesktop::new(backend, menu_bar, overlay_sender);
+    let desktop = MacDesktop::new(backend, menu_bar, overlay_sender, open_settings);
     let config = Box::new(config);
     match options.writes {
         Writes::Real => drive(
