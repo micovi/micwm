@@ -659,6 +659,10 @@ Check that the frames it would set look sensible for your screen. A dry run keep
 own state and layout files (`state.json.dry-run`, `layout.json.dry-run`) and never
 asks for the permission.
 
+Only what touches windows is held back. The menu bar item and the settings window of a
+dry run work for real: the window writes your real `settings.json` and telemetry
+choices and can turn starting at login on or off, as the menu's items can.
+
 #### Run it for real, in a terminal
 
 ```sh

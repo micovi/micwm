@@ -84,7 +84,9 @@ impl<P: Desktop> Desktop for DryRun<P> {
         self.inner.show_indicator(indicator);
     }
 
-    /// Opened for real: the window moves no windows.
+    /// Opened for real, like the menu of a dry run. Only window moves are held back:
+    /// the window writes the real `settings.json` and `telemetry.json` and can change
+    /// the login item.
     fn show_settings(&mut self) {
         self.inner.show_settings();
     }
