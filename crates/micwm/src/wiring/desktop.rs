@@ -32,11 +32,10 @@ pub struct StatusMenu {
 
 impl StatusMenu {
     /// Makes the item's menu work: each choice is carried out by `context`.
-    pub fn new(item: MenuBarItem, context: MenuContext) -> Self {
+    pub fn new(item: MenuBarItem, context: Rc<MenuContext>) -> Self {
         let item = Rc::new(RefCell::new(item));
         let menu = Rc::new(RefCell::new(Menu::default()));
         let indicator = Rc::new(RefCell::new(Indicator::default()));
-        let context = Rc::new(context);
         let shown = Rc::clone(&menu);
         let last = Rc::clone(&indicator);
         let acting = Rc::clone(&context);

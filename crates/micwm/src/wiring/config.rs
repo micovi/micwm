@@ -25,7 +25,8 @@ impl FileConfig {
         Self::at(std::env::var_os(CONFIG_ENV))
     }
 
-    fn at(named: Option<OsString>) -> Self {
+    /// The file `named`, otherwise [`micwm_config::default_path`].
+    pub(crate) fn at(named: Option<OsString>) -> Self {
         let path = match named {
             Some(path) if !path.is_empty() => PathBuf::from(path),
             Some(_) | None => micwm_config::default_path(),

@@ -54,7 +54,7 @@ pub(crate) mod config;
 mod debug;
 mod desktop;
 mod hotkeys;
-mod menu;
+pub(crate) mod menu;
 mod open;
 pub(crate) mod restart;
 mod service;
@@ -62,7 +62,7 @@ mod start;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -81,6 +81,7 @@ use crate::dry_run::DryRun;
 use crate::queue::{DaemonSender, queue_with_waker};
 use crate::seams::{Desktop, HotkeySink};
 use crate::server::{Bound, Server, ServerPaths, ServerSetup};
+use crate::settings::{Files, Opener};
 use crate::{log, signals};
 
 /// The seams of this build: the macOS backend, `init.lua`, and Carbon hotkeys.
@@ -227,6 +228,22 @@ fn menu_context(
     }
 }
 
+/// Opens the settings window on the daemon's two files, for the `settings` command
+/// and the menu's item alike. Both call it on the main thread.
+fn settings_opener(files: Files, daemon: DaemonSender, menu: Weak<MenuContext>) -> Rc<dyn Fn()> {
+    Rc::new(move || {
+        // The context outlives the menu and the daemon that call this.
+        let Some(menu) = menu.upgrade() else {
+            return;
+        };
+        crate::settings::open(&Opener {
+            files: files.clone(),
+            daemon: daemon.clone(),
+            menu,
+        });
+    })
+}
+
 fn prepare_start(writes: Writes) -> anyhow::Result<Option<u64>> {
     if writes == Writes::DryRun {
         return Ok(None);
@@ -289,18 +306,19 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     }
     let hotkeys = hotkey_sink(options, &sender);
     let after_stop = Rc::new(Cell::new(AfterStop::Exit));
-    // Replaced by the real window in a later change.
-    let open_settings: Rc<dyn Fn()> = Rc::new(|| log::warn("the settings window is not built yet"));
+    // The menu opens the settings window and the window uses the menu's context, so
+    // the opener holds the context weakly; `context` lives until this function ends.
+    let context = Rc::new_cyclic(|menu| {
+        menu_context(
+            sender.clone(),
+            (config.path(), &paths.state),
+            Rc::clone(&after_stop),
+            settings_opener(Files::of(&config), sender.clone(), Weak::clone(menu)),
+        )
+    });
+    let open_settings = Rc::clone(&context.open_settings);
     let menu_bar = match MenuBarItem::new() {
-        Ok(item) => Some(StatusMenu::new(
-            item,
-            menu_context(
-                sender.clone(),
-                (config.path(), &paths.state),
-                Rc::clone(&after_stop),
-                Rc::clone(&open_settings),
-            ),
-        )),
+        Ok(item) => Some(StatusMenu::new(item, Rc::clone(&context))),
         Err(error) => {
             log::warn(&format!("no menu bar item: {error}"));
             None

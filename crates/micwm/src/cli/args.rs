@@ -551,6 +551,11 @@ mod tests {
     }
 
     #[test]
+    fn settings_goes_to_the_daemon_as_a_command() {
+        assert_eq!(action("settings"), Action::Command("settings".to_owned()));
+    }
+
+    #[test]
     fn other_words_are_command_text() {
         assert_eq!(
             action("focus left"),
