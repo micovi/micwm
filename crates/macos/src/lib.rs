@@ -96,6 +96,7 @@ pub mod onboarding;
 pub mod probe;
 pub mod registry;
 mod reopen;
+pub mod settings;
 mod shared;
 pub mod shortcuts;
 mod window;
