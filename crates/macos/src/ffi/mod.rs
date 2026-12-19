@@ -10,4 +10,5 @@ pub mod carbon;
 pub mod cg;
 pub mod onboarding;
 pub mod runloop;
+pub mod settings;
 pub mod shortcuts;

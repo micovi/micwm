@@ -17,18 +17,38 @@ use crate::onboarding::art::Box2;
 type DrawFn = Rc<dyn Fn(&Painter)>;
 type ClickFn = Rc<dyn Fn()>;
 type KeyFn = Rc<dyn Fn(u16) -> bool>;
+type PointerFn = Rc<dyn Fn(Pointer)>;
+
+/// The points one step of a mouse wheel scrolls; a trackpad reports points itself.
+const WHEEL_STEP: f64 = 16.0;
+
+/// A pointer event on a canvas, in the canvas's coordinates (top left origin).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pointer {
+    /// The mouse button went down at this point.
+    Down((f64, f64)),
+    /// The mouse moved to this point with the button down. The point can lie outside
+    /// the canvas.
+    Dragged((f64, f64)),
+    /// The mouse button came up at this point. The point can lie outside the canvas.
+    Up((f64, f64)),
+    /// A scroll by this many points down.
+    Scrolled(f64),
+}
 
 /// The instance variables of [`Canvas`].
 pub struct CanvasIvars {
     draw: RefCell<Option<DrawFn>>,
     click: RefCell<Option<ClickFn>>,
     key: RefCell<Option<KeyFn>>,
+    pointer: RefCell<Option<PointerFn>>,
     pressed: Cell<bool>,
 }
 
 define_class!(
     /// A flipped view that draws with a closure. With a click handler it is a button;
-    /// with a key handler it takes the keyboard.
+    /// with a key handler it takes the keyboard; with a pointer handler it reports
+    /// presses, drags, releases and scrolls.
     // SAFETY: `NSView` has no subclassing requirements beyond calling its designated
     // initializer, which `Canvas::new` does, and `Canvas` does not implement `Drop`.
     #[unsafe(super(NSView))]
@@ -62,12 +82,15 @@ define_class!(
         // SAFETY: `-(BOOL)mouseDownCanMoveWindow`.
         #[unsafe(method(mouseDownCanMoveWindow))]
         fn can_move_window(&self) -> bool {
-            self.ivars().click.borrow().is_none()
+            self.ivars().click.borrow().is_none() && self.ivars().pointer.borrow().is_none()
         }
 
         // SAFETY: `-(void)mouseDown:(NSEvent *)event`.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
+            if self.report(Pointer::Down(self.position(event))) {
+                return;
+            }
             if self.ivars().click.borrow().is_none() {
                 // SAFETY: passing the event on to `NSView`'s own handler.
                 unsafe { msg_send![super(self), mouseDown: event] }
@@ -80,6 +103,9 @@ define_class!(
         // SAFETY: `-(void)mouseUp:(NSEvent *)event`.
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
+            if self.report(Pointer::Up(self.position(event))) {
+                return;
+            }
             let click = self.ivars().click.borrow().clone();
             let Some(click) = click else {
                 // SAFETY: as in `mouseDown:`.
@@ -93,6 +119,32 @@ define_class!(
             if at.x >= 0.0 && at.y >= 0.0 && at.x <= size.width && at.y <= size.height {
                 click();
             }
+        }
+
+        // SAFETY: `-(void)mouseDragged:(NSEvent *)event`.
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            if self.report(Pointer::Dragged(self.position(event))) {
+                return;
+            }
+            // SAFETY: as in `mouseDown:`.
+            unsafe { msg_send![super(self), mouseDragged: event] }
+        }
+
+        // SAFETY: `-(void)scrollWheel:(NSEvent *)event`.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let step = if event.hasPreciseScrollingDeltas() {
+                1.0
+            } else {
+                WHEEL_STEP
+            };
+            // A positive delta moves the content down, which scrolls up.
+            if self.report(Pointer::Scrolled(-event.scrollingDeltaY() * step)) {
+                return;
+            }
+            // SAFETY: as in `mouseDown:`.
+            unsafe { msg_send![super(self), scrollWheel: event] }
         }
 
         // SAFETY: `-(BOOL)acceptsFirstResponder`.
@@ -122,6 +174,7 @@ impl Canvas {
             draw: RefCell::new(None),
             click: RefCell::new(None),
             key: RefCell::new(None),
+            pointer: RefCell::new(None),
             pressed: Cell::new(false),
         });
         // SAFETY: `initWithFrame:` is `NSView`'s designated initializer and the ivars
@@ -151,6 +204,29 @@ impl Canvas {
     /// Makes the canvas a button: a click that ends inside it calls `click`.
     pub fn on_click(&self, click: impl Fn() + 'static) {
         *self.ivars().click.borrow_mut() = Some(Rc::new(click));
+    }
+
+    /// Makes the canvas report pointer events. A canvas with a pointer handler does
+    /// not move the window when dragged, and takes precedence over `on_click`.
+    #[expect(dead_code, reason = "used by the settings window, added next")]
+    pub fn on_pointer(&self, pointer: impl Fn(Pointer) + 'static) {
+        *self.ivars().pointer.borrow_mut() = Some(Rc::new(pointer));
+    }
+
+    /// Where a mouse event happened, in the canvas's coordinates.
+    fn position(&self, event: &NSEvent) -> (f64, f64) {
+        let at = self.convertPoint_fromView(event.locationInWindow(), None);
+        (at.x, at.y)
+    }
+
+    /// Passes `event` to the pointer handler; `false` when there is none.
+    fn report(&self, event: Pointer) -> bool {
+        let pointer = self.ivars().pointer.borrow().clone();
+        let Some(pointer) = pointer else {
+            return false;
+        };
+        pointer(event);
+        true
     }
 
     /// Lets the canvas take the keyboard; `key` gets each key code and says whether it
