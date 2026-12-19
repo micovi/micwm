@@ -50,7 +50,7 @@ impl World {
         Snapshot {
             version: SNAPSHOT_VERSION,
             workspaces,
-            visible: self.name_of(self.monitor.visible),
+            visible: self.name_of(self.current()),
             previous: self.previous.map(|id| self.name_of(id)),
             windows,
         }
@@ -91,11 +91,20 @@ impl World {
         snapshot.validate()?;
         let kept = kept_windows(snapshot, present);
         let ids = workspace_ids(snapshot);
-        let (screen, gaps) = (self.monitor.screen, self.gaps());
+        // Every restored workspace belongs to the primary monitor.
+        let primary = crate::monitor::primary(&self.infos());
+        let monitor = self.monitors.get(primary);
+        let home = monitor.map_or_else(|| self.focused.clone(), |m| m.info.id.clone());
+        let screen = monitor.map_or(Rect::new(0, 0, 0, 0), |m| m.info.usable);
+        let gaps = self.gaps();
         let mut workspaces = BTreeMap::new();
         for (index, saved) in (1u32..).zip(&snapshot.workspaces) {
             let id = WorkspaceId(index);
-            workspaces.insert(id, restored_workspace(id, saved, &kept, screen, gaps));
+            let workspace = Workspace::new(id, saved.name.clone(), saved.layout, home.clone());
+            workspaces.insert(
+                id,
+                restored_workspace(workspace, saved, &kept, screen, gaps),
+            );
         }
         let mut windows = BTreeMap::new();
         for (info, saved) in kept.values() {
@@ -110,10 +119,14 @@ impl World {
         self.next_workspace = u32::try_from(snapshot.workspaces.len())
             .unwrap_or(u32::MAX)
             .saturating_add(1);
-        self.monitor.visible = ids
+        let shown = ids
             .get(snapshot.visible.as_str())
             .copied()
             .unwrap_or(WorkspaceId(1));
+        if let Some(monitor) = self.monitors.get_mut(primary) {
+            monitor.visible = shown;
+            self.focused = monitor.info.id.clone();
+        }
         self.previous = snapshot
             .previous
             .as_ref()
@@ -135,11 +148,12 @@ impl World {
     /// Puts restored windows that were in no list (minimized or fullscreen at the
     /// snapshot) into their workspace's layout, without taking its focus.
     fn place_out_of_layout(&mut self, kept: &BTreeMap<WindowId, (&WindowInfo, &WindowSnapshot)>) {
-        let (screen, gaps) = (self.monitor.screen, self.gaps());
+        let gaps = self.gaps();
         for id in kept.keys() {
             let Some(window) = self.windows.get(id) else {
                 continue;
             };
+            let screen = self.area_of(window.workspace);
             let Some(workspace) = self.workspaces.get_mut(&window.workspace) else {
                 continue;
             };
@@ -184,14 +198,13 @@ fn workspace_ids(snapshot: &Snapshot) -> BTreeMap<&str, WorkspaceId> {
 }
 
 fn restored_workspace(
-    id: WorkspaceId,
+    mut workspace: Workspace,
     saved: &WorkspaceSnapshot,
     kept: &BTreeMap<WindowId, (&WindowInfo, &WindowSnapshot)>,
     screen: Rect,
     gaps: u32,
 ) -> Workspace {
     let present = |window: WindowId| kept.contains_key(&window);
-    let mut workspace = Workspace::new(id, saved.name.clone(), saved.layout);
     let tree = saved.tree.as_ref().and_then(|tree| tree.retain(&present));
     workspace.engine.set_tree(tree.as_ref(), screen, gaps);
     workspace.floating = saved

@@ -8,9 +8,12 @@
 //! [`Effect`]s through a [`Platform`]. `apply` never waits on anything.
 //!
 //! ```
-//! use micwm_core::{Config, Effect, Input, Pid, Rect, WindowId, WindowInfo, WindowKind, World};
+//! use micwm_core::{
+//!     Config, Effect, Input, MonitorInfo, Pid, Rect, WindowId, WindowInfo, WindowKind, World,
+//! };
 //!
-//! let mut world = World::new(Config::default(), Rect::new(0, 0, 1440, 900));
+//! let primary = MonitorInfo::primary(Rect::new(0, 0, 1440, 900));
+//! let mut world = World::new(Config::default(), primary);
 //! let info = WindowInfo {
 //!     id: WindowId(7),
 //!     pid: Pid(123),
@@ -38,7 +41,7 @@
 //! | `WindowFocused(WindowId)` | The system focused a window. A window on a hidden workspace makes that workspace visible, unless the report repeats the previous one, is the first after a `Focus` effect for another window, or is the first after the visible workspace lost its last window (see [Focus](#focus)). |
 //! | `NativeStateChanged { id, state }` | Fullscreen and minimized windows leave the layout and are inserted again, next to the focused window, when they return to `Normal`. A minimized window hands the focus on like a closed one. |
 //! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window on screen that is larger than requested gets that size as its minimum and the layout makes room (see [Minimum sizes](#minimum-sizes)); one that is smaller is not asked again; a visible floating window keeps the observed frame. |
-//! | `ScreenChanged(Rect)` | The usable area (visible frame) of the monitor changed. |
+//! | `MonitorsChanged(Vec<MonitorInfo>)` | The connected monitors, all of them: sent at start and whenever displays, the Dock, or the menu bar change. Layouts fill the usable area of their monitor again. An empty list is dropped. |
 //! | `Sweep(Vec<WindowInfo>)` | Full reconcile: unknown windows appear, missing ones are removed (not while locked), and every frame that is off is written again. Each window gets at most one `SetFrame`, its final one, however many windows the sweep adds. Frames in a sweep teach no minimum sizes. Send `WindowFocused` for the frontmost window afterwards. |
 //! | `LockChanged(LockState)` | While locked, `WindowGone` and `Sweep` remove nothing. |
 //! | `Command(Command)` | A parsed command; see the grammar below. |

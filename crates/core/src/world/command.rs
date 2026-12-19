@@ -61,7 +61,7 @@ impl World {
 
     /// Shows a workspace at the user's request and focuses its window.
     fn switch_to(&mut self, id: WorkspaceId, out: &mut Out) {
-        if id != self.monitor.visible && self.workspaces.contains_key(&id) {
+        if id != self.current() && self.workspaces.contains_key(&id) {
             self.assume_native_focus();
             self.show(id, out);
             self.focus_moved(id, Request::Ours, out);
@@ -118,11 +118,11 @@ impl World {
     /// `focus next`, `focus prev`, and `focus <target>` reach floating windows.
     fn neighbor(&self, direction: Direction) -> Result<Option<WindowId>, Error> {
         let focused = self.focused_window().ok_or(Error::NoFocusedWindow)?;
-        let Some(workspace) = self.workspace(self.monitor.visible) else {
+        let Some(workspace) = self.workspace(self.current()) else {
             return Ok(None);
         };
         let minimums = self.minimums();
-        let frames = workspace.tree_frames(self.monitor.screen, self.gaps(), &minimums);
+        let frames = workspace.tree_frames(self.area_of(workspace.id), self.gaps(), &minimums);
         let own = self.windows.get(&focused).map(|window| {
             if workspace.floating.contains(&focused) {
                 window.floating_frame
@@ -137,9 +137,7 @@ impl World {
     }
 
     fn cycle(&self, step: Step) -> Result<Option<WindowId>, Error> {
-        let order = self
-            .workspace(self.monitor.visible)
-            .map(super::Workspace::order);
+        let order = self.workspace(self.current()).map(super::Workspace::order);
         let order = order.unwrap_or_default();
         if order.is_empty() {
             return Err(Error::NoFocusedWindow);
@@ -160,10 +158,11 @@ impl World {
         let Some(workspace) = self.windows.get(&id).map(|window| window.workspace) else {
             return;
         };
+        let current = self.current();
         let Some(ws) = self.workspaces.get_mut(&workspace) else {
             return;
         };
-        let moved = ws.focused != Some(id) || self.monitor.visible != workspace;
+        let moved = ws.focused != Some(id) || current != workspace;
         ws.set_focus(Some(id));
         self.show(workspace, out);
         if moved {
@@ -175,7 +174,8 @@ impl World {
 
     fn layout(&mut self, command: LayoutCommand, out: &mut Out) -> Result<(), Error> {
         let focused = self.focused_tiled()?;
-        if let Some(workspace) = self.workspaces.get_mut(&self.monitor.visible)
+        let current = self.current();
+        if let Some(workspace) = self.workspaces.get_mut(&current)
             && workspace.engine.apply(focused, command)
         {
             out.touch();
@@ -187,7 +187,7 @@ impl World {
         let focused = self.focused_tiled()?;
         let other = self.resolve_window(target).one(target)?;
         let other = self.require_tiled(other)?;
-        let here = self.monitor.visible;
+        let here = self.current();
         let there = self
             .windows
             .get(&other)
@@ -220,7 +220,8 @@ impl World {
 
     fn zoom(&mut self, out: &mut Out) -> Result<(), Error> {
         let focused = self.focused_tiled()?;
-        if let Some(workspace) = self.workspaces.get_mut(&self.monitor.visible) {
+        let current = self.current();
+        if let Some(workspace) = self.workspaces.get_mut(&current) {
             workspace.zoomed = if workspace.zoomed == Some(focused) {
                 None
             } else {
@@ -233,11 +234,11 @@ impl World {
 
     fn float(&mut self, out: &mut Out) -> Result<(), Error> {
         let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
-        let (screen, gaps) = (self.monitor.screen, self.gaps());
-        let (Some(window), Some(workspace)) = (
-            self.windows.get_mut(&id),
-            self.workspaces.get_mut(&self.monitor.visible),
-        ) else {
+        let current = self.current();
+        let (screen, gaps) = (self.area_of(current), self.gaps());
+        let (Some(window), Some(workspace)) =
+            (self.windows.get_mut(&id), self.workspaces.get_mut(&current))
+        else {
             return Err(Error::NoFocusedWindow);
         };
         match window.state() {
@@ -266,7 +267,7 @@ impl World {
         out: &mut Out,
     ) -> Result<(), Error> {
         let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
-        let from = self.monitor.visible;
+        let from = self.current();
         let to = self.ensure_workspace(name, out);
         if to == from {
             return Ok(());
@@ -294,8 +295,9 @@ impl World {
     }
 
     fn set_layout(&mut self, kind: LayoutKind, out: &mut Out) -> Result<(), Error> {
-        let (screen, gaps) = (self.monitor.screen, self.gaps());
-        let Some(workspace) = self.workspaces.get_mut(&self.monitor.visible) else {
+        let current = self.current();
+        let (screen, gaps) = (self.area_of(current), self.gaps());
+        let Some(workspace) = self.workspaces.get_mut(&current) else {
             return Ok(());
         };
         if workspace.engine.kind() == kind {

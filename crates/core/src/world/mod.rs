@@ -3,6 +3,7 @@
 mod apply;
 mod command;
 mod focus;
+mod monitors;
 mod park;
 mod query;
 mod restore;
@@ -17,17 +18,18 @@ use crate::error::Error;
 use crate::event::{Effect, Event, EventKind, Input, LockState};
 use crate::geometry::{Rect, Size};
 use crate::ids::{Revision, WindowId, WorkspaceId};
+use crate::monitor::{MonitorId, MonitorInfo};
 use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 
 /// The name of the workspace that exists at start.
 pub const FIRST_WORKSPACE: &str = "1";
 
-/// The one monitor of v1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A connected monitor and the workspace it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Monitor {
-    /// The usable area, in screen points.
-    pub screen: Rect,
-    /// The workspace shown on it. This is also the focused workspace.
+    /// What the platform reported.
+    pub info: MonitorInfo,
+    /// The workspace shown on it.
     pub visible: WorkspaceId,
 }
 
@@ -95,13 +97,18 @@ impl Out {
     }
 }
 
-/// The model: one monitor, its workspaces, and every known window.
+/// The model: the monitors, their workspaces, and every known window.
 ///
 /// A world changes only through [`World::apply`]. See the crate docs for the rules.
 #[derive(Debug)]
 pub struct World {
     config: Config,
-    monitor: Monitor,
+    /// The connected monitors, in platform order. Never empty.
+    monitors: Vec<Monitor>,
+    /// The monitor that has the focus.
+    focused: MonitorId,
+    /// What each monitor that is gone was showing.
+    last_visible: BTreeMap<MonitorId, WorkspaceId>,
     workspaces: BTreeMap<WorkspaceId, Workspace>,
     windows: BTreeMap<WindowId, Window>,
     next_workspace: u32,
@@ -117,22 +124,25 @@ pub struct World {
 }
 
 impl World {
-    /// Builds a world with one empty workspace named [`FIRST_WORKSPACE`], visible on a
-    /// monitor whose usable area is `screen`.
+    /// Builds a world with one monitor showing one empty workspace named
+    /// [`FIRST_WORKSPACE`]. Send [`Input::MonitorsChanged`] for the full list.
     #[must_use]
-    pub fn new(config: Config, screen: Rect) -> Self {
+    pub fn new(config: Config, primary: MonitorInfo) -> Self {
         let first = WorkspaceId(1);
         let workspace = Workspace::new(
             first,
             FIRST_WORKSPACE.to_owned(),
             config.settings.default_layout,
+            primary.id.clone(),
         );
         Self {
             config,
-            monitor: Monitor {
-                screen,
+            focused: primary.id.clone(),
+            monitors: vec![Monitor {
+                info: primary,
                 visible: first,
-            },
+            }],
+            last_visible: BTreeMap::new(),
             workspaces: BTreeMap::from([(first, workspace)]),
             windows: BTreeMap::new(),
             next_workspace: 2,
@@ -165,7 +175,7 @@ impl World {
             | Input::WindowGone(_)
             | Input::WindowFocused(_)
             | Input::NativeStateChanged { .. }
-            | Input::ScreenChanged(_)
+            | Input::MonitorsChanged(_)
             | Input::Sweep(_)
             | Input::LockChanged(_)
             | Input::Command(_)
@@ -177,7 +187,7 @@ impl World {
             Input::WindowFocused(id) => self.window_focused(id, &mut out),
             Input::NativeStateChanged { id, state } => self.native_changed(id, state, &mut out),
             Input::FrameObserved { id, frame } => self.frame_observed(id, frame, &mut out),
-            Input::ScreenChanged(screen) => self.screen_changed(screen, &mut out),
+            Input::MonitorsChanged(list) => self.monitors_changed(list, &mut out),
             Input::Sweep(infos) => self.sweep(infos, &mut out),
             Input::LockChanged(lock) => self.lock_changed(lock, &mut out),
             Input::Command(command) => self.run(command, &mut out)?,
@@ -234,6 +244,58 @@ impl World {
         self.workspaces.get(&id)
     }
 
+    /// What the platform reported for every connected monitor, in platform order.
+    fn infos(&self) -> Vec<MonitorInfo> {
+        self.monitors.iter().map(|m| m.info.clone()).collect()
+    }
+
+    /// The index of the focused monitor.
+    fn focused_index(&self) -> usize {
+        self.monitors
+            .iter()
+            .position(|m| m.info.id == self.focused)
+            .unwrap_or(0)
+    }
+
+    /// The workspace shown on the focused monitor.
+    fn current(&self) -> WorkspaceId {
+        self.monitors
+            .get(self.focused_index())
+            .map_or(WorkspaceId(1), |m| m.visible)
+    }
+
+    /// Whether a workspace is visible on some monitor.
+    fn is_shown(&self, workspace: WorkspaceId) -> bool {
+        self.monitors.iter().any(|m| m.visible == workspace)
+    }
+
+    /// The index of the monitor a workspace is laid out and parked on: its home when
+    /// connected, else the primary one.
+    fn host(&self, workspace: WorkspaceId) -> usize {
+        let home = self.workspace(workspace).map(|ws| &ws.home);
+        self.monitors
+            .iter()
+            .position(|m| Some(&m.info.id) == home)
+            .unwrap_or_else(|| crate::monitor::primary(&self.infos()))
+    }
+
+    /// The usable area a workspace is laid out in.
+    fn area_of(&self, workspace: WorkspaceId) -> Rect {
+        self.monitors
+            .get(self.host(workspace))
+            .map_or(Rect::new(0, 0, 0, 0), |m| m.info.usable)
+    }
+
+    /// Whether a frame sits where some monitor parks a window of its size.
+    fn is_park_position(&self, frame: Rect) -> bool {
+        let infos = self.infos();
+        let size = Size::new(frame.w, frame.h);
+        (0..infos.len()).any(|index| {
+            let parked = crate::monitor::park_frame(&infos, index, size);
+            (parked.x, parked.y) == (frame.x, frame.y)
+        })
+    }
+
     /// The ID of the workspace with this name, created when missing.
     fn ensure_workspace(&mut self, name: &str, out: &mut Out) -> WorkspaceId {
         for workspace in self.workspaces.values() {
@@ -244,8 +306,9 @@ impl World {
         let id = WorkspaceId(self.next_workspace);
         self.next_workspace = self.next_workspace.saturating_add(1);
         let layout = self.config.settings.default_layout;
+        let home = self.focused.clone();
         self.workspaces
-            .insert(id, Workspace::new(id, name.to_owned(), layout));
+            .insert(id, Workspace::new(id, name.to_owned(), layout, home));
         out.touch();
         id
     }
@@ -255,7 +318,7 @@ impl World {
         let Some(window) = self.windows.get(&id) else {
             return;
         };
-        let (screen, gaps) = (self.monitor.screen, self.config.settings.gaps);
+        let (screen, gaps) = (self.area_of(window.workspace), self.config.settings.gaps);
         let Some(workspace) = self.workspaces.get_mut(&window.workspace) else {
             return;
         };
@@ -283,7 +346,7 @@ impl World {
     /// Reports the focus of a workspace after it changed: an event, and with `request`
     /// a `Focus` effect. Nothing happens for a workspace that is not visible.
     fn focus_moved(&mut self, workspace: WorkspaceId, request: Request, out: &mut Out) {
-        if workspace != self.monitor.visible {
+        if workspace != self.current() {
             return;
         }
         let Some(window) = self.workspace(workspace).and_then(|ws| ws.focused) else {
@@ -296,17 +359,21 @@ impl World {
         out.publish(EventKind::WindowFocused { window, workspace });
     }
 
-    /// Makes a workspace visible.
+    /// Makes a workspace visible on its host monitor and focuses that monitor.
     fn show(&mut self, id: WorkspaceId, out: &mut Out) {
-        if self.monitor.visible == id {
+        if self.current() == id {
             return;
         }
         let Some(workspace) = self.workspace(id) else {
             return;
         };
         let name = workspace.name.clone();
-        self.previous = Some(self.monitor.visible);
-        self.monitor.visible = id;
+        let host = self.host(id);
+        self.previous = Some(self.current());
+        if let Some(monitor) = self.monitors.get_mut(host) {
+            monitor.visible = id;
+            self.focused = monitor.info.id.clone();
+        }
         if self.echo == Echo::Emptied {
             // The emptied workspace is no longer on screen.
             self.echo = Echo::Nothing;

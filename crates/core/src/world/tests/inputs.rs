@@ -42,7 +42,7 @@ fn second_window_splits_the_focused_one() {
 
 #[test]
 fn gaps_come_from_the_settings() {
-    let mut world = World::new(Config::default(), SCREEN);
+    let mut world = World::new(Config::default(), MonitorInfo::primary(SCREEN));
     let effects = world.apply(appear(1, WindowKind::Tiled)).unwrap();
     assert_eq!(set_frames(&effects), vec![(1, Rect::new(8, 8, 984, 584))]);
 }
@@ -106,7 +106,7 @@ fn rule(app: &str, float: Option<bool>, workspace: Option<&str>) -> Rule {
 }
 
 fn world_with_rules(rules: Vec<Rule>) -> World {
-    World::new(Config { rules, ..config() }, SCREEN)
+    World::new(Config { rules, ..config() }, MonitorInfo::primary(SCREEN))
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn native_focus_on_a_hidden_workspace_shows_it() {
         name: "2".to_owned(),
     };
     assert_eq!(events(&effects), vec![changed, focused(2, 2)]);
-    assert_eq!(world.monitor().visible, WorkspaceId(2));
+    assert_eq!(current(&world), WorkspaceId(2));
 }
 
 fn fullscreen(window: u32) -> Input {
@@ -423,7 +423,9 @@ fn observed_frame_of_a_floating_window_becomes_its_place() {
 fn screen_change_lays_out_again() {
     let mut world = world_with(2);
     let screen = Rect::new(0, 25, 800, 400);
-    let effects = world.apply(Input::ScreenChanged(screen)).unwrap();
+    let effects = world
+        .apply(monitors_changed(vec![MonitorInfo::primary(screen)]))
+        .unwrap();
     assert_eq!(
         set_frames(&effects),
         vec![
@@ -431,8 +433,13 @@ fn screen_change_lays_out_again() {
             (2, Rect::new(400, 25, 400, 400))
         ]
     );
-    assert_eq!(world.monitor().screen, screen);
-    assert_eq!(world.apply(Input::ScreenChanged(screen)).unwrap(), vec![]);
+    assert_eq!(screen_of(&world), screen);
+    assert_eq!(
+        world
+            .apply(monitors_changed(vec![MonitorInfo::primary(screen)]))
+            .unwrap(),
+        vec![]
+    );
 }
 
 #[test]
@@ -496,7 +503,7 @@ fn sweep_takes_the_frame_of_a_floating_window_as_its_place() {
 fn new_config_applies_gaps_and_drops_a_missing_mode() {
     let mut with_mode = config();
     with_mode.bind("resize", "h".parse().unwrap(), Command::Zoom);
-    let mut world = World::new(with_mode, SCREEN);
+    let mut world = World::new(with_mode, MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     run(&mut world, "mode resize");
 

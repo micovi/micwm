@@ -7,7 +7,7 @@ use super::*;
 use crate::config::Rule;
 
 fn visible(world: &World) -> u32 {
-    world.monitor().visible.0
+    current(world).0
 }
 
 fn focus_report(world: &mut World, window: u32) -> Vec<Effect> {
@@ -124,7 +124,7 @@ fn media_rule() -> Config {
 
 #[test]
 fn a_window_for_a_hidden_workspace_is_parked_and_does_not_take_the_screen() {
-    let mut world = World::new(media_rule(), SCREEN);
+    let mut world = World::new(media_rule(), MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     focus_report(&mut world, 1);
     let effects = world.apply(appear(2, WindowKind::Tiled)).unwrap();
@@ -138,7 +138,7 @@ fn a_window_for_a_hidden_workspace_is_parked_and_does_not_take_the_screen() {
 
 #[test]
 fn windows_found_at_start_do_not_move_the_focus() {
-    let mut world = World::new(media_rule(), SCREEN);
+    let mut world = World::new(media_rule(), MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     // No focus was reported yet: these are windows that existed before the daemon.
     let effects = world.apply(appear(2, WindowKind::Tiled)).unwrap();

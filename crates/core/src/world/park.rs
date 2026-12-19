@@ -9,16 +9,6 @@ use crate::ids::WindowId;
 use crate::window::WindowState;
 
 impl World {
-    /// The top-left corner of every parked window: the bottom-right corner of the
-    /// screen, one point inside.
-    pub(super) fn park_corner(&self) -> (i32, i32) {
-        let screen = self.monitor.screen;
-        (
-            screen.right().saturating_sub(1),
-            screen.bottom().saturating_sub(1),
-        )
-    }
-
     /// The minimum size of every window that has one.
     pub(super) fn minimums(&self) -> BTreeMap<WindowId, Size> {
         let mut minimums = BTreeMap::new();
@@ -33,7 +23,7 @@ impl World {
     /// Where the arranged windows of a workspace sit when it is visible.
     pub(super) fn on_screen_frames(&self, workspace: &Workspace) -> BTreeMap<WindowId, Rect> {
         let minimums = self.minimums();
-        let mut frames = workspace.frames(self.monitor.screen, self.gaps(), &minimums);
+        let mut frames = workspace.frames(self.area_of(workspace.id), self.gaps(), &minimums);
         for id in &workspace.floating {
             if let Some(window) = self.windows.get(id) {
                 frames.insert(*id, window.floating_frame);
@@ -42,23 +32,24 @@ impl World {
         frames
     }
 
-    /// The frame every arranged window should have now: on screen for the visible
-    /// workspace, parked for the others. Visible windows come first, so windows are
-    /// brought on screen before others are parked.
+    /// The frame every arranged window should have now: on screen for the workspaces
+    /// that are shown, parked for the others at the place their host monitor parks
+    /// windows. Shown windows come first, so windows are brought on screen before
+    /// others are parked.
     fn desired_frames(&self) -> Vec<(WindowId, Rect)> {
-        let (x, y) = self.park_corner();
+        let infos = self.infos();
         let mut shown = Vec::new();
         let mut parked = Vec::new();
         for workspace in self.workspaces.values() {
             let frames = self.on_screen_frames(workspace);
-            if workspace.id == self.monitor.visible {
+            if self.is_shown(workspace.id) {
                 shown.extend(frames);
             } else {
-                parked.extend(
-                    frames
-                        .into_iter()
-                        .map(|(id, frame)| (id, Rect { x, y, ..frame })),
-                );
+                let host = self.host(workspace.id);
+                parked.extend(frames.into_iter().map(|(id, frame)| {
+                    let size = Size::new(frame.w, frame.h);
+                    (id, crate::monitor::park_frame(&infos, host, size))
+                }));
             }
         }
         shown.extend(parked);
@@ -70,7 +61,7 @@ impl World {
     /// moved or resized with the mouse is only observed, so without this it stays
     /// where the user left it until the layout changes.
     pub(super) fn retile(&mut self, out: &mut Out) {
-        let visible = self.monitor.visible;
+        let visible = self.current();
         for window in self.windows.values_mut() {
             if window.workspace == visible && window.state() == WindowState::Tiled {
                 window.requested = None;
@@ -114,7 +105,7 @@ impl World {
             }
         }
         for workspace in self.workspaces.values() {
-            if workspace.id != self.monitor.visible {
+            if !self.is_shown(workspace.id) {
                 frames.extend(self.on_screen_frames(workspace));
             }
         }

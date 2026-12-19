@@ -2,6 +2,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::config::Rule;
+use crate::geometry::Size;
 use crate::testing::check_tiling;
 
 fn windows_in(world: &World, workspace: WorkspaceId, state: WindowState) -> Vec<WindowId> {
@@ -20,7 +21,7 @@ fn sorted(mut ids: Vec<WindowId>) -> Vec<WindowId> {
 }
 
 fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
-    let (screen, gaps) = (world.monitor.screen, world.gaps());
+    let (screen, gaps) = (world.area_of(workspace.id), world.gaps());
     let tiled = workspace.engine.windows();
     if sorted(tiled.clone()) != windows_in(world, workspace.id, WindowState::Tiled) {
         return Err(format!("{}: tree holds {tiled:?}", workspace.id));
@@ -62,10 +63,35 @@ fn check_workspace(world: &World, workspace: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn check(world: &World) -> Result<(), String> {
-    if !world.workspaces.contains_key(&world.monitor.visible) {
-        return Err("the visible workspace does not exist".to_owned());
+/// Every monitor shows one workspace that exists and is hosted there, no workspace is
+/// shown twice, and the focused monitor is connected.
+fn check_monitors(world: &World) -> Result<(), String> {
+    if world.monitors.is_empty() {
+        return Err("no monitor".to_owned());
     }
+    if !world.monitors.iter().any(|m| m.info.id == world.focused) {
+        return Err("the focused monitor is not connected".to_owned());
+    }
+    let mut shown = std::collections::BTreeSet::new();
+    for (index, monitor) in world.monitors.iter().enumerate() {
+        if !world.workspaces.contains_key(&monitor.visible) {
+            return Err(format!("{} shows an unknown workspace", monitor.info.id));
+        }
+        if world.host(monitor.visible) != index {
+            return Err(format!(
+                "{} shows a workspace hosted elsewhere",
+                monitor.info.id
+            ));
+        }
+        if !shown.insert(monitor.visible) {
+            return Err(format!("{} is shown twice", monitor.visible));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check(world: &World) -> Result<(), String> {
+    check_monitors(world)?;
     let mut arranged = 0;
     for workspace in world.workspaces.values() {
         check_workspace(world, workspace)?;
@@ -76,10 +102,10 @@ pub(super) fn check(world: &World) -> Result<(), String> {
                 .windows
                 .get(&id)
                 .ok_or("frame for an unknown window")?;
-            let (x, y) = world.park_corner();
-            let hidden = workspace.id != world.monitor.visible;
+            let hidden = !world.is_shown(workspace.id);
             let expected = if hidden {
-                Rect { x, y, ..frame }
+                let size = Size::new(frame.w, frame.h);
+                crate::monitor::park_frame(&world.infos(), world.host(workspace.id), size)
             } else {
                 frame
             };
@@ -205,7 +231,7 @@ pub(super) fn input() -> impl Strategy<Value = Input> {
         3 => (0u32..7).prop_map(|n| Input::WindowFocused(id(n))),
         3 => (0u32..7, native).prop_map(|(n, state)| Input::NativeStateChanged { id: id(n), state }),
         2 => (0u32..7, rect()).prop_map(|(n, frame)| Input::FrameObserved { id: id(n), frame }),
-        1 => screen.prop_map(Input::ScreenChanged),
+        1 => screen.prop_map(|rect| Input::MonitorsChanged(vec![MonitorInfo::primary(rect)])),
         1 => prop::collection::vec(window_info(), 0..6).prop_map(Input::Sweep),
         1 => lock.prop_map(Input::LockChanged),
         12 => command_text().prop_map(|text| command(&text)),

@@ -72,7 +72,7 @@ fn restore_with_the_same_windows_brings_back_the_arrangement() {
     assert_eq!(snapshot.version, SNAPSHOT_VERSION);
     let (back, _) = restored(&snapshot, &present(&world));
     assert_eq!(arrangement(&back), arrangement(&world));
-    assert_eq!(back.monitor().visible, world.monitor().visible);
+    assert_eq!(current(&back), current(&world));
     assert_eq!(back.snapshot(), snapshot);
 }
 
@@ -81,7 +81,7 @@ fn restore_keeps_the_previous_workspace() {
     let world = arranged();
     let (mut back, _) = restored(&world.snapshot(), &present(&world));
     run(&mut back, "workspace back");
-    assert_eq!(back.monitor().visible, WorkspaceId(2));
+    assert_eq!(current(&back), WorkspaceId(2));
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn no_native_changes() -> impl Strategy<Value = Vec<Input>> {
                 | Input::WindowGone(_)
                 | Input::WindowFocused(_)
                 | Input::FrameObserved { .. }
-                | Input::ScreenChanged(_)
+                | Input::MonitorsChanged(_)
                 | Input::Sweep(_)
                 | Input::LockChanged(_)
                 | Input::Command(_)
@@ -296,7 +296,7 @@ proptest! {
         let snapshot = world.snapshot();
         let text = serde_json::to_string(&snapshot).unwrap();
         let snapshot: Snapshot = serde_json::from_str(&text).unwrap();
-        let mut back = World::new(world.config().clone(), world.monitor().screen);
+        let mut back = World::new(world.config().clone(), MonitorInfo::primary(screen_of(&world)));
         back.restore(&snapshot, &present(&world)).unwrap();
         prop_assert_eq!(super::invariants::check(&back), Ok(()));
         // An ignored window joins again as new and its rule may create a workspace
@@ -307,6 +307,6 @@ proptest! {
             prop_assert!(extra.order().is_empty());
         }
         prop_assert_eq!(arrangement(&back), arrangement(&world));
-        prop_assert_eq!(back.monitor().visible, world.monitor().visible);
+        prop_assert_eq!(current(&back), current(&world));
     }
 }

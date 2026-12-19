@@ -26,18 +26,21 @@ impl World {
 
     /// Whether a window is arranged on a workspace that is not visible.
     fn parked_in_layout(&self, id: WindowId) -> bool {
-        self.windows.get(&id).is_some_and(|window| {
-            window.state().is_arranged() && window.workspace != self.monitor.visible
-        })
+        self.windows
+            .get(&id)
+            .is_some_and(|window| window.state().is_arranged() && !self.is_shown(window.workspace))
     }
 
     /// Where a new floating window goes. One found exactly at the parking corner was
     /// left there by a run that could not put it back; it is centered on the screen.
     fn floating_frame_for(&self, frame: Rect) -> Rect {
-        if (frame.x, frame.y) != self.park_corner() {
+        if !self.is_park_position(frame) {
             return frame;
         }
-        let screen = self.monitor.screen;
+        let infos = self.infos();
+        let screen = infos
+            .get(crate::monitor::containing(&infos, frame))
+            .map_or(frame, |m| m.usable);
         Rect {
             x: screen
                 .x
@@ -93,7 +96,7 @@ impl World {
         }
         let workspace = match workspace {
             Some(name) => self.ensure_workspace(&name, out),
-            None => self.monitor.visible,
+            None => self.current(),
         };
         (kind, workspace)
     }
@@ -182,7 +185,7 @@ impl World {
         let empty = self
             .workspace(workspace)
             .is_some_and(|ws| ws.focused.is_none());
-        if empty && workspace == self.monitor.visible {
+        if empty && workspace == self.current() {
             self.echo = Echo::Emptied;
         }
         self.focus_moved(workspace, Request::Ours, out);
@@ -211,7 +214,8 @@ impl World {
             WindowState::Ignored | WindowState::Minimized => return,
             WindowState::Tiled | WindowState::Floating | WindowState::Fullscreen => {}
         }
-        if workspace != self.monitor.visible {
+        let current = self.current();
+        if workspace != current {
             if repeated {
                 return;
             }
@@ -229,7 +233,7 @@ impl World {
         let Some(ws) = self.workspaces.get_mut(&workspace) else {
             return;
         };
-        if ws.focused == Some(id) && self.monitor.visible == workspace {
+        if ws.focused == Some(id) && current == workspace {
             return;
         }
         ws.set_focus(Some(id));
@@ -271,7 +275,7 @@ impl World {
     /// The on-screen frame of a window that is parked now, `None` for any other.
     fn parked_frame_home(&self, id: WindowId) -> Option<Rect> {
         let window = self.windows.get(&id)?;
-        if window.workspace == self.monitor.visible {
+        if self.is_shown(window.workspace) {
             return None;
         }
         let workspace = self.workspace(window.workspace)?;
@@ -314,16 +318,17 @@ impl World {
     /// for is a late answer to that request and teaches nothing: frame reports for a
     /// batch of requests arrive after the model has made the next batch.
     fn learn_minimum(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
-        let corner = self.park_corner();
-        let visible = self.monitor.visible;
-        let zoomed = self.workspace(visible).and_then(|ws| ws.zoomed);
+        let parked = self.is_park_position(frame);
+        let workspace = self.windows.get(&id).map(|window| window.workspace);
+        let shown = workspace.is_some_and(|workspace| self.is_shown(workspace));
+        let zoomed = workspace
+            .and_then(|workspace| self.workspace(workspace))
+            .and_then(|ws| ws.zoomed);
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
-        let on_screen = window.state() == WindowState::Tiled
-            && window.workspace == visible
-            && zoomed != Some(id)
-            && (frame.x, frame.y) != corner;
+        let on_screen =
+            window.state() == WindowState::Tiled && shown && zoomed != Some(id) && !parked;
         let Some(requested) = window.requested.filter(|_| on_screen) else {
             return;
         };
@@ -358,8 +363,11 @@ impl World {
     }
 
     fn record_frame(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
-        let corner = self.park_corner();
-        let visible = self.monitor.visible;
+        let parked = self.is_park_position(frame);
+        let shown = self
+            .windows
+            .get(&id)
+            .is_some_and(|window| self.is_shown(window.workspace));
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
@@ -369,17 +377,10 @@ impl World {
         }
         // A floating window keeps the frame the user gave it. A frame at the parking
         // corner is a late report from before the window came back on screen.
-        let floating = window.state() == WindowState::Floating && window.workspace == visible;
-        if floating && (frame.x, frame.y) != corner {
+        let floating = window.state() == WindowState::Floating && shown;
+        if floating && !parked {
             window.floating_frame = frame;
             window.requested = Some(frame);
-        }
-    }
-
-    pub(super) fn screen_changed(&mut self, screen: Rect, out: &mut Out) {
-        if self.monitor.screen != screen {
-            self.monitor.screen = screen;
-            out.touch();
         }
     }
 

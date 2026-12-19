@@ -84,7 +84,7 @@ fn windows_resolve_by_focus_and_id() {
     );
     assert_eq!(world.resolve_window(&target("window:9")), Resolved::None);
     assert_eq!(
-        World::new(config(), SCREEN).resolve_window(&target("focused")),
+        World::new(config(), MonitorInfo::primary(SCREEN)).resolve_window(&target("focused")),
         Resolved::None
     );
 }
@@ -175,7 +175,7 @@ fn bindings_follow_the_mode() {
     let mut config = config();
     config.bind("default", chord.clone(), "focus left".parse().unwrap());
     config.bind("resize", chord.clone(), "resize left 5".parse().unwrap());
-    let mut world = World::new(config, SCREEN);
+    let mut world = World::new(config, MonitorInfo::primary(SCREEN));
     assert_eq!(world.binding(&chord).unwrap().to_string(), "focus left");
     run(&mut world, "mode resize");
     assert_eq!(world.binding(&chord).unwrap().to_string(), "resize left 5");

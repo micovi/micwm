@@ -227,7 +227,7 @@ fn fits(world: &World, apps: &[App]) -> bool {
         }
     }
     // A sufficient condition whatever the tree: all minimums side by side and stacked.
-    let screen = world.monitor().screen;
+    let screen = screen_of(world);
     w <= screen.w && h <= screen.h
 }
 

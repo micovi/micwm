@@ -12,6 +12,7 @@ use super::*;
 use crate::command::Command;
 use crate::config::Settings;
 use crate::layout::LayoutKind;
+use crate::monitor::MonitorInfo;
 use crate::testing::info;
 
 const SCREEN: Rect = Rect::new(0, 0, 1000, 600);
@@ -32,7 +33,21 @@ fn config() -> Config {
 }
 
 fn world() -> World {
-    World::new(config(), SCREEN)
+    World::new(config(), MonitorInfo::primary(SCREEN))
+}
+
+/// The usable area of the only monitor.
+fn screen_of(world: &World) -> Rect {
+    world.focused_monitor().info.usable
+}
+
+/// The workspace on the focused monitor.
+fn current(world: &World) -> WorkspaceId {
+    world.focused_monitor().visible
+}
+
+fn monitors_changed(list: Vec<MonitorInfo>) -> Input {
+    Input::MonitorsChanged(list)
 }
 
 /// A world with tiled windows 1..=count, each inserted next to the previous one.
