@@ -97,7 +97,7 @@ struct Window {
     /// Where the window sits on screen while it floats.
     floating: Placed,
     /// The on-screen frame of a window that left the layout (minimized, or its app
-    /// hidden) while it was parked. It still sits at the parking corner and must be
+    /// hidden) while it was parked. It still sits at its parking place and must be
     /// put back at quit like every parked window.
     home: Option<Placed>,
     /// The smallest size the layout gives the window, learned from frames it refused
@@ -181,7 +181,8 @@ pub struct World {
     native_focus: Option<WindowId>,
     /// What the next focus report is expected to be an answer to.
     echo: Echo,
-    /// The workspace that was visible before the current one, for `workspace back`.
+    /// The workspace that had the focus before the current one, for `workspace back`.
+    /// Never the current one.
     previous: Option<WorkspaceId>,
 }
 
@@ -441,7 +442,8 @@ impl World {
     }
 
     /// Reports the focus of a workspace after it changed: an event, and with `request`
-    /// a `Focus` effect. Nothing happens for a workspace that is not visible.
+    /// a `Focus` effect. Nothing happens for a workspace other than the focused one,
+    /// hidden or shown on another monitor.
     fn focus_moved(&mut self, workspace: WorkspaceId, request: Request, out: &mut Out) {
         if workspace != self.current() {
             return;
@@ -456,7 +458,8 @@ impl World {
         out.publish(EventKind::WindowFocused { window, workspace });
     }
 
-    /// Makes a workspace visible on its host monitor and focuses that monitor.
+    /// Makes a workspace visible on its host monitor and focuses that monitor. The
+    /// workspace that had the focus becomes the previous one.
     fn show(&mut self, id: WorkspaceId, out: &mut Out) {
         if self.current() == id {
             return;
@@ -499,7 +502,7 @@ enum Echo {
     Nothing,
     /// The `Focus` effect for this window, which did not have the native focus.
     Request(WindowId),
-    /// The focused window of the visible workspace went away and left it empty. The
+    /// The focused window of the focused workspace went away and left it empty. The
     /// system focuses a window of its own choosing.
     Emptied,
 }

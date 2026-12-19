@@ -216,9 +216,9 @@ impl World {
     }
 
     /// The focused window of a workspace left it, and the workspace picked the next one.
-    /// On the visible workspace that window is focused; when none is left the system
+    /// On the focused workspace that window is focused; when none is left the system
     /// focuses a window of its own choosing, and that report must not show another
-    /// workspace.
+    /// workspace or move the focus to another monitor.
     fn focus_lost(&mut self, workspace: WorkspaceId, out: &mut Out) {
         let empty = self
             .workspace(workspace)
@@ -244,7 +244,7 @@ impl World {
     /// - Another window than the one the model just asked the system to focus. That
     ///   report was on its way before the request; the answer to the request follows.
     ///   Only the first such report is dropped, in case the request never took effect.
-    /// - The first report after the focused window of the visible workspace went away
+    /// - The first report after the focused window of the focused workspace went away
     ///   and left it empty. The system picked that window itself (often another window
     ///   of the same app). It is recorded, so its repeats are dropped as well.
     pub(super) fn window_focused(&mut self, id: WindowId, out: &mut Out) {
@@ -460,7 +460,7 @@ impl World {
         }
     }
 
-    /// Learns the minimum size of a tiled window of the visible workspace from its
+    /// Learns the minimum size of a tiled window of a shown workspace from its
     /// answer to the last frame requested for it, one axis at a time. Larger than
     /// requested: that length is its minimum. At most the requested length and less
     /// than the minimum: the minimum is gone. A length that an earlier request asked

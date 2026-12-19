@@ -24,7 +24,7 @@ pub struct Snapshot {
     pub workspaces: Vec<WorkspaceSnapshot>,
     /// The name of the focused workspace: the one shown on the focused monitor.
     pub visible: String,
-    /// The name of the workspace visible before it, for `workspace back`.
+    /// The name of the workspace that had the focus before it, for `workspace back`.
     pub previous: Option<String>,
     /// Every window that is not ignored, by ID.
     pub windows: Vec<WindowSnapshot>,

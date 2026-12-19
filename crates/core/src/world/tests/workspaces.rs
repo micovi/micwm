@@ -157,7 +157,7 @@ fn fullscreen_window_moves_without_frames_and_tiles_on_return() {
 }
 
 #[test]
-fn screen_change_moves_parked_windows_to_the_new_corner() {
+fn a_monitor_change_moves_parked_windows_to_the_new_corner() {
     let mut world = world_with(1);
     run(&mut world, "workspace 2");
     let effects = world

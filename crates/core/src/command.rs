@@ -138,11 +138,11 @@ pub enum Command {
     /// `move-workspace-to-monitor <direction>|next|prev`: move the focused workspace
     /// to a monitor, show it there, and make that monitor its home.
     MoveWorkspaceToMonitor(MonitorTarget),
-    /// `layout bsp|niri`: choose the layout of the visible workspace.
+    /// `layout bsp|niri`: choose the layout of the focused workspace.
     Layout(LayoutKind),
     /// `close`: ask the focused window to close.
     Close,
-    /// `retile`: put every tiled window of the visible workspace back in its place,
+    /// `retile`: put every tiled window of the focused workspace back in its place,
     /// forgetting where it was moved by hand and the sizes learned from that.
     Retile,
     /// `mode <name>`: switch the binding mode.

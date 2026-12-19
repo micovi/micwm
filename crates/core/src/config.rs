@@ -67,7 +67,8 @@ impl Default for BorderStyle {
 /// Global settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    /// Points kept free around the screen edge and between tiled windows.
+    /// Points kept free around the edge of each monitor's usable area and between
+    /// tiled windows.
     pub gaps: u32,
     /// The layout of new workspaces. A kind without an engine falls back to `bsp`.
     pub default_layout: LayoutKind,

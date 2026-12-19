@@ -61,7 +61,7 @@ impl World {
         shown
     }
 
-    /// Forgets the requested frames and learned minimum sizes of the visible
+    /// Forgets the requested frames and learned minimum sizes of the focused
     /// workspace's tiled windows, then requests their layout frames again. A window
     /// moved or resized with the mouse is only observed, so without this it stays
     /// where the user left it until the layout changes.

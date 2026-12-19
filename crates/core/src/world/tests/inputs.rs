@@ -420,7 +420,7 @@ fn observed_frame_of_a_floating_window_becomes_its_place() {
 }
 
 #[test]
-fn screen_change_lays_out_again() {
+fn a_monitor_change_lays_out_again() {
     let mut world = world_with(2);
     let screen = Rect::new(0, 25, 800, 400);
     let effects = world
@@ -433,7 +433,7 @@ fn screen_change_lays_out_again() {
             (2, Rect::new(400, 25, 400, 400))
         ]
     );
-    assert_eq!(screen_of(&world), screen);
+    assert_eq!(usable_of(&world), screen);
     assert_eq!(
         world
             .apply(monitors_changed(vec![MonitorInfo::primary(screen)]))

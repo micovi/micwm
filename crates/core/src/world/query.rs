@@ -30,7 +30,8 @@ pub struct WindowView {
     pub workspace: WorkspaceId,
     /// The lifecycle state.
     pub state: WindowState,
-    /// Whether this is the focused window of the visible workspace.
+    /// Whether this is the focused window: the one that has the focus on the
+    /// workspace shown on the focused monitor.
     pub focused: bool,
 }
 
@@ -41,13 +42,15 @@ pub struct WorkspaceView {
     pub id: WorkspaceId,
     /// The name.
     pub name: String,
-    /// The monitor the workspace is on now.
+    /// The ID of the monitor the workspace is on now: its home when that is
+    /// connected, else the primary one.
     pub monitor: MonitorId,
     /// The layout engine in use.
     pub layout: LayoutKind,
-    /// Whether the workspace is on screen.
+    /// Whether the workspace is shown on its monitor.
     pub visible: bool,
-    /// The window that has focus when the workspace is visible.
+    /// The window that has the focus of the workspace. It is the focused window
+    /// while the workspace is shown on the focused monitor.
     pub focused: Option<WindowId>,
     /// The tiled windows in layout order.
     pub tiled: Vec<WindowId>,
@@ -120,7 +123,7 @@ impl World {
         }
     }
 
-    /// The focused window: the focus of the visible workspace.
+    /// The focused window: the focus of the workspace shown on the focused monitor.
     #[must_use]
     pub fn focused_window(&self) -> Option<WindowId> {
         self.workspace(self.current())?.focused

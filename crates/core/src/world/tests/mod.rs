@@ -38,8 +38,8 @@ fn world() -> World {
     World::new(config(), MonitorInfo::primary(SCREEN))
 }
 
-/// The usable area of the only monitor.
-fn screen_of(world: &World) -> Rect {
+/// The usable area of the focused monitor.
+fn usable_of(world: &World) -> Rect {
     world.focused_monitor().info.usable
 }
 
