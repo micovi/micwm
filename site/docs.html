@@ -37,6 +37,7 @@
     <h2>Lua configuration</h2>
     <a href="#configuration">Your init.lua</a>
     <a href="#settings">Gaps &amp; layout</a>
+    <a href="#settings-window">Settings window</a>
     <a href="#bindings">Key bindings</a>
     <a href="#modes">Modes</a>
     <a href="#workspaces">Workspaces</a>
@@ -160,6 +161,45 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
       </dl>
     </section>
 
+    <section id="settings-window">
+      <h2>Settings window</h2>
+      <p>A window for the common settings, so you can change them without editing Lua. Open it with <code>micwm settings</code>, with <strong>Settings…</strong> in the micwm menu bar item, or with a key of your own. Opening it again brings the open window to the front.</p>
+      <pre class="lua"><code>m.bind("alt-comma", "settings")</code></pre>
+      <dl>
+        <dt>General</dt>
+        <dd>Gaps, the default layout, the focus border (on or off, width, radius, and a colour from five swatches), starting at login, and the two telemetry choices.</dd>
+        <dt>Workspaces</dt>
+        <dd>Which app opens on which workspace.</dd>
+        <dt>Keys</dt>
+        <dd>The keys of <code>init.lua</code>, read-only, with a button that opens the file.</dd>
+        <dt>Updates</dt>
+        <dd>The running version, whether micwm looks for releases daily or only when asked, and <strong>Check now</strong>.</dd>
+      </dl>
+      <p>There is no Save button. Each change is written to <code>settings.json</code> and applied at once. A slider writes when you let go of it. If the file cannot be written, the window says why in a red banner and the setting stays as it was.</p>
+      <p><code>init.lua</code> keeps the last word. A setting given to <code>m.set</code> is dimmed with the note <strong>set in init.lua</strong> and does not react. To change it in the window, remove that key from <code>m.set</code> and run <code>micwm reload</code>.</p>
+      <h3>Assign apps to workspaces</h3>
+      <p>The switch at the top of the Workspaces page turns the whole feature on or off. While it is off, the assignments are kept and apps open where you are.</p>
+      <ul>
+        <li>Drag an app from the <strong>Running</strong> tray onto a workspace card. Its open windows go there now, and its new windows open there from now on. The tray shows up to 11 running apps that have no workspace yet. <strong>+</strong> picks any other app from <code>/Applications</code>.</li>
+        <li>Drag an app to another card to move it. Drag it off the cards to remove its assignment. Its windows stay where they are.</li>
+        <li>Without dragging, click an app, then press <kbd>1</kbd> to <kbd>9</kbd> to assign it, <kbd>delete</kbd> to remove it, or <kbd>esc</kbd> to cancel.</li>
+        <li>An app that an <code>m.rule</code> in <code>init.lua</code> sends to a workspace is shown there with a lock and cannot be moved in the window.</li>
+      </ul>
+      <h3 id="settings-json">settings.json</h3>
+      <p>The window writes <code>~/.config/micwm/settings.json</code>, next to <code>init.lua</code>. You can also edit it by hand or with a script, then run <code>micwm reload</code>. Only <code>version</code> is required. An unknown key, a wrong type or a value out of range is reported like an error in <code>init.lua</code>, and the configuration in use stays. If the file has an error, the window shows it and offers <strong>Reset settings</strong>, which replaces the file with an empty one.</p>
+      <pre><code>{
+  "version": 1,
+  "gaps": 8,
+  "default_layout": "bsp",
+  "update_check": "daily",
+  "border": { "width": 3, "radius": 16, "color": "accent" },
+  "app_workspaces": {
+    "enabled": true,
+    "apps": { "com.spotify.client": "9" }
+  }
+}</code></pre>
+    </section>
+
     <section id="bindings">
       <h2>Key bindings</h2>
       <p>Use <code>m.bind(key, command)</code>. Put modifiers first, followed by one key, joined with hyphens. The command is the text after <code>micwm</code> in a <a href="#commands">window command</a>, <code>exec</code> included. Queries and server operations cannot be bound.</p>
@@ -267,9 +307,11 @@ m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pr
         <dt><code>close</code></dt><dd>Ask the focused window to close.</dd>
         <dt><code>workspace name</code> · <code>workspace back</code></dt><dd>Show or create a workspace, or go back to the last one.</dd>
         <dt><code>move-to-workspace name [--follow]</code></dt><dd>Send the focused window to a workspace. Add <code>--follow</code> to go with it.</dd>
+        <dt><code>move-app bundle-id name</code></dt><dd>Send every window of an app to a workspace, for example <code>micwm move-app com.spotify.client 9</code>. An app with no windows is not an error.</dd>
         <dt><code>layout bsp</code></dt><dd>Choose binary splitting for the visible workspace. BSP is the only supported engine.</dd>
         <dt><code>mode name</code></dt><dd>Activate a declared binding mode or return with <code>mode default</code>.</dd>
         <dt><code>shortcuts</code></dt><dd>Show every key binding in a panel at the right edge of the screen, mode by mode. Press it again, <kbd>esc</kbd>, or any other micwm key to hide it; it also hides after 10 seconds. The built-in keys bind it to <kbd>Option</kbd> + <kbd>Shift</kbd> + <kbd>?</kbd>.</dd>
+        <dt><code>settings</code></dt><dd>Open the <a href="#settings-window">settings window</a>, or bring the open one to the front.</dd>
         <dt><code>exec shell command</code></dt><dd>Run the rest of the line with <code>/bin/sh -c</code> in your home folder, without waiting. For example, <code>m.bind("alt-return", "exec open -na Terminal")</code>. The daemon started at login has a short <code>PATH</code>, so open apps with <code>open -a</code> and give other tools by full path. Failures appear in the log.</dd>
       </dl>
       <h3>How to target a window</h3>

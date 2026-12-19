@@ -124,6 +124,7 @@ micwm close
 micwm retile                        # put windows moved by hand back in place
 micwm exec open -a Notes            # run a shell command (see Running commands)
 micwm shortcuts                     # show or hide the key binding overlay
+micwm settings                      # open the settings window
 
 micwm ls                            # windows, then workspaces
 micwm ls --json                     # the daemon's answer as one JSON line
@@ -190,10 +191,62 @@ else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
 `layout.json` next to the state file, whatever the state file is called.
 Two instances that both move windows would fight; do not run two real ones.
 
+### Settings window
+
+A window for the common settings, so they can be changed without editing Lua. Open it
+with `micwm settings`, with "Settings…" in the menu bar item's menu, or with a key of
+your own:
+
+```lua
+m.bind("alt-comma", "settings")
+```
+
+Opening it again brings the open window to the front. It has four pages:
+
+- **General:** the gaps, the default layout, the focus border (on or off, width,
+  radius, and a colour from five swatches), starting at login, and the two telemetry
+  choices.
+- **Workspaces:** which app opens on which workspace (see below).
+- **Keys:** the keys of `init.lua`, read-only, with a button that opens the file.
+- **Updates:** the running version, whether micwm looks for releases daily or only
+  when asked, and "Check now".
+
+There is no Save button. Each change is written to `settings.json` (next section) and
+applied at once; a slider writes when you let go of it. If the file cannot be written,
+the window says why in a red banner and the setting stays as it was.
+
+`init.lua` keeps the last word. A setting given to `m.set` is dimmed in the window with
+the note "set in init.lua" and does not react. To change it in the window, remove that
+key from `m.set` in `init.lua` and run `micwm reload`.
+
+If `settings.json` has an error, the window shows it and changes nothing but for one
+button, "Reset settings", which replaces the file with an empty one.
+
+**The Workspaces page** assigns apps to workspaces. The switch at the top turns the
+whole feature on or off; while it is off the assignments are kept and apps open where
+you are.
+
+- Drag an app from the "Running" tray onto a workspace card. Its open windows go there
+  now, and its new windows open there from now on. The tray shows up to 11 running
+  apps that have no workspace yet; "+" picks any other app from `/Applications`.
+- Drag an app from one card to another to move it. Drag it off the cards to remove its
+  assignment; its windows stay where they are.
+- Without dragging: click an app, then press 1 to 9 to assign it, ⌫ to remove it, or
+  esc to cancel.
+- An app that an `m.rule` in `init.lua` sends to a workspace is shown on that workspace
+  with a lock and cannot be moved here.
+- An assigned app that is not installed is shown as a tile with a letter; select it
+  and the line under the cards shows its name.
+
+To look at the window without a daemon: `cargo run -p micwm-macos --example settings`
+opens it on sample data and prints each change instead of writing it (stop it with
+Ctrl-C), and `-- --snapshot <dir>` renders every page to PNG in light and dark.
+
 ### settings.json
 
-`~/.config/micwm/settings.json`, next to `init.lua`, holds settings as data. Edit it
-by hand or with a script, then run `micwm reload`.
+`~/.config/micwm/settings.json`, next to `init.lua`, holds settings as data. The
+[settings window](#settings-window) writes it. You can also edit it by hand or with a
+script, then run `micwm reload`.
 
 ```json
 {

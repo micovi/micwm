@@ -127,7 +127,9 @@ bindings like every other command.
 720 x 460 points, fixed size, one instance. It runs in the daemon process and uses the
 canvas, painter, palette and fonts of the setup window.
 
-Opened by "Settings…" in the menu bar menu, and by `micwm settings`.
+Opened by the `settings` command: from the command line (`micwm settings`), from
+"Settings…" in the menu bar menu, or from a key binding. A second call brings the open
+window to the front.
 
 Layout: a 168-point sidebar on a scene (sky over meadow) with the pages as raised
 buttons and the version at the bottom; the page to its right, with a title whose last
@@ -139,7 +141,10 @@ word is in the serif italic accent style.
   larger one is shown at the slider's end.
 - Default layout: a choice between `bsp` and `niri`.
 - Focus border: a toggle; when on, sliders for width and radius and swatches for the
-  color: accent, the palette's tomato, amber, leaf and mint, and a hex field.
+  color: accent and the palette's tomato, amber, leaf and mint; a color from
+  `settings.json` that is none of these is shown as a sixth swatch. There is no hex
+  field: a text field needs a native control and a delegate that nothing else in the
+  app has.
 - Start at login: a toggle that installs or removes the LaunchAgent.
 - Telemetry: the two existing choices.
 
@@ -154,12 +159,13 @@ The advanced page.
 - A 3 x 3 grid of cards for workspaces 1-9, each showing its number and the icons of
   the apps assigned to it. Other workspace names used by an assignment or a rule
   follow as more rows; the grid scrolls.
-- A tray under the grid with the running apps that have no assignment, and a "+" that
-  opens a file panel at `/Applications` to pick any app.
+- A tray under the grid with the running apps that have no assignment, at most 11 of
+  them, and a "+" that opens a file panel at `/Applications` to pick any app.
 - An app in `Locked.apps` is shown on the workspace its rule names, with a lock, and
   cannot be dragged.
-- An assigned app that is not installed is shown with a generic icon; its bundle ID
-  is its tooltip.
+- An assigned app that is not installed is shown as a tile with a letter. There is no
+  tooltip: the hint line under the grid shows its name while it is selected or
+  dragged.
 - With the toggle off, the grid is dimmed and takes no drops.
 
 Dragging:
@@ -201,14 +207,18 @@ The current version, the daily or manual choice (`update_check`), and "Check now
   `Context` records which keys `m.set` assigned and which apps `m.rule` sent to a
   workspace.
 - `crates/core`: the `move-app` command, its parser entry, and its `World` method.
-- `crates/macos/src/settings/`: `mod.rs` (the model and the apply step), `layout.rs`
-  (rectangles and hit-testing, pure), `drag.rs` (the state machine, pure), and
+- `crates/macos/src/settings/`: `mod.rs` (the model: `Content`, `Change`, `Actions`),
+  `board.rs` (which app sits where, pure), `layout.rs` (rectangles and hit-testing,
+  pure), `drag.rs` (the state machine, pure), and
   `pages/{general,workspaces,keys,updates}.rs`.
+- `crates/micwm/src/settings/mod.rs`: builds the window's content from the two files
+  and carries out a change: write `settings.json`, reload, `move-app`.
 - `crates/macos/src/ffi/`: the canvas gains `on_drag` (mouse dragged) and `on_move`
   (mouse moved); the painter gains drawing an app's icon from `NSWorkspace`; a
   `settings` window module beside the onboarding one.
 - `crates/macos/src/menu_bar.rs`: the "Settings…" item.
-- `crates/micwm`: the `settings` subcommand.
+- `crates/core` and `crates/micwm`: the `settings` command, which reaches the window
+  through the seam `Desktop::show_settings`.
 - `crates/macos/examples/settings.rs`: opens the window on sample data.
 - `README.md` and the docs site: the settings window, `settings.json`, `move-app`.
 

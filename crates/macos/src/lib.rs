@@ -71,8 +71,10 @@
 //! # What is pure
 //!
 //! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
-//! [`failures`], [`apps`], and `onboarding::art` contain no system calls and are unit tested. All `unsafe` code is in
-//! the private `ffi` module.
+//! [`failures`], [`apps`], `onboarding::art`, and of the settings window
+//! [`settings::board`], [`settings::layout`], [`settings::drag`] and `settings::state`
+//! contain no system calls and are unit tested. All `unsafe` code is in the private
+//! `ffi` module.
 
 pub mod alert;
 pub mod apps;
