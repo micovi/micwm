@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{fs, io, process};
 
 use micwm_core::target::is_name;
@@ -306,6 +307,10 @@ fn save_target(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Counts the temporary files of this process, so that two saves at the same time do
+/// not share one.
+static NEXT_TEMPORARY: AtomicU32 = AtomicU32::new(0);
+
 /// Writes `text` to a temporary file next to the file `path` stands for and renames it
 /// over that file. The temporary file is removed when a step fails.
 fn write_then_rename(path: &Path, text: &str) -> io::Result<()> {
@@ -313,15 +318,25 @@ fn write_then_rename(path: &Path, text: &str) -> io::Result<()> {
     if let Some(folder) = target.parent() {
         fs::create_dir_all(folder)?;
     }
-    let temporary = target.with_extension(format!("json.tmp-{}", process::id()));
-    let mut written = fs::write(&temporary, text);
-    if written.is_ok() {
-        written = fs::rename(&temporary, &target);
-    }
+    let number = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
+    let temporary = target.with_extension(format!("json.tmp-{}-{number}", process::id()));
+    let written = replace_with(&temporary, &target, text);
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }
     written
+}
+
+/// Writes `text` to `temporary`, gives it the permissions of `target` when that
+/// exists, and renames it to `target`.
+fn replace_with(temporary: &Path, target: &Path, text: &str) -> io::Result<()> {
+    fs::write(temporary, text)?;
+    match fs::metadata(target) {
+        Ok(existing) => fs::set_permissions(temporary, existing.permissions())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::rename(temporary, target)
 }
 
 impl SettingsFile {
@@ -431,6 +446,7 @@ impl SettingsFile {
     /// When `path` is a symbolic link to a file, the file it points to is replaced and
     /// the link stays: the temporary file is written next to that file. A link whose
     /// target does not exist counts as no file, and the new file takes its place.
+    /// A file that is replaced keeps its permissions.
     ///
     /// # Errors
     ///

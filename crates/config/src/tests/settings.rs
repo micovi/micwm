@@ -2,18 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::{env, fs, process};
+use std::{env, fs, io, process};
 
 use micwm_core::target::is_name;
 use micwm_core::{BorderColor, BorderStyle, LayoutKind, Rule, UpdateCheck};
 use proptest::prelude::*;
 
 use crate::{
-    AppWorkspaces, Loaded, Locked, SettingKey, SettingsError, SettingsErrorKind, SettingsFile,
-    default_config, load_over, load_pair, settings_path,
+    AppWorkspaces, LoadError, Loaded, Locked, SettingKey, SettingsError, SettingsErrorKind,
+    SettingsFile, default_config, load_over, load_pair, settings_path,
 };
 
 fn parse(text: &str) -> Result<SettingsFile, SettingsErrorKind> {
@@ -225,6 +225,113 @@ fn a_broken_file_names_its_path() {
 }
 
 #[test]
+fn a_directory_in_place_of_the_file_is_a_read_error_and_not_a_missing_file() {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.json");
+    fs::create_dir_all(&path).unwrap();
+    let error = SettingsFile::load(&path).unwrap_err();
+    assert!(!error.is_not_found(), "{error}");
+    let SettingsErrorKind::Read { kind, .. } = &error.kind else {
+        panic!("not a read error: {error}");
+    };
+    assert_ne!(*kind, io::ErrorKind::NotFound);
+
+    let pair = load_pair(&dir.0.join("init.lua"), &path).unwrap_err();
+    assert_eq!(pair, LoadError::Settings(error));
+    let message = pair.to_string();
+    assert!(
+        message.starts_with(&format!("{}: cannot read the file", path.display())),
+        "{message}"
+    );
+}
+
+/// A directory nothing can be created in, writable again when dropped so that it
+/// can be removed.
+struct ReadOnlyDir(TempDir);
+
+impl ReadOnlyDir {
+    fn new() -> Self {
+        let dir = TempDir::new();
+        fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o500)).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.0.0, fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// Saves to `name` below a read-only directory and checks that the save fails as a
+/// write error that leaves nothing behind.
+fn save_below_a_read_only_directory(name: &str) {
+    let dir = ReadOnlyDir::new();
+    let folder = &dir.0.0;
+    let path = folder.join(name);
+    let Err(error) = SettingsFile::default().save(&path) else {
+        // Root may write anywhere, so there is no failure to look at.
+        return;
+    };
+    assert_eq!(error.path, path.display().to_string());
+    let SettingsErrorKind::Write { message } = &error.kind else {
+        panic!("not a write error: {error}");
+    };
+    assert!(!message.is_empty());
+    assert!(names_in(folder).is_empty(), "something was left behind");
+}
+
+#[test]
+fn a_save_into_a_read_only_directory_is_a_write_error() {
+    save_below_a_read_only_directory("settings.json");
+}
+
+#[test]
+fn a_save_that_cannot_create_its_directory_is_a_write_error() {
+    save_below_a_read_only_directory("sub/settings.json");
+}
+
+#[test]
+fn saving_keeps_the_permissions_of_the_file_it_replaces() {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.json");
+    fs::write(&path, r#"{ "version": 1 }"#).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let file = SettingsFile {
+        gaps: Some(4),
+        ..SettingsFile::default()
+    };
+    file.save(&path).unwrap();
+    assert_eq!(SettingsFile::load(&path), Ok(file));
+    let mode = fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+    assert_eq!(names_in(&dir.0), vec!["settings.json"]);
+}
+
+#[test]
+fn saves_at_the_same_time_leave_one_whole_file_and_no_temporary_file() {
+    let dir = TempDir::new();
+    let path = dir.0.join("settings.json");
+    let mut saves = Vec::new();
+    for gaps in 0..8 {
+        let path = path.clone();
+        saves.push(std::thread::spawn(move || {
+            let file = SettingsFile {
+                gaps: Some(gaps),
+                ..SettingsFile::default()
+            };
+            file.save(&path)
+        }));
+    }
+    for save in saves {
+        assert_eq!(save.join().unwrap(), Ok(()));
+    }
+    let gaps = SettingsFile::load(&path).unwrap().gaps.unwrap();
+    assert!(gaps < 8, "{gaps}");
+    assert_eq!(names_in(&dir.0), vec!["settings.json"]);
+}
+
+#[test]
 fn saving_creates_the_directory_and_leaves_no_temporary_file() {
     let dir = TempDir::new();
     let folder = dir.0.join("micwm");
@@ -294,7 +401,7 @@ fn a_save_that_cannot_rename_removes_its_temporary_file() {
 }
 
 #[test]
-fn a_failed_save_says_why_and_keeps_the_old_file() {
+fn a_save_below_a_regular_file_fails_to_resolve_its_path_and_keeps_that_file() {
     let dir = TempDir::new();
     // A regular file where the directory should be.
     let blocker = dir.0.join("blocker");
