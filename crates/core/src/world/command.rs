@@ -273,16 +273,7 @@ impl World {
             return Ok(());
         }
         self.assume_native_focus();
-        if let Some(workspace) = self.workspaces.get_mut(&from) {
-            workspace.detach(id);
-        }
-        if let Some(window) = self.windows.get_mut(&id) {
-            window.workspace = to;
-        }
-        self.attach(id);
-        if let Some(workspace) = self.workspaces.get_mut(&to) {
-            workspace.set_focus(Some(id));
-        }
+        self.send_window(id, from, to);
         out.touch();
         match follow {
             Follow::Stay => self.focus_moved(from, Request::Ours, out),

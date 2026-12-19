@@ -78,7 +78,15 @@ impl World {
         self.joined(id, out);
     }
 
-    /// Applies the rules to a new window: its effective kind and its workspace.
+    /// The workspace shown on the monitor a frame is on.
+    fn shown_at(&self, frame: Rect) -> Option<WorkspaceId> {
+        let index = crate::monitor::containing(&self.infos(), frame);
+        self.monitors.get(index).map(|monitor| monitor.visible)
+    }
+
+    /// Applies the rules to a new window: its effective kind and its workspace, which
+    /// without a rule is the one shown on the monitor the window opened on. A window
+    /// found at a parking place has one point on a monitor and counts as on that one.
     fn classify(&mut self, info: &WindowInfo, out: &mut Out) -> (WindowKind, WorkspaceId) {
         let mut kind = info.kind;
         let mut workspace = None;
@@ -96,7 +104,7 @@ impl World {
         }
         let workspace = match workspace {
             Some(name) => self.ensure_workspace(&name, out),
-            None => self.current(),
+            None => self.shown_at(info.frame).unwrap_or_else(|| self.current()),
         };
         (kind, workspace)
     }
@@ -191,8 +199,9 @@ impl World {
         self.focus_moved(workspace, Request::Ours, out);
     }
 
-    /// The system reports the focused window. The model follows, and shows the
-    /// window's workspace, with three exceptions for a window on a hidden workspace:
+    /// The system reports the focused window. The model follows: it shows the window's
+    /// workspace, or focuses the monitor that shows it already. There are three
+    /// exceptions for a window that is not on the current workspace:
     ///
     /// - The same window as in the last report. After a switch to an empty workspace
     ///   the system keeps the focus on a window that is now parked and reports it
@@ -305,10 +314,79 @@ impl World {
     }
 
     /// A frame report. A tiled window on screen that is larger than requested has
-    /// that size as its minimum.
+    /// that size as its minimum, and a window moved onto another monitor joins the
+    /// workspace shown there.
     pub(super) fn frame_observed(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
+        let dragged = self.dragged_to(id, frame);
         self.learn_minimum(id, frame, out);
         self.record_frame(id, frame, out);
+        if let Some((from, to)) = dragged {
+            self.follow_drag(id, from, to, out);
+        }
+    }
+
+    /// The workspace a frame report takes a window from and the one it takes it to:
+    /// for a window on screen whose center the user moved onto another monitor, the
+    /// workspace shown there. Hidden windows are never re-assigned from their frame,
+    /// and these reports are not a move by the user:
+    ///
+    /// - One from a parking place: a late report from before the window came on screen.
+    /// - One with the position of the frame last requested or of an earlier request:
+    ///   the answer to that request. A window that only refused its size may reach
+    ///   across the edge of its monitor, and the answer to a request made before the
+    ///   window changed monitors must not send it back.
+    fn dragged_to(&self, id: WindowId, frame: Rect) -> Option<(WorkspaceId, WorkspaceId)> {
+        let window = self.windows.get(&id)?;
+        let from = window.workspace;
+        if !window.state().is_arranged() || !self.is_shown(from) || self.is_park_position(frame) {
+            return None;
+        }
+        let ours = window.requested.iter().chain(&window.earlier);
+        for request in ours {
+            if (request.x, request.y) == (frame.x, frame.y) {
+                return None;
+            }
+        }
+        let to = self.shown_at(frame)?;
+        (to != from).then_some((from, to))
+    }
+
+    /// Moves a dragged window to the workspace shown where the user dropped it. When
+    /// it had the focus, the focus goes with it to that monitor; else it joins without
+    /// taking the focus from a window there.
+    fn follow_drag(&mut self, id: WindowId, from: WorkspaceId, to: WorkspaceId, out: &mut Out) {
+        let had_focus = self.focused_window() == Some(id);
+        let focus_there = self.workspace(to).and_then(|ws| ws.focused);
+        self.send_window(id, from, to);
+        out.touch();
+        if had_focus {
+            self.show(to, out);
+            self.focus_moved(to, Request::Native, out);
+            return;
+        }
+        match focus_there {
+            Some(_) => {
+                if let Some(workspace) = self.workspaces.get_mut(&to) {
+                    workspace.set_focus(focus_there);
+                }
+            }
+            // It is the only window there: on the current workspace it has the focus.
+            None => self.focus_moved(to, Request::Ours, out),
+        }
+    }
+
+    /// Moves a window between workspaces and focuses it on the new one.
+    pub(super) fn send_window(&mut self, id: WindowId, from: WorkspaceId, to: WorkspaceId) {
+        if let Some(workspace) = self.workspaces.get_mut(&from) {
+            workspace.detach(id);
+        }
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.workspace = to;
+        }
+        self.attach(id);
+        if let Some(workspace) = self.workspaces.get_mut(&to) {
+            workspace.set_focus(Some(id));
+        }
     }
 
     /// Learns the minimum size of a tiled window of the visible workspace from its

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 114c05c363e6b5c69adac803dc21118159ca709d579ac6cbdd0f27fcc902e523 # shrinks to apps = [Greedy([129]), Minimum(Size { w: 0, h: 0 }), Minimum(Size { w: 484, h: 0 }), Minimum(Size { w: 0, h: 0 })], on_b = [false, false, false, false, false]
+cc a00cef729440bb6d51b31f5b84379368cb3ed047729a7e88811ba8d60c040ec2 # shrinks to apps = [Greedy([127]), Minimum(Size { w: 0, h: 0 }), Minimum(Size { w: 238, h: 0 })], on_b = [false, false, false, false, false]
