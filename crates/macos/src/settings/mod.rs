@@ -203,3 +203,62 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 pub fn snapshot(content: Content, running: &[PathBuf], dir: &Path) -> std::io::Result<()> {
     window::snapshot(content, running, dir)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use super::*;
+
+    fn content() -> Content {
+        Content {
+            snapshot: Snapshot {
+                values: Values {
+                    gaps: 8,
+                    default_layout: LayoutKind::Bsp,
+                    update_check: UpdateCheck::Daily,
+                    border: None,
+                    assignments_enabled: false,
+                    assignments: BTreeMap::new(),
+                },
+                locks: Locks::default(),
+                file_error: None,
+            },
+            keys: Vec::new(),
+            keys_note: String::new(),
+            version: String::new(),
+            login: false,
+            telemetry: Telemetry {
+                usage: false,
+                crashes: false,
+            },
+            telemetry_allowed: true,
+        }
+    }
+
+    fn actions() -> Actions {
+        Actions {
+            change: Box::new(|_| Err(String::new())),
+            reset: Box::new(|| Err(String::new())),
+            reload: Box::new(content),
+            set_login: Box::new(|_| Ok(())),
+            set_telemetry: Box::new(|_| Ok(())),
+            open_config: Box::new(|| {}),
+            check_updates: Box::new(|| {}),
+        }
+    }
+
+    #[test]
+    fn the_window_is_not_opened_off_the_main_thread() {
+        // A thread of its own, whatever thread the test runs on.
+        let shown = thread::spawn(|| show(content(), actions())).join();
+        assert_eq!(shown.unwrap(), Err(Error::NotMainThread));
+    }
+
+    #[test]
+    fn the_pictures_are_not_taken_off_the_main_thread() {
+        let taken = thread::spawn(|| snapshot(content(), &[], Path::new("/nowhere"))).join();
+        let error = taken.unwrap().unwrap_err();
+        assert_eq!(error.to_string(), Error::NotMainThread.to_string());
+    }
+}

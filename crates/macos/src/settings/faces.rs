@@ -54,9 +54,15 @@ impl Faces {
     /// Asks the system which apps run now. The app started last comes first: it is
     /// the one most likely wanted, and the tray shows only as many as fit.
     pub fn refresh(&self, mtm: MainThreadMarker) {
+        self.refresh_from(|| running_apps(mtm));
+    }
+
+    /// [`Faces::refresh`] with `system` as the way to ask. Faces with a fixed list
+    /// do not ask.
+    fn refresh_from(&self, system: impl FnOnce() -> Vec<AppFace>) {
         match self.source {
             Source::System => {
-                let mut running = running_apps(mtm);
+                let mut running = system();
                 running.reverse();
                 *self.running.borrow_mut() = running;
             }
@@ -111,6 +117,8 @@ impl Faces {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     fn face(id: &str, name: &str) -> AppFace {
@@ -150,11 +158,23 @@ mod tests {
 
     #[test]
     fn fixed_faces_do_not_ask_the_system() {
-        let mtm = MainThreadMarker::new();
         let faces = Faces::fixed(vec![face("a.one", "One")]);
-        if let Some(mtm) = mtm {
-            faces.refresh(mtm);
-        }
+        let asked = Cell::new(false);
+        faces.refresh_from(|| {
+            asked.set(true);
+            vec![face("a.two", "Two")]
+        });
+        assert!(!asked.get());
         assert_eq!(faces.offered(), ["a.one"]);
+    }
+
+    #[test]
+    fn live_faces_take_what_the_system_says_runs_the_last_started_first() {
+        let faces = Faces::live();
+        assert!(faces.offered().is_empty());
+        faces.refresh_from(|| vec![face("a.one", "One"), face("a.two", "Two")]);
+        assert_eq!(faces.offered(), ["a.two", "a.one"]);
+        faces.refresh_from(|| vec![face("a.three", "Three")]);
+        assert_eq!(faces.offered(), ["a.three"]);
     }
 }
