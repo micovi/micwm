@@ -533,7 +533,7 @@ proptest! {
         let text = serde_json::to_string(&snapshot).unwrap();
         let snapshot: Snapshot = serde_json::from_str(&text).unwrap();
         // A fresh world starts with the primary monitor and is told about the others.
-        let monitors = world.infos();
+        let monitors = infos(&world);
         let primary = monitors[crate::monitor::primary(&monitors)].clone();
         let mut back = World::new(world.config().clone(), primary);
         back.apply(Input::MonitorsChanged(monitors)).unwrap();

@@ -111,6 +111,92 @@ fn a_repeated_report_still_corrects_the_focus_within_the_visible_workspace() {
     assert_eq!(world.focused_window(), Some(id(1)));
 }
 
+/// Monitor A with window 1, which has the native focus, and an empty monitor B.
+fn beside_an_empty_monitor() -> World {
+    let mut world = World::new(config(), a());
+    world.apply(Input::MonitorsChanged(vec![a(), b()])).unwrap();
+    world.apply(appear(1, WindowKind::Tiled)).unwrap();
+    focus_report(&mut world, 1);
+    world
+}
+
+fn appear_on_b(window: u32) -> Input {
+    Input::WindowAppeared(WindowInfo {
+        frame: Rect::new(1100, 100, 400, 300),
+        ..info(window, "com.example.app9", WindowKind::Tiled)
+    })
+}
+
+#[test]
+fn a_new_window_on_another_monitor_whose_focus_report_came_first_gets_the_focus() {
+    let mut world = beside_an_empty_monitor();
+    // The focus report overtakes the description of the new window.
+    assert_eq!(focus_report(&mut world, 9), vec![]);
+    let effects = world.apply(appear_on_b(9)).unwrap();
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(world.focused_window(), Some(id(9)));
+    // The system focused it already.
+    assert_eq!(focus_effect(&effects), None);
+    assert!(events(&effects).contains(&focused(9, 2)));
+    // The repeat of the report changes nothing.
+    assert_eq!(focus_report(&mut world, 9), vec![]);
+}
+
+#[test]
+fn a_new_window_on_another_monitor_without_the_native_focus_leaves_the_focus() {
+    let mut world = beside_an_empty_monitor();
+    world.apply(appear_on_b(9)).unwrap();
+    assert_eq!(world.focused_monitor().info.id.0, "a");
+    assert_eq!(world.focused_window(), Some(id(1)));
+    // Its focus report, when it comes, is followed.
+    focus_report(&mut world, 9);
+    assert_eq!(world.focused_window(), Some(id(9)));
+}
+
+#[test]
+fn a_known_window_on_another_monitor_that_is_described_again_does_not_take_the_focus() {
+    let mut world = beside_an_empty_monitor();
+    world.apply(appear_on_b(9)).unwrap();
+    focus_report(&mut world, 9);
+    run(&mut world, "focus-monitor left");
+    // Window 9 keeps the native focus until the answer to the request arrives; a new
+    // title in between is no reason to go back to it.
+    let mut renamed = info(9, "com.example.app9", WindowKind::Tiled);
+    renamed.frame = Rect::new(1100, 100, 400, 300);
+    renamed.title = "renamed".to_owned();
+    world.apply(Input::WindowAppeared(renamed)).unwrap();
+    assert_eq!(world.focused_window(), Some(id(1)));
+}
+
+#[test]
+fn a_repeated_focus_report_for_a_window_on_another_monitor_is_not_followed() {
+    let mut world = beside_an_empty_monitor();
+    run(&mut world, "focus-monitor right");
+    assert_eq!(world.focused_window(), None);
+    // Window 1 still has the keyboard, and every sweep reports it again. Following
+    // the repeat would take the focus off the empty monitor at once.
+    assert_eq!(focus_report(&mut world, 1), vec![]);
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(fail(&mut world, "close"), Error::NoFocusedWindow);
+    // A command or a report about another window in between brings it back.
+    world.apply(appear_on_b(9)).unwrap();
+    focus_report(&mut world, 9);
+    focus_report(&mut world, 1);
+    assert_eq!(world.focused_window(), Some(id(1)));
+}
+
+#[test]
+fn the_system_s_pick_after_the_last_window_of_a_monitor_closed_is_not_followed() {
+    let mut world = beside_an_empty_monitor();
+    world.apply(appear_on_b(9)).unwrap();
+    focus_report(&mut world, 9);
+    world.apply(Input::WindowGone(id(9))).unwrap();
+    // The system hands the keyboard to window 1 on the other monitor.
+    assert_eq!(focus_report(&mut world, 1), vec![]);
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(world.focused_window(), None);
+}
+
 fn media_rule() -> Config {
     Config {
         rules: vec![Rule {

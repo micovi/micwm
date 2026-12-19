@@ -37,7 +37,6 @@ impl World {
     /// windows. Shown windows come first, so windows are brought on screen before
     /// others are parked.
     fn desired_frames(&self) -> Vec<(WindowId, Rect)> {
-        let infos = self.infos();
         let mut shown = Vec::new();
         let mut parked = Vec::new();
         for workspace in self.workspaces.values() {
@@ -46,9 +45,10 @@ impl World {
                 shown.extend(frames);
             } else {
                 let host = self.host(workspace.id);
-                parked.extend(frames.into_iter().map(|(id, frame)| {
+                parked.extend(frames.into_iter().filter_map(|(id, frame)| {
                     let size = Size::new(frame.w, frame.h);
-                    (id, crate::monitor::park_frame(&infos, host, size))
+                    let parked = crate::monitor::park_frame(&self.monitors, host, size)?;
+                    Some((id, parked))
                 }));
             }
         }

@@ -56,6 +56,34 @@ fn neighbors_follow_the_arrangement() {
 }
 
 #[test]
+fn the_nearest_monitor_on_a_side_wins_over_one_that_shares_more_of_the_edge() {
+    // B touches A's right edge along 800 points; C lies beyond B and spans all of it.
+    let monitors = vec![
+        mon("a", Rect::new(0, 0, 1920, 1080)),
+        mon("b", Rect::new(1920, 200, 1280, 800)),
+        mon("c", Rect::new(3200, 0, 1920, 1200)),
+    ];
+    assert_eq!(neighbor(&monitors, 0, Direction::Right), Some(1));
+    assert_eq!(neighbor(&monitors, 1, Direction::Right), Some(2));
+    assert_eq!(neighbor(&monitors, 2, Direction::Left), Some(1));
+}
+
+#[test]
+fn of_two_monitors_equally_near_the_one_sharing_more_of_the_edge_wins() {
+    let monitors = vec![
+        mon("a", Rect::new(0, 0, 1000, 1000)),
+        mon("b", Rect::new(1000, 0, 800, 300)),
+        mon("c", Rect::new(1000, 300, 800, 700)),
+    ];
+    assert_eq!(neighbor(&monitors, 0, Direction::Right), Some(2));
+}
+
+#[test]
+fn a_monitor_that_is_not_in_the_list_has_no_parking_place() {
+    assert_eq!(park_frame(&three(), 3, Size::new(400, 300)), None);
+}
+
+#[test]
 fn order_is_left_to_right_then_top_to_bottom() {
     assert_eq!(ordered(&three()), vec![0, 2, 1]);
 }
@@ -65,7 +93,7 @@ fn a_lone_monitor_parks_in_its_bottom_right_corner() {
     let monitors = vec![mon("a", Rect::new(0, 0, 1000, 600))];
     assert_eq!(
         park_frame(&monitors, 0, Size::new(400, 300)),
-        Rect::new(999, 599, 400, 300)
+        Some(Rect::new(999, 599, 400, 300))
     );
 }
 
@@ -77,11 +105,11 @@ fn a_monitor_with_a_neighbor_on_the_right_parks_bottom_left() {
     ];
     assert_eq!(
         park_frame(&monitors, 0, Size::new(400, 300)),
-        Rect::new(-399, 599, 400, 300)
+        Some(Rect::new(-399, 599, 400, 300))
     );
     assert_eq!(
         park_frame(&monitors, 1, Size::new(400, 300)),
-        Rect::new(1799, 599, 400, 300)
+        Some(Rect::new(1799, 599, 400, 300))
     );
 }
 
@@ -96,23 +124,92 @@ fn a_monitor_with_both_bottom_corners_taken_parks_on_the_outermost_one() {
     ];
     assert_eq!(
         park_frame(&monitors, 1, Size::new(400, 300)),
-        Rect::new(2999, 1199, 400, 300)
+        Some(Rect::new(2999, 1199, 400, 300))
     );
 }
 
-/// Up to four monitors in a row or column grid, none overlapping.
+/// One monitor inside its cell of the grid: how much of the cell it leaves free on
+/// each axis, where it sits in that room, and its menu bar and Dock.
+#[derive(Debug, Clone)]
+struct Placement {
+    cell: (usize, usize),
+    /// Per mille of the cell left free, and of that room left before the monitor.
+    slack: (i32, i32),
+    shift: (i32, i32),
+    menu_bar: i32,
+    /// The Dock: 1 for the side it is on (left, bottom, right), and its thickness.
+    dock: ((i32, i32, i32), i32),
+}
+
+fn placement() -> impl Strategy<Value = Placement> {
+    (
+        (0usize..3, 0usize..3),
+        (0i32..500, 0i32..500),
+        (0i32..=1000, 0i32..=1000),
+        0i32..40,
+        (
+            prop::sample::select(vec![(1, 0, 0), (0, 1, 0), (0, 0, 1)]),
+            0i32..120,
+        ),
+    )
+        .prop_map(|(cell, slack, shift, menu_bar, dock)| Placement {
+            cell,
+            slack,
+            shift,
+            menu_bar,
+            dock,
+        })
+}
+
+fn part(length: i32, per_mille: i32) -> i32 {
+    i32::try_from(i64::from(length) * i64::from(per_mille) / 1000).unwrap()
+}
+
+/// Up to four monitors of different sizes, none overlapping: a grid of columns and
+/// rows of any width and height, each monitor somewhere inside its own cell, with a
+/// usable area smaller than its frame by a menu bar and a Dock.
 fn arrangement() -> impl Strategy<Value = Vec<MonitorInfo>> {
-    prop::collection::btree_set((0i32..3, 0i32..3), 1..=4).prop_map(|cells| {
-        cells
-            .into_iter()
-            .enumerate()
-            .map(|(index, (col, row))| {
-                mon(
-                    &format!("m{index}"),
-                    Rect::new(col * 1000, row * 700, 1000, 700),
-                )
-            })
-            .collect()
+    let columns = prop::collection::vec(600i32..3000, 3);
+    let rows = prop::collection::vec(400i32..2000, 3);
+    let origin = (-3000i32..3000, -3000i32..3000);
+    let placements = prop::collection::vec(placement(), 1..=4);
+    (columns, rows, origin, placements).prop_map(|(columns, rows, origin, placements)| {
+        let mut taken = std::collections::BTreeSet::new();
+        let mut monitors = Vec::new();
+        for placed in placements {
+            if !taken.insert(placed.cell) {
+                continue;
+            }
+            let (col, row) = placed.cell;
+            let x: i32 = origin.0 + columns[..col].iter().sum::<i32>();
+            let y: i32 = origin.1 + rows[..row].iter().sum::<i32>();
+            let free = (
+                part(columns[col], placed.slack.0),
+                part(rows[row], placed.slack.1),
+            );
+            let frame = Rect::new(
+                x + part(free.0, placed.shift.0),
+                y + part(free.1, placed.shift.1),
+                columns[col] - free.0,
+                rows[row] - free.1,
+            );
+            let (side, dock) = placed.dock;
+            let (left, bottom, right) = (side.0 * dock, side.1 * dock, side.2 * dock);
+            let usable = Rect::new(
+                frame.x + left,
+                frame.y + placed.menu_bar,
+                frame.w - left - right,
+                frame.h - placed.menu_bar - bottom,
+            );
+            monitors.push(MonitorInfo {
+                id: MonitorId(format!("m{}", monitors.len())),
+                name: String::new(),
+                frame,
+                usable,
+                primary: false,
+            });
+        }
+        monitors
     })
 }
 
@@ -125,9 +222,14 @@ proptest! {
         h in 1i32..3000,
     ) {
         let index = pick % monitors.len();
-        let parked = park_frame(&monitors, index, Size::new(w, h));
+        let parked = park_frame(&monitors, index, Size::new(w, h)).unwrap();
         let met = monitors.iter().filter(|m| m.frame.intersects(parked)).count();
         prop_assert_eq!(met, 1);
+        // One point of it is on a display, so the system does not move it.
+        let corner = Rect::new(parked.x, parked.y, 1, 1);
+        let mirrored = Rect::new(parked.right() - 1, parked.y, 1, 1);
+        let on_screen = |point: Rect| monitors.iter().any(|m| m.frame.intersects(point));
+        prop_assert!(on_screen(corner) || on_screen(mirrored));
     }
 
     #[test]

@@ -106,7 +106,8 @@ pub(super) fn check(world: &World) -> Result<(), String> {
             let hidden = !world.is_shown(workspace.id);
             let expected = if hidden {
                 let size = Size::new(frame.w, frame.h);
-                crate::monitor::park_frame(&world.infos(), world.host(workspace.id), size)
+                crate::monitor::park_frame(&world.monitors, world.host(workspace.id), size)
+                    .ok_or("no parking place")?
             } else {
                 frame
             };
@@ -351,7 +352,7 @@ proptest! {
             let _ = world.apply(input);
         }
         let before = (world.windows(), world.workspaces(), world.monitors().to_vec());
-        let all = world.infos();
+        let all = infos(&world);
         let primary = crate::monitor::primary(&all);
         world.apply(Input::MonitorsChanged(vec![all[primary].clone()])).unwrap();
         check(&world).map_err(TestCaseError::fail)?;

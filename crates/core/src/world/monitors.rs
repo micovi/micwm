@@ -1,8 +1,6 @@
 //! Monitors connecting, disconnecting, and changing shape, and the commands that
 //! name a monitor.
 
-use std::collections::BTreeSet;
-
 use super::workspace::Workspace;
 use super::{Monitor, Out, Request, World};
 use crate::command::MonitorTarget;
@@ -14,9 +12,11 @@ use crate::monitor::{MonitorId, MonitorInfo};
 impl World {
     /// The platform reported the connected monitors. Each one keeps the workspace it
     /// shows; one that is new shows what it showed when it was last connected, else a
-    /// fallback. An empty list, or the list already known, changes nothing.
+    /// fallback. A monitor listed twice counts as listed first. An empty list, or the
+    /// list already known, changes nothing.
     pub(super) fn monitors_changed(&mut self, list: Vec<MonitorInfo>, out: &mut Out) {
-        if list.is_empty() || list == self.infos() {
+        let list = without_duplicates(list);
+        if list.is_empty() || self.monitors.iter().map(|m| &m.info).eq(&list) {
             return;
         }
         let mut wanted = Vec::new();
@@ -42,7 +42,7 @@ impl World {
             })
             .collect();
         if !self.monitors.iter().any(|m| m.info.id == self.focused) {
-            let primary = crate::monitor::primary(&self.infos());
+            let primary = crate::monitor::primary(&self.monitors);
             if let Some(monitor) = self.monitors.get(primary) {
                 self.focused = monitor.info.id.clone();
             }
@@ -51,19 +51,20 @@ impl World {
         out.publish(EventKind::MonitorsChanged);
     }
 
-    /// Gives every monitor a workspace to show: the wanted one when it exists, is
-    /// hosted there, and no earlier monitor took it; else a fallback.
+    /// Gives every monitor a workspace to show: the wanted one when it exists and is
+    /// hosted there, else a fallback. A workspace has one host, so none is given to
+    /// two monitors.
     pub(super) fn assign_visible(&mut self, wanted: &[Option<WorkspaceId>], out: &mut Out) {
-        let mut taken = BTreeSet::new();
         for index in 0..self.monitors.len() {
-            let want = wanted.get(index).copied().flatten().filter(|id| {
-                self.workspaces.contains_key(id) && self.host(*id) == index && !taken.contains(id)
-            });
+            let want = wanted
+                .get(index)
+                .copied()
+                .flatten()
+                .filter(|id| self.workspaces.contains_key(id) && self.host(*id) == index);
             let visible = match want {
                 Some(id) => id,
-                None => self.fallback_for(index, &taken, out),
+                None => self.fallback_for(index, out),
             };
-            taken.insert(visible);
             if let Some(monitor) = self.monitors.get_mut(index) {
                 monitor.visible = visible;
             }
@@ -73,21 +74,13 @@ impl World {
     /// A workspace for a monitor that has none to show: the previous workspace when it
     /// is hosted there, else the oldest hosted there, else a new empty one named with
     /// the lowest unused number.
-    pub(super) fn fallback_for(
-        &mut self,
-        index: usize,
-        taken: &BTreeSet<WorkspaceId>,
-        out: &mut Out,
-    ) -> WorkspaceId {
-        let fits = |world: &Self, id: WorkspaceId| world.host(id) == index && !taken.contains(&id);
-        if let Some(previous) = self.previous.filter(|id| fits(self, *id)) {
+    pub(super) fn fallback_for(&mut self, index: usize, out: &mut Out) -> WorkspaceId {
+        if let Some(previous) = self.previous.filter(|id| self.host(*id) == index) {
             return previous;
         }
-        let ids: Vec<WorkspaceId> = self.workspaces.keys().copied().collect();
-        for id in ids {
-            if fits(self, id) {
-                return id;
-            }
+        let oldest = self.workspaces.keys().find(|id| self.host(**id) == index);
+        if let Some(id) = oldest {
+            return *id;
         }
         let home = self
             .monitors
@@ -118,14 +111,13 @@ impl World {
     /// The index of the monitor a target names, seen from the focused one. `None`
     /// without a monitor on that side, and for `next` and `prev` with one monitor.
     fn monitor_toward(&self, target: MonitorTarget) -> Option<usize> {
-        let infos = self.infos();
         let from = self.focused_index();
         let found = match target {
             MonitorTarget::Direction(direction) => {
-                crate::monitor::neighbor(&infos, from, direction)
+                crate::monitor::neighbor(&self.monitors, from, direction)
             }
-            MonitorTarget::Next => step(&infos, from, Step::Forward),
-            MonitorTarget::Prev => step(&infos, from, Step::Back),
+            MonitorTarget::Next => step(&self.monitors, from, Step::Forward),
+            MonitorTarget::Prev => step(&self.monitors, from, Step::Back),
         };
         found.filter(|index| *index != from)
     }
@@ -145,16 +137,17 @@ impl World {
     }
 
     /// `move-to-monitor`: the focused window joins the workspace shown on the monitor
-    /// and keeps the focus there.
+    /// and keeps the focus there. Without a monitor there nothing happens, with or
+    /// without a focused window.
     pub(super) fn move_to_monitor(
         &mut self,
         target: MonitorTarget,
         out: &mut Out,
     ) -> Result<(), Error> {
-        let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
         let Some(to) = self.visible_toward(target) else {
             return Ok(());
         };
+        let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
         let from = self.current();
         self.assume_native_focus();
         self.send_window(id, from, to);
@@ -182,13 +175,7 @@ impl World {
         if let Some(monitor) = self.monitors.get_mut(to) {
             monitor.visible = moved;
         }
-        let mut taken = BTreeSet::new();
-        for (index, monitor) in self.monitors.iter().enumerate() {
-            if index != from {
-                taken.insert(monitor.visible);
-            }
-        }
-        let fallback = self.fallback_for(from, &taken, out);
+        let fallback = self.fallback_for(from, out);
         if let Some(monitor) = self.monitors.get_mut(from) {
             monitor.visible = fallback;
         }
@@ -196,6 +183,17 @@ impl World {
         out.touch();
         self.focus_moved(moved, Request::Ours, out);
     }
+}
+
+/// The list without the monitors whose ID an earlier one has.
+fn without_duplicates(list: Vec<MonitorInfo>) -> Vec<MonitorInfo> {
+    let mut unique: Vec<MonitorInfo> = Vec::with_capacity(list.len());
+    for info in list {
+        if !unique.iter().any(|known| known.id == info.id) {
+            unique.push(info);
+        }
+    }
+    unique
 }
 
 /// Which way `next` and `prev` go through the monitors.
@@ -207,8 +205,8 @@ enum Step {
 
 /// The monitor after or before `from`, going left to right, then top to bottom, and
 /// wrapping around.
-fn step(infos: &[MonitorInfo], from: usize, step: Step) -> Option<usize> {
-    let order = crate::monitor::ordered(infos);
+fn step(monitors: &[Monitor], from: usize, step: Step) -> Option<usize> {
+    let order = crate::monitor::ordered(monitors);
     let at = order.iter().position(|index| *index == from)?;
     let ahead = match step {
         Step::Forward => 1,

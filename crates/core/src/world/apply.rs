@@ -8,20 +8,43 @@ use crate::ids::{WindowId, WorkspaceId};
 use crate::window::{NativeState, WindowInfo, WindowKind, WindowState};
 
 impl World {
-    /// A window reported on its own, outside a sweep. When it joins a hidden workspace
-    /// (a rule sent it there) the system has still given it the focus: the focus goes
-    /// back to the visible workspace, and the report about the new window is expected.
-    /// Before the first focus report nothing is requested: those are the windows that
-    /// existed before the daemon, and listing them must not move the focus.
+    /// A window reported on its own, outside a sweep.
+    ///
+    /// When it joins a hidden workspace (a rule sent it there) the system has still
+    /// given it the focus: the focus goes back to the focused workspace, and the
+    /// report about the new window is expected. Before the first focus report nothing
+    /// is requested: those are the windows that existed before the daemon, and listing
+    /// them must not move the focus.
+    ///
+    /// When it joins a workspace shown on another monitor than the focused one and the
+    /// system reported it as focused before describing it, that report was dropped as
+    /// one about an unknown window and its repeats will be too: the focus goes to the
+    /// window now.
     pub(super) fn new_window(&mut self, info: WindowInfo, out: &mut Out) {
         let id = info.id;
-        let before = self.parked_in_layout(id);
+        let arranged = |world: &Self| {
+            let window = world.windows.get(&id);
+            window.is_some_and(|window| window.state().is_arranged())
+        };
+        let (before, parked) = (arranged(self), self.parked_in_layout(id));
         self.window_appeared(info, out);
-        if before || !self.parked_in_layout(id) || self.native_focus.is_none() {
+        if before || !arranged(self) {
             return;
         }
-        self.native_focus = Some(id);
-        out.focus = FocusRequest::Focused;
+        if self.parked_in_layout(id) {
+            if !parked && self.native_focus.is_some() {
+                self.native_focus = Some(id);
+                out.focus = FocusRequest::Focused;
+            }
+            return;
+        }
+        let Some(workspace) = self.windows.get(&id).map(|window| window.workspace) else {
+            return;
+        };
+        if self.native_focus == Some(id) && workspace != self.current() {
+            self.show(workspace, out);
+            self.focus_moved(workspace, Request::Native, out);
+        }
     }
 
     /// Whether a window is arranged on a workspace that is not visible.
@@ -37,10 +60,10 @@ impl World {
         if !self.is_park_position(frame) {
             return frame;
         }
-        let infos = self.infos();
-        let screen = infos
-            .get(crate::monitor::containing(&infos, frame))
-            .map_or(frame, |m| m.usable);
+        let screen = self
+            .monitors
+            .get(crate::monitor::containing(&self.monitors, frame))
+            .map_or(frame, |m| m.info.usable);
         Rect {
             x: screen
                 .x
@@ -80,7 +103,7 @@ impl World {
 
     /// The workspace shown on the monitor a frame is on.
     fn shown_at(&self, frame: Rect) -> Option<WorkspaceId> {
-        let index = crate::monitor::containing(&self.infos(), frame);
+        let index = crate::monitor::containing(&self.monitors, frame);
         self.monitors.get(index).map(|monitor| monitor.visible)
     }
 
@@ -201,7 +224,12 @@ impl World {
 
     /// The system reports the focused window. The model follows: it shows the window's
     /// workspace, or focuses the monitor that shows it already. There are three
-    /// exceptions for a window that is not on the current workspace:
+    /// exceptions for a window that is not on the focused workspace. They hold whether
+    /// its workspace is hidden or shown on another monitor: if repeats were followed
+    /// for a window that is on screen, a monitor that was focused while empty, or
+    /// whose last window went away, would lose the focus with the next sweep. The
+    /// price is that a click on such a window, which the system does not report as a
+    /// change, brings the focus back only once another report or a command did.
     ///
     /// - The same window as in the last report. After a switch to an empty workspace
     ///   the system keeps the focus on a window that is now parked and reports it

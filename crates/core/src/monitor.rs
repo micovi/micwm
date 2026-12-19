@@ -43,11 +43,20 @@ impl MonitorInfo {
     }
 }
 
+impl AsRef<Self> for MonitorInfo {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
 /// The index of the primary monitor: the one marked, else the first. 0 for an empty
 /// list.
 #[must_use]
-pub fn primary(monitors: &[MonitorInfo]) -> usize {
-    monitors.iter().position(|m| m.primary).unwrap_or(0)
+pub fn primary<M: AsRef<MonitorInfo>>(monitors: &[M]) -> usize {
+    monitors
+        .iter()
+        .position(|m| m.as_ref().primary)
+        .unwrap_or(0)
 }
 
 fn overlap(a: Rect, b: Rect) -> i64 {
@@ -60,22 +69,31 @@ fn overlap(a: Rect, b: Rect) -> i64 {
     i64::from(w) * i64::from(h)
 }
 
-/// The index of the monitor a rectangle is on: the one holding its center, else the
-/// one sharing the largest area with it, else the primary one.
+/// The index of the monitor that holds the center of a rectangle, `None` when the
+/// center is on no monitor.
 #[must_use]
-pub fn containing(monitors: &[MonitorInfo], rect: Rect) -> usize {
+pub fn holding_center<M: AsRef<MonitorInfo>>(monitors: &[M], rect: Rect) -> Option<usize> {
     let center = Rect::new(
         rect.x.saturating_add(rect.w / 2),
         rect.y.saturating_add(rect.h / 2),
         1,
         1,
     );
-    if let Some(index) = monitors.iter().position(|m| m.frame.intersects(center)) {
+    monitors
+        .iter()
+        .position(|m| m.as_ref().frame.intersects(center))
+}
+
+/// The index of the monitor a rectangle is on: the one holding its center, else the
+/// one sharing the largest area with it, else the primary one.
+#[must_use]
+pub fn containing<M: AsRef<MonitorInfo>>(monitors: &[M], rect: Rect) -> usize {
+    if let Some(index) = holding_center(monitors, rect) {
         return index;
     }
     let mut best = (0, primary(monitors));
     for (index, monitor) in monitors.iter().enumerate() {
-        let shared = overlap(monitor.frame, rect);
+        let shared = overlap(monitor.as_ref().frame, rect);
         if shared > best.0 {
             best = (shared, index);
         }
@@ -84,10 +102,14 @@ pub fn containing(monitors: &[MonitorInfo], rect: Rect) -> usize {
 }
 
 /// The monitor on one side of another: it must lie wholly beyond that edge and share
-/// some span of it. The largest shared span wins, then the nearest.
+/// some span of it. The nearest wins, then the one sharing the largest span.
 #[must_use]
-pub fn neighbor(monitors: &[MonitorInfo], from: usize, direction: Direction) -> Option<usize> {
-    let origin = monitors.get(from)?.frame;
+pub fn neighbor<M: AsRef<MonitorInfo>>(
+    monitors: &[M],
+    from: usize,
+    direction: Direction,
+) -> Option<usize> {
+    let origin = monitors.get(from)?.as_ref().frame;
     let along = direction.orientation();
     let across = match along {
         Orientation::Horizontal => Orientation::Vertical,
@@ -100,21 +122,22 @@ pub fn neighbor(monitors: &[MonitorInfo], from: usize, direction: Direction) -> 
         if index == from {
             continue;
         }
-        let (other_start, other_end) = monitor.frame.span(along);
+        let frame = monitor.as_ref().frame;
+        let (other_start, other_end) = frame.span(along);
         let distance = if direction.is_forward() {
             other_start.saturating_sub(end)
         } else {
             start.saturating_sub(other_end)
         };
-        let (other_across_start, other_across_end) = monitor.frame.span(across);
+        let (other_across_start, other_across_end) = frame.span(across);
         let shared = across_end
             .min(other_across_end)
             .saturating_sub(across_start.max(other_across_start));
         if distance < 0 || shared <= 0 {
             continue;
         }
-        // Larger shared span first, then smaller distance.
-        let score = (shared.saturating_neg(), distance);
+        // Smaller distance first, then larger shared span.
+        let score = (distance, shared.saturating_neg());
         if best.is_none_or(|(lowest, _)| score < lowest) {
             best = Some((score, index));
         }
@@ -124,17 +147,17 @@ pub fn neighbor(monitors: &[MonitorInfo], from: usize, direction: Direction) -> 
 
 /// The indexes of the monitors from left to right, then top to bottom.
 #[must_use]
-pub fn ordered(monitors: &[MonitorInfo]) -> Vec<usize> {
+pub fn ordered<M: AsRef<MonitorInfo>>(monitors: &[M]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..monitors.len()).collect();
     order.sort_by_key(|index| {
-        let frame = monitors[*index].frame;
+        let frame = monitors[*index].as_ref().frame;
         (frame.x, frame.y)
     });
     order
 }
 
 /// Where a window of `size` is parked for the monitor at `index`: one point of it on
-/// screen and the rest where no display is.
+/// screen and the rest where no display is. `None` when the list has no such monitor.
 ///
 /// 1. The bottom-right corner of the monitor's usable area, the window extending right
 ///    and down, when that meets no other monitor.
@@ -143,21 +166,19 @@ pub fn ordered(monitors: &[MonitorInfo]) -> Vec<usize> {
 /// 3. Else the bottom-right corner of the frame of the monitor with the greatest right
 ///    edge, then the greatest bottom edge. Nothing lies beyond that corner.
 #[must_use]
-pub fn park_frame(monitors: &[MonitorInfo], index: usize, size: Size) -> Rect {
-    let Some(monitor) = monitors.get(index) else {
-        return Rect::new(0, 0, size.w, size.h);
-    };
+pub fn park_frame<M: AsRef<MonitorInfo>>(monitors: &[M], index: usize, size: Size) -> Option<Rect> {
+    let monitor = monitors.get(index)?.as_ref();
     let usable = monitor.usable;
     let free = |rect: Rect| {
         monitors
             .iter()
             .enumerate()
-            .all(|(other, m)| other == index || !m.frame.intersects(rect))
+            .all(|(other, m)| other == index || !m.as_ref().frame.intersects(rect))
     };
     let y = usable.bottom().saturating_sub(1);
     let right = Rect::new(usable.right().saturating_sub(1), y, size.w, size.h);
     if free(right) {
-        return right;
+        return Some(right);
     }
     let left = Rect::new(
         usable.x.saturating_add(1).saturating_sub(size.w),
@@ -166,20 +187,21 @@ pub fn park_frame(monitors: &[MonitorInfo], index: usize, size: Size) -> Rect {
         size.h,
     );
     if free(left) {
-        return left;
+        return Some(left);
     }
     let mut outer = monitor.frame;
     for other in monitors {
-        if (other.frame.right(), other.frame.bottom()) > (outer.right(), outer.bottom()) {
-            outer = other.frame;
+        let frame = other.as_ref().frame;
+        if (frame.right(), frame.bottom()) > (outer.right(), outer.bottom()) {
+            outer = frame;
         }
     }
-    Rect::new(
+    Some(Rect::new(
         outer.right().saturating_sub(1),
         outer.bottom().saturating_sub(1),
         size.w,
         size.h,
-    )
+    ))
 }
 
 #[cfg(test)]

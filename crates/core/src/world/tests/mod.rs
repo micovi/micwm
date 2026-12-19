@@ -47,6 +47,11 @@ fn current(world: &World) -> WorkspaceId {
     world.focused_monitor().visible
 }
 
+/// What the platform reported for every connected monitor.
+fn infos(world: &World) -> Vec<MonitorInfo> {
+    world.monitors().iter().map(|m| m.info.clone()).collect()
+}
+
 /// The frame of monitor [`a`].
 const A: Rect = Rect::new(0, 0, 1000, 600);
 /// The frame of monitor [`b`], to the right of A.

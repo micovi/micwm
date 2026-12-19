@@ -52,6 +52,20 @@ fn an_empty_monitor_list_is_dropped() {
 }
 
 #[test]
+fn a_monitor_listed_twice_counts_once() {
+    let mut world = two();
+    let moved = mon("b", Rect::new(0, 600, 800, 600), false);
+    world
+        .apply(monitors_changed(vec![a(), b(), moved, a()]))
+        .unwrap();
+    assert_eq!(infos(&world), vec![a(), b()]);
+    assert_eq!(world.workspaces().len(), 2);
+    // The same list again, duplicates included, is the list already known.
+    let again = vec![a(), a(), b()];
+    assert_eq!(world.apply(monitors_changed(again)).unwrap(), vec![]);
+}
+
+#[test]
 fn losing_the_focused_monitor_moves_the_focus_to_the_primary_one() {
     let mut world = two();
     run(&mut world, "workspace 2");
@@ -406,18 +420,19 @@ fn move_to_monitor_takes_the_focus_along() {
 }
 
 #[test]
-fn move_to_monitor_needs_a_focused_window() {
+fn move_to_monitor_needs_a_focused_window_only_with_a_monitor_there() {
     let mut world = World::new(config(), a());
     world.apply(monitors_changed(vec![a(), b()])).unwrap();
     assert_eq!(
         fail(&mut world, "move-to-monitor right"),
         Error::NoFocusedWindow
     );
-    // Also when no monitor is on that side.
-    assert_eq!(
-        fail(&mut world, "move-to-monitor left"),
-        Error::NoFocusedWindow
-    );
+    // Without a monitor on that side there is nothing to do, so nothing to fail.
+    assert_eq!(run(&mut world, "move-to-monitor left"), vec![]);
+    let mut alone = world_with(0);
+    for text in ["move-to-monitor next", "move-to-monitor up"] {
+        assert_eq!(run(&mut alone, text), vec![], "{text}");
+    }
 }
 
 #[test]

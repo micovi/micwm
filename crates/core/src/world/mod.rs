@@ -33,6 +33,12 @@ pub struct Monitor {
     pub visible: WorkspaceId,
 }
 
+impl AsRef<MonitorInfo> for Monitor {
+    fn as_ref(&self) -> &MonitorInfo {
+        &self.info
+    }
+}
+
 /// A window in the model.
 #[derive(Debug, Clone)]
 struct Window {
@@ -244,11 +250,6 @@ impl World {
         self.workspaces.get(&id)
     }
 
-    /// What the platform reported for every connected monitor, in platform order.
-    fn infos(&self) -> Vec<MonitorInfo> {
-        self.monitors.iter().map(|m| m.info.clone()).collect()
-    }
-
     /// The index of the focused monitor.
     fn focused_index(&self) -> usize {
         self.monitors
@@ -274,7 +275,7 @@ impl World {
     fn host(&self, workspace: WorkspaceId) -> usize {
         let home = self.workspace(workspace).map(|ws| &ws.home);
         home.and_then(|home| self.connected(home))
-            .unwrap_or_else(|| crate::monitor::primary(&self.infos()))
+            .unwrap_or_else(|| crate::monitor::primary(&self.monitors))
     }
 
     /// The index of a monitor, `None` when it is not connected.
@@ -291,11 +292,10 @@ impl World {
 
     /// Whether a frame sits where some monitor parks a window of its size.
     fn is_park_position(&self, frame: Rect) -> bool {
-        let infos = self.infos();
         let size = Size::new(frame.w, frame.h);
-        (0..infos.len()).any(|index| {
-            let parked = crate::monitor::park_frame(&infos, index, size);
-            (parked.x, parked.y) == (frame.x, frame.y)
+        (0..self.monitors.len()).any(|index| {
+            crate::monitor::park_frame(&self.monitors, index, size)
+                .is_some_and(|parked| (parked.x, parked.y) == (frame.x, frame.y))
         })
     }
 

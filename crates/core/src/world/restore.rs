@@ -181,7 +181,7 @@ impl World {
         snapshot: &Snapshot,
         kept: &BTreeMap<WindowId, (&WindowInfo, &WindowSnapshot)>,
     ) -> BTreeMap<WorkspaceId, Workspace> {
-        let primary = crate::monitor::primary(&self.infos());
+        let primary = crate::monitor::primary(&self.monitors);
         let primary_id = self
             .monitors
             .get(primary)
@@ -241,7 +241,7 @@ impl World {
         }
         self.assign_visible(&wanted, out);
         let shows = self.monitors.iter().position(|m| m.visible == focused);
-        let index = shows.unwrap_or_else(|| crate::monitor::primary(&self.infos()));
+        let index = shows.unwrap_or_else(|| crate::monitor::primary(&self.monitors));
         if let Some(monitor) = self.monitors.get(index) {
             self.focused = monitor.info.id.clone();
         }
