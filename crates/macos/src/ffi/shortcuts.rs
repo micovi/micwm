@@ -4,10 +4,12 @@
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSFloatingWindowLevel, NSScreen, NSView, NSWindow,
+    NSBackingStoreType, NSColor, NSFloatingWindowLevel, NSView, NSWindow,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+use crate::geometry::FloatRect;
 
 /// The overlay window.
 pub struct OverlayWindow {
@@ -45,26 +47,16 @@ impl OverlayWindow {
         Self { window }
     }
 
-    /// Shows `content`, `size` points large, at the right edge of the primary screen's
-    /// usable area, `margin` from it and centered vertically.
-    pub fn show(&self, mtm: MainThreadMarker, content: &NSView, size: (f64, f64), margin: f64) {
-        let Some(screen) = NSScreen::screens(mtm).firstObject() else {
-            return;
-        };
-        let area = screen.visibleFrame();
-        let (width, height) = size;
-        let x = area.origin.x + area.size.width - width - margin;
-        let y = area.origin.y + (area.size.height - height) / 2.0;
-        let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+    /// Shows `content` in a window at `frame` (Cocoa coordinates), on whichever screen
+    /// that is.
+    pub fn show(&self, content: &NSView, frame: FloatRect) {
+        let frame = NSRect::new(
+            NSPoint::new(frame.x, frame.y),
+            NSSize::new(frame.w, frame.h),
+        );
         self.window.setContentView(Some(content));
         self.window.setFrame_display(frame, true);
         self.window.orderFrontRegardless();
-    }
-
-    /// The height of the primary screen's usable area.
-    pub fn usable_height(mtm: MainThreadMarker) -> Option<f64> {
-        let screen = NSScreen::screens(mtm).firstObject()?;
-        Some(screen.visibleFrame().size.height)
     }
 
     /// Lays the window out with `content` and the given appearance without showing it,

@@ -12,11 +12,9 @@ use micwm_core::{
     WindowInfo, WindowKind,
 };
 
-use micwm_macos::shortcuts::Cheatsheet;
-
 use crate::seams::{
     Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure,
-    SweepReason, Swept,
+    Shortcuts, SweepReason, Swept,
 };
 
 /// A directory under the system temp dir, deleted on drop. The path is short so a Unix
@@ -90,6 +88,8 @@ pub struct FakeState {
     pub borders: Vec<Option<Border>>,
     /// Every overlay given to `show_shortcuts` as its section titles and generation.
     pub shortcuts: Vec<Option<(Vec<String>, u64)>>,
+    /// The area of every overlay given to `show_shortcuts`, oldest first.
+    pub shortcut_areas: Vec<Rect>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -132,6 +132,7 @@ impl FakePlatform {
             indicator: None,
             borders: Vec::new(),
             shortcuts: Vec::new(),
+            shortcut_areas: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
             monitors: Ok(vec![MonitorInfo::primary(SCREEN)]),
@@ -261,12 +262,15 @@ impl Desktop for FakePlatform {
         self.state().borders.push(border.copied());
     }
 
-    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
-        let shown = sheet.map(|sheet| {
-            let titles = sheet.sections.iter().map(|s| s.title.clone()).collect();
+    fn show_shortcuts(&mut self, shortcuts: Option<Shortcuts<'_>>, generation: u64) {
+        let mut state = self.state();
+        let shown = shortcuts.map(|shortcuts| {
+            state.shortcut_areas.push(shortcuts.area);
+            let sections = &shortcuts.sheet.sections;
+            let titles = sections.iter().map(|s| s.title.clone()).collect();
             (titles, generation)
         });
-        self.state().shortcuts.push(shown);
+        state.shortcuts.push(shown);
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

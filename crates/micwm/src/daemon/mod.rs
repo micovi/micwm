@@ -32,7 +32,7 @@ use crate::layout_file::LayoutFile;
 use crate::log;
 use crate::queue::DaemonInput;
 use crate::seams::{
-    Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, SweepReason,
+    Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, Shortcuts, SweepReason,
 };
 use crate::state_file::{Frames, StateFile};
 use crate::whoami::{ParentLookup, ProcParents};
@@ -381,7 +381,11 @@ impl<P: Desktop> Daemon<P> {
         let generation = self.next_shortcuts;
         self.next_shortcuts = generation.wrapping_add(1).max(1);
         let sheet = crate::onboarding::keys::cheatsheet(self.world.config(), self.world.mode());
-        self.platform.show_shortcuts(Some(&sheet), generation);
+        let shortcuts = Shortcuts {
+            sheet: &sheet,
+            area: self.world.focused_monitor().info.usable,
+        };
+        self.platform.show_shortcuts(Some(shortcuts), generation);
         self.shortcuts = Some(generation);
         self.hotkeys.set_dismiss(true);
         self.hotkeys.sync(&self.world);

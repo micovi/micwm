@@ -232,3 +232,47 @@ fn a_monitor_change_reaches_subscribers() {
     let kinds: Vec<EventKind> = got.try_iter().map(|event: Event| event.kind).collect();
     assert!(kinds.contains(&EventKind::MonitorsChanged), "{kinds:?}");
 }
+
+fn indicator_text(rig: &Rig) -> String {
+    rig.platform.state().indicators.last().cloned().unwrap()
+}
+
+#[test]
+fn the_indicator_groups_workspaces_by_monitor_and_marks_the_focused_one() {
+    let mut rig = rig_with_monitors(vec![right(), left()]);
+    rig.input(Input::WindowAppeared(on(&left(), 1)));
+    rig.input(Input::WindowAppeared(on(&left(), 2)));
+    rig.input(Input::WindowFocused(WindowId(1)));
+    let here = rig.daemon.world().focused_monitor().visible;
+    let mut there = String::new();
+    let mut name = String::new();
+    for workspace in rig.daemon.world().workspaces() {
+        if workspace.id == here {
+            name = workspace.name;
+        } else if workspace.visible {
+            there = workspace.name;
+        }
+    }
+    assert_eq!(indicator_text(&rig), format!("[{name}] | ({there})"));
+    rig.ok("move-to-workspace C");
+    assert_eq!(indicator_text(&rig), format!("[{name}] C | ({there})"));
+    rig.ok("focus-monitor right");
+    assert_eq!(indicator_text(&rig), format!("({name}) C | [{there}]"));
+}
+
+#[test]
+fn the_shortcuts_overlay_opens_on_the_focused_monitor() {
+    let narrow = MonitorInfo {
+        usable: Rect::new(1000, 30, 800, 570),
+        ..right()
+    };
+    let mut rig = rig_with_monitors(vec![left(), narrow.clone()]);
+    rig.ok("shortcuts");
+    rig.ok("shortcuts");
+    rig.ok("focus-monitor right");
+    rig.ok("shortcuts");
+    assert_eq!(
+        rig.platform.state().shortcut_areas,
+        vec![left().usable, narrow.usable]
+    );
+}

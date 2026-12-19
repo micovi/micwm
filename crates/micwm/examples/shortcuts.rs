@@ -2,7 +2,7 @@
 //!
 //! - `shortcuts <dir>`: writes `shortcuts-light.png` and `shortcuts-dark.png` for the
 //!   config in `~/.config/micwm/init.lua`, or the defaults without one.
-//! - `shortcuts --show <seconds>`: shows it at the right edge of the screen.
+//! - `shortcuts --show <seconds>`: shows it at the right edge of the primary screen.
 //!
 //! ```sh
 //! cargo run -p micwm --example shortcuts -- /tmp/shortcuts
@@ -26,7 +26,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let [flag, seconds] = args.as_slice()
         && flag == "--show"
     {
-        overlay.show(&sheet);
+        let monitors = micwm_macos::probe::monitors()?;
+        let area = monitors
+            .get(micwm_core::monitor::primary(&monitors))
+            .ok_or("no screen")?
+            .usable;
+        overlay.show(&sheet, area);
         let waker = main_loop.waker();
         let seconds = seconds.parse()?;
         thread::spawn(move || {
