@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use micwm_core::{
-    Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
+    Command, Config, KeyChord, MonitorInfo, Pid, Platform, PlatformError, Rect, WindowId,
+    WindowInfo, WindowKind,
 };
 
 use micwm_macos::shortcuts::Cheatsheet;
@@ -93,10 +94,8 @@ pub struct FakeState {
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
     pub sweep_error: Option<PlatformError>,
-    /// When set, `screen` fails with it.
-    pub screen_error: Option<PlatformError>,
-    /// What `screen` returns.
-    pub screen: Rect,
+    /// What `monitors` returns.
+    pub monitors: Result<Vec<MonitorInfo>, PlatformError>,
     /// Windows whose app does not answer: every call on them times out.
     pub hung: BTreeSet<u32>,
     /// Windows the platform does not know.
@@ -135,8 +134,7 @@ impl FakePlatform {
             shortcuts: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
-            screen_error: None,
-            screen: SCREEN,
+            monitors: Ok(vec![MonitorInfo::primary(SCREEN)]),
             hung: BTreeSet::new(),
             missing: BTreeSet::new(),
             status: DesktopStatus::default(),
@@ -153,6 +151,16 @@ impl FakePlatform {
 
     pub fn state(&self) -> MutexGuard<'_, FakeState> {
         self.0.lock().unwrap()
+    }
+
+    /// What `monitors` returns from now on.
+    pub fn set_monitors(&self, monitors: Vec<MonitorInfo>) {
+        self.state().monitors = Ok(monitors);
+    }
+
+    /// Makes `monitors` fail from now on.
+    pub fn fail_monitors(&self) {
+        self.state().monitors = Err(PlatformError::Failed("no display".to_owned()));
     }
 
     /// The calls so far, emptying the record.
@@ -215,12 +223,8 @@ impl Platform for FakePlatform {
         }
     }
 
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        let state = self.state();
-        match &state.screen_error {
-            Some(error) => Err(error.clone()),
-            None => Ok(state.screen),
-        }
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        self.state().monitors.clone()
     }
 }
 

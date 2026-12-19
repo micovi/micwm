@@ -183,6 +183,13 @@ fn render(
     }
 }
 
+/// The usable area of the primary monitor, when the displays can be read.
+fn primary_usable() -> Option<micwm_core::Rect> {
+    let monitors = probe::monitors().ok()?;
+    let primary = micwm_core::monitor::primary(&monitors);
+    monitors.get(primary).map(|monitor| monitor.usable)
+}
+
 /// `micwm debug windows`: every window of every app the daemon would manage, with its
 /// classification, and the reason for each call that failed. Reads only.
 ///
@@ -191,7 +198,7 @@ fn render(
 /// What to do about a missing Accessibility permission.
 pub fn list_windows(format: Format) -> Result<String, String> {
     let explained = probe::list_windows_explained().map_err(|error| explain(&error))?;
-    render(&explained, probe::screen().ok(), format)
+    render(&explained, primary_usable(), format)
 }
 
 /// Which process `debug dump-window` looks at.

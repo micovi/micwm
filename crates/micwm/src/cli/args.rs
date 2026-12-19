@@ -17,11 +17,17 @@ Window commands (the same text works in init.lua bindings):
   workspace <name>|back            back: the workspace shown before
   move-to-workspace <name> [--follow]
                                    --follow: go along with the window
+  focus-monitor left|right|up|down|next|prev
+  move-to-monitor left|right|up|down|next|prev
+                                   send the focused window to that monitor
+  move-workspace-to-monitor left|right|up|down|next|prev
+                                   show the focused workspace on that monitor
   layout bsp|niri                  mode <name>
   exec <shell command>             run it with /bin/sh -c, without waiting
 
 Queries:
-  ls [windows|workspaces]          list windows and workspaces
+  ls [windows|workspaces]          list windows and workspaces, and the
+                                   monitors when there are several
   inspect <target>                 describe one window or workspace
   whoami                           the window this command runs in
   events                           print events as they happen

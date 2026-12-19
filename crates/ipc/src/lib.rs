@@ -37,4 +37,6 @@ pub use crate::codec::{
 pub use crate::event::{Event, EventKind};
 pub use crate::message::{ErrorKind, ErrorReply, Listing, Outcome, Reply, Request, Response};
 pub use crate::socket::{runtime_dir, socket_path_in};
-pub use crate::view::{Frame, Layout, StatusView, WindowState, WindowView, WorkspaceView};
+pub use crate::view::{
+    Frame, Layout, MonitorView, StatusView, WindowState, WindowView, WorkspaceView,
+};

@@ -59,4 +59,7 @@ pub enum EventKind {
         /// Its new layout.
         layout: Layout,
     },
+    /// Monitors were connected, disconnected, or changed shape. `ls` has the new
+    /// list.
+    MonitorsChanged,
 }

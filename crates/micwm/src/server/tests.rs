@@ -162,8 +162,8 @@ window:2  1          tiled     com.example.two  title 2
     assert_eq!(
         server.ok("ls workspaces"),
         "\
-ID           NAME  LAYOUT  TILED  FLOATING  VISIBLE
-workspace:1  1     bsp     2      0         yes
+ID           NAME  LAYOUT  TILED  FLOATING  VISIBLE  MONITOR
+workspace:1  1     bsp     2      0         yes      primary
 "
     );
     let details = [
@@ -193,12 +193,15 @@ fn ls_json_is_the_response_on_one_line() {
     let Reply::Listing(Listing {
         windows,
         workspaces,
+        monitors,
     }) = response.into_result().unwrap()
     else {
         panic!("not a listing: {json}");
     };
     assert_eq!(windows.len(), 2);
     assert_eq!(workspaces[0].tiled, vec![1, 2]);
+    assert_eq!(monitors.len(), 1);
+    assert_eq!(workspaces[0].monitor, monitors[0].name);
     server.ok("server stop");
     server.join();
 }

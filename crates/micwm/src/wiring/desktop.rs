@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{MonitorInfo, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::shortcuts::Cheatsheet;
 use micwm_macos::{
     Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, ShortcutsOverlay,
@@ -161,8 +161,8 @@ impl Platform for MacDesktop {
         self.backend.sweep()
     }
 
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        self.backend.screen()
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        self.backend.monitors()
     }
 }
 

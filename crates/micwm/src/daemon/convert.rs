@@ -1,6 +1,8 @@
 //! Maps the model's views, events, and errors onto the wire types of `micwm-ipc`.
 
-use micwm_core::{Error, EventKind, LayoutKind, PlatformError, Rect, WindowState};
+use micwm_core::{
+    Error, EventKind, LayoutKind, Monitor, MonitorId, PlatformError, Rect, WindowState, World,
+};
 use micwm_ipc::{ErrorKind, ErrorReply, Frame, Layout};
 
 /// A rectangle as clients see it.
@@ -46,19 +48,60 @@ pub fn window(view: &micwm_core::WindowView) -> micwm_ipc::WindowView {
     }
 }
 
-/// A workspace as clients see it.
+/// The name of a monitor of the world; the ID for one that is not connected.
+fn monitor_name(world: &World, id: &MonitorId) -> String {
+    world
+        .monitors()
+        .iter()
+        .find(|monitor| monitor.info.id == *id)
+        .map_or_else(|| id.to_string(), |monitor| monitor.info.name.clone())
+}
+
+/// A workspace of the world as clients see it.
 #[must_use]
-pub fn workspace(view: &micwm_core::WorkspaceView) -> micwm_ipc::WorkspaceView {
+pub fn workspace(world: &World, view: &micwm_core::WorkspaceView) -> micwm_ipc::WorkspaceView {
     micwm_ipc::WorkspaceView {
         id: view.id.0,
         name: view.name.clone(),
         layout: layout(view.layout),
         visible: view.visible,
+        monitor: monitor_name(world, &view.monitor),
         focused: view.focused.map(|id| id.0),
         tiled: view.tiled.iter().map(|id| id.0).collect(),
         floating: view.floating.iter().map(|id| id.0).collect(),
         zoomed: view.zoomed.map(|id| id.0),
     }
+}
+
+/// A monitor of the world as clients see it.
+#[must_use]
+pub fn monitor(world: &World, monitor: &Monitor) -> micwm_ipc::MonitorView {
+    micwm_ipc::MonitorView {
+        id: monitor.info.id.to_string(),
+        name: monitor.info.name.clone(),
+        usable: frame(monitor.info.usable),
+        workspace: world
+            .workspace_by_id(monitor.visible)
+            .map_or_else(|| monitor.visible.to_string(), |view| view.name),
+        focused: world.focused_monitor().info.id == monitor.info.id,
+    }
+}
+
+/// The monitors of the world from left to right, then top to bottom.
+#[must_use]
+pub fn monitors(world: &World) -> Vec<micwm_ipc::MonitorView> {
+    let connected = world.monitors();
+    let infos: Vec<micwm_core::MonitorInfo> = connected
+        .iter()
+        .map(|monitor| monitor.info.clone())
+        .collect();
+    let mut views = Vec::with_capacity(connected.len());
+    for index in micwm_core::monitor::ordered(&infos) {
+        if let Some(found) = connected.get(index) {
+            views.push(monitor(world, found));
+        }
+    }
+    views
 }
 
 /// An event as subscribers see it.
@@ -89,6 +132,7 @@ pub fn event(event: &micwm_core::Event) -> micwm_ipc::Event {
             workspace: workspace.0,
             layout: layout(*kind),
         },
+        EventKind::MonitorsChanged => micwm_ipc::EventKind::MonitorsChanged,
     };
     micwm_ipc::Event {
         revision: event.revision.0,
@@ -127,7 +171,7 @@ pub fn platform_error(error: &PlatformError) -> ErrorReply {
 
 #[cfg(test)]
 mod tests {
-    use micwm_core::{Revision, WindowId, WorkspaceId};
+    use micwm_core::{Input, MonitorInfo, Revision, WindowId, WorkspaceId};
 
     use super::*;
 
@@ -187,6 +231,7 @@ mod tests {
                 workspace,
                 layout: LayoutKind::Bsp,
             },
+            EventKind::MonitorsChanged,
         ];
         let mut lines = Vec::new();
         for kind in kinds {
@@ -205,8 +250,73 @@ mod tests {
                 "{\"revision\":9,\"event\":\"workspace_changed\",\"workspace\":2,\"name\":\"web\"}\n",
                 "{\"revision\":9,\"event\":\"mode_changed\",\"mode\":\"resize\"}\n",
                 "{\"revision\":9,\"event\":\"layout_changed\",\"workspace\":2,\"layout\":\"bsp\"}\n",
+                "{\"revision\":9,\"event\":\"monitors_changed\"}\n",
             )
         );
+    }
+
+    fn side() -> MonitorInfo {
+        MonitorInfo {
+            id: MonitorId("B".to_owned()),
+            name: "Side".to_owned(),
+            frame: Rect::new(-400, 0, 400, 300),
+            usable: Rect::new(-400, 25, 400, 275),
+            primary: false,
+        }
+    }
+
+    fn two_monitors() -> World {
+        let main = MonitorInfo::primary(Rect::new(0, 0, 800, 600));
+        let mut world = World::new(micwm_core::Config::default(), main.clone());
+        world
+            .apply(Input::MonitorsChanged(vec![main, side()]))
+            .unwrap();
+        world
+    }
+
+    #[test]
+    fn monitors_are_listed_from_left_to_right_with_what_they_show() {
+        let world = two_monitors();
+        let views = monitors(&world);
+        let shown: Vec<String> = world
+            .monitors()
+            .iter()
+            .map(|monitor| world.workspace_by_id(monitor.visible).unwrap().name)
+            .collect();
+        assert_eq!(
+            views,
+            vec![
+                micwm_ipc::MonitorView {
+                    id: "B".to_owned(),
+                    name: "Side".to_owned(),
+                    usable: frame(Rect::new(-400, 25, 400, 275)),
+                    workspace: shown[1].clone(),
+                    focused: false,
+                },
+                micwm_ipc::MonitorView {
+                    id: "primary".to_owned(),
+                    name: "primary".to_owned(),
+                    usable: frame(Rect::new(0, 0, 800, 600)),
+                    workspace: shown[0].clone(),
+                    focused: true,
+                },
+            ]
+        );
+        assert_ne!(shown[0], shown[1]);
+    }
+
+    #[test]
+    fn a_workspace_names_its_monitor_and_falls_back_to_the_id() {
+        let world = two_monitors();
+        let names: Vec<String> = world
+            .workspaces()
+            .iter()
+            .map(|view| workspace(&world, view).monitor)
+            .collect();
+        assert_eq!(names, vec!["primary".to_owned(), "Side".to_owned()]);
+        let mut view = world.workspaces().remove(0);
+        view.monitor = MonitorId("gone".to_owned());
+        assert_eq!(workspace(&world, &view).monitor, "gone");
     }
 
     #[test]

@@ -267,6 +267,9 @@ m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pr
         <dt><code>close</code></dt><dd>Ask the focused window to close.</dd>
         <dt><code>workspace name</code> · <code>workspace back</code></dt><dd>Show or create a workspace, or go back to the last one.</dd>
         <dt><code>move-to-workspace name [--follow]</code></dt><dd>Send the focused window to a workspace. Add <code>--follow</code> to go with it.</dd>
+        <dt><code>focus-monitor direction</code> · <code>focus-monitor next</code> · <code>focus-monitor prev</code></dt><dd>Focus the display on that side, or go through the displays from left to right.</dd>
+        <dt><code>move-to-monitor direction</code> · <code>next</code> · <code>prev</code></dt><dd>Send the focused window to the workspace shown on that display. The focus goes with it.</dd>
+        <dt><code>move-workspace-to-monitor direction</code> · <code>next</code> · <code>prev</code></dt><dd>Show the focused workspace on that display, which becomes its home.</dd>
         <dt><code>layout bsp</code></dt><dd>Choose binary splitting for the visible workspace. BSP is the only supported engine.</dd>
         <dt><code>mode name</code></dt><dd>Activate a declared binding mode or return with <code>mode default</code>.</dd>
         <dt><code>shortcuts</code></dt><dd>Show every key binding in a panel at the right edge of the screen, mode by mode. Press it again, <kbd>esc</kbd>, or any other micwm key to hide it; it also hides after 10 seconds. The built-in keys bind it to <kbd>Option</kbd> + <kbd>Shift</kbd> + <kbd>?</kbd>.</dd>

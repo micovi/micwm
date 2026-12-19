@@ -4,7 +4,8 @@
 use std::fmt::Write;
 
 use micwm_ipc::{
-    Event, EventKind, Frame, Layout, Listing, StatusView, WindowState, WindowView, WorkspaceView,
+    Event, EventKind, Frame, Layout, Listing, MonitorView, StatusView, WindowState, WindowView,
+    WorkspaceView,
 };
 
 use super::args::{Detail, Scope};
@@ -114,7 +115,7 @@ pub fn windows(listing: &Listing) -> String {
 #[must_use]
 pub fn workspaces(listing: &Listing) -> String {
     let mut rows = vec![row(&[
-        "ID", "NAME", "LAYOUT", "TILED", "FLOATING", "VISIBLE",
+        "ID", "NAME", "LAYOUT", "TILED", "FLOATING", "VISIBLE", "MONITOR",
     ])];
     for workspace in &listing.workspaces {
         rows.push(vec![
@@ -124,18 +125,44 @@ pub fn workspaces(listing: &Listing) -> String {
             workspace.tiled.len().to_string(),
             workspace.floating.len().to_string(),
             yes_no(workspace.visible).to_owned(),
+            workspace.monitor.clone(),
         ]);
     }
     table(&rows)
 }
 
-/// What `ls` prints for a scope.
+/// The monitors as a table: what each one shows, which one has the focus, and the
+/// area layouts fill.
+#[must_use]
+pub fn monitors(views: &[MonitorView]) -> String {
+    let mut rows = vec![row(&["NAME", "WORKSPACE", "FOCUSED", "AREA", "ID"])];
+    for monitor in views {
+        rows.push(vec![
+            monitor.name.clone(),
+            monitor.workspace.clone(),
+            yes_no(monitor.focused).to_owned(),
+            frame(monitor.usable),
+            monitor.id.clone(),
+        ]);
+    }
+    table(&rows)
+}
+
+/// What `ls` prints for a scope. With more than one monitor the whole listing ends
+/// with the monitors.
 #[must_use]
 pub fn listing(listing: &Listing, scope: Scope) -> String {
     match scope {
         Scope::Windows => windows(listing),
         Scope::Workspaces => workspaces(listing),
-        Scope::All => format!("{}\n{}", windows(listing), workspaces(listing)),
+        Scope::All => {
+            let mut text = format!("{}\n{}", windows(listing), workspaces(listing));
+            if listing.monitors.len() > 1 {
+                text.push('\n');
+                text.push_str(&monitors(&listing.monitors));
+            }
+            text
+        }
     }
 }
 
@@ -170,6 +197,7 @@ pub fn workspace(view: &WorkspaceView) -> String {
         ("name", view.name.clone()),
         ("layout", layout_name(view.layout).to_owned()),
         ("visible", yes_no(view.visible).to_owned()),
+        ("monitor", view.monitor.clone()),
         ("focused", optional_window(view.focused)),
         ("tiled", window_list(&view.tiled)),
         ("floating", window_list(&view.floating)),
@@ -268,8 +296,11 @@ pub fn event(event: &Event) -> String {
             "layout_changed",
             vec![workspace_id(*workspace), layout_name(*layout).to_owned()],
         ),
+        EventKind::MonitorsChanged => ("monitors_changed", Vec::new()),
     };
-    format!("{}  {name}  {}\n", event.revision, details.join("  "))
+    let mut parts = vec![event.revision.to_string(), name.to_owned()];
+    parts.extend(details);
+    format!("{}\n", parts.join("  "))
 }
 
 #[cfg(test)]
@@ -300,6 +331,7 @@ mod tests {
             name: "web".to_owned(),
             layout: Layout::Bsp,
             visible: true,
+            monitor: "Built-in".to_owned(),
             focused: Some(12),
             tiled: vec![7, 12],
             floating: vec![],
@@ -315,6 +347,64 @@ mod tests {
         Listing {
             windows: vec![sample_window(7, false), sample_window(12, true), orphan],
             workspaces: vec![sample_workspace()],
+            monitors: vec![sample_monitor()],
+        }
+    }
+
+    fn sample_monitor() -> MonitorView {
+        MonitorView {
+            id: "A".to_owned(),
+            name: "Built-in".to_owned(),
+            usable: Frame {
+                x: 0,
+                y: 25,
+                w: 1440,
+                h: 875,
+            },
+            workspace: "1".to_owned(),
+            focused: true,
+        }
+    }
+
+    #[test]
+    fn monitors_are_listed_with_their_workspace() {
+        let text = monitors(&[sample_monitor()]);
+        assert!(text.contains("Built-in"));
+        assert!(text.contains("1440x875+0+25"));
+        assert!(text.contains("yes"));
+    }
+
+    #[test]
+    fn the_whole_listing_ends_with_the_monitors_when_there_are_several() {
+        let mut listing_of_two = sample_listing();
+        listing_of_two.monitors.push(MonitorView {
+            id: "B".to_owned(),
+            name: "Studio Display".to_owned(),
+            usable: Frame {
+                x: 1440,
+                y: -540,
+                w: 2560,
+                h: 1415,
+            },
+            workspace: "web".to_owned(),
+            focused: false,
+        });
+        let expected = "\
+NAME            WORKSPACE  FOCUSED  AREA                 ID
+Built-in        1          yes      1440x875+0+25        A
+Studio Display  web        no       2560x1415+1440+-540  B
+";
+        assert_eq!(monitors(&listing_of_two.monitors), expected);
+        assert_eq!(
+            listing(&listing_of_two, Scope::All),
+            format!(
+                "{}\n{}\n{expected}",
+                windows(&listing_of_two),
+                workspaces(&listing_of_two)
+            )
+        );
+        for scope in [Scope::Windows, Scope::Workspaces] {
+            assert!(!listing(&listing_of_two, scope).contains("AREA"));
         }
     }
 
@@ -348,8 +438,8 @@ window:30  workspace:9  minimized     org.mozilla.firefox  zsh 30
     #[test]
     fn workspaces_table_and_the_combined_listing() {
         let expected = "\
-ID           NAME  LAYOUT  TILED  FLOATING  VISIBLE
-workspace:1  web   bsp     2      0         yes
+ID           NAME  LAYOUT  TILED  FLOATING  VISIBLE  MONITOR
+workspace:1  web   bsp     2      0         yes      Built-in
 ";
         assert_eq!(workspaces(&sample_listing()), expected);
         assert_eq!(listing(&sample_listing(), Scope::Workspaces), expected);
@@ -390,6 +480,7 @@ id        workspace:1
 name      web
 layout    niri
 visible   yes
+monitor   Built-in
 focused   window:12
 tiled     window:7 window:12
 floating  -
@@ -512,6 +603,7 @@ recent Accessibility failures, the latest last:
                 workspace: 2,
                 layout: Layout::Bsp,
             },
+            EventKind::MonitorsChanged,
         ];
         let mut text = String::new();
         for kind in kinds {
@@ -526,6 +618,7 @@ recent Accessibility failures, the latest last:
 9  workspace_changed  workspace:2  web
 9  mode_changed  resize
 9  layout_changed  workspace:2  bsp
+9  monitors_changed
 "
         );
         let names = [

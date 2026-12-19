@@ -5,8 +5,8 @@ use std::io::{BufReader, Cursor};
 
 use crate::{
     CodecError, ErrorKind, ErrorReply, Event, EventKind, Frame, Layout, Listing, MAX_MESSAGE_BYTES,
-    Reply, Request, Response, StatusView, WindowState, WindowView, WorkspaceView, decode, encode,
-    read_message, write_message,
+    MonitorView, Reply, Request, Response, StatusView, WindowState, WindowView, WorkspaceView,
+    decode, encode, read_message, write_message,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -55,10 +55,57 @@ fn workspace() -> WorkspaceView {
         name: "web".to_owned(),
         layout: Layout::Bsp,
         visible: false,
+        monitor: "Studio Display".to_owned(),
         focused: Some(42),
         tiled: vec![42, 43],
         floating: vec![50],
         zoomed: None,
+    }
+}
+
+fn monitor() -> MonitorView {
+    MonitorView {
+        id: "37D8832A-2D66-02CA-B9F7-8F30A301B230".to_owned(),
+        name: "Studio Display".to_owned(),
+        usable: Frame {
+            x: 0,
+            y: 25,
+            w: 2560,
+            h: 1415,
+        },
+        workspace: "1".to_owned(),
+        focused: true,
+    }
+}
+
+#[test]
+fn a_monitor_view_round_trips() {
+    let view = monitor();
+    let text = serde_json::to_string(&view).unwrap();
+    assert_eq!(serde_json::from_str::<MonitorView>(&text).unwrap(), view);
+    assert_eq!(
+        text,
+        concat!(
+            r#"{"id":"37D8832A-2D66-02CA-B9F7-8F30A301B230","name":"Studio Display","#,
+            r#""usable":{"x":0,"y":25,"w":2560,"h":1415},"workspace":"1","focused":true}"#
+        )
+    );
+}
+
+#[test]
+fn a_listing_without_monitors_and_a_workspace_without_a_monitor_are_rejected() {
+    for line in [
+        r#"{"windows":[],"workspaces":[]}"#,
+        concat!(
+            r#"{"windows":[],"monitors":[],"workspaces":[{"id":2,"name":"web","layout":"bsp","#,
+            r#""visible":false,"focused":null,"tiled":[],"floating":[],"zoomed":null}]}"#
+        ),
+    ] {
+        assert_eq!(
+            kind(&decode::<Listing>(line).unwrap_err()),
+            "json",
+            "{line}"
+        );
     }
 }
 
@@ -123,6 +170,7 @@ fn every_reply_round_trips() {
     let listing = Listing {
         windows: vec![window(WindowState::Tiled)],
         workspaces: vec![workspace()],
+        monitors: vec![monitor()],
     };
     let replies = [
         Reply::Done,
@@ -130,6 +178,7 @@ fn every_reply_round_trips() {
         Reply::Listing(Listing {
             windows: vec![],
             workspaces: vec![],
+            monitors: vec![],
         }),
         Reply::Window(window(WindowState::Floating)),
         Reply::Workspace(workspace()),
@@ -226,6 +275,7 @@ fn every_event_round_trips() {
             workspace: 2,
             layout: Layout::Niri,
         },
+        EventKind::MonitorsChanged,
     ];
     let mut lines = Vec::new();
     for (revision, kind) in (1..).zip(kinds) {
@@ -240,6 +290,7 @@ fn every_event_round_trips() {
             r#"{"revision":4,"event":"workspace_changed","workspace":2,"name":"web"}"#,
             r#"{"revision":5,"event":"mode_changed","mode":"resize"}"#,
             r#"{"revision":6,"event":"layout_changed","workspace":2,"layout":"niri"}"#,
+            r#"{"revision":7,"event":"monitors_changed"}"#,
         ]
     );
 }
@@ -265,8 +316,8 @@ fn response_wire_format_is_stable() {
         line,
         concat!(
             r#"{"revision":7,"result":{"ok":{"type":"workspace","id":2,"name":"web","#,
-            r#""layout":"bsp","visible":false,"focused":42,"tiled":[42,43],"floating":[50],"#,
-            r#""zoomed":null}}}"#
+            r#""layout":"bsp","visible":false,"monitor":"Studio Display","focused":42,"#,
+            r#""tiled":[42,43],"floating":[50],"zoomed":null}}}"#
         )
     );
 }
