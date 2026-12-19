@@ -187,6 +187,7 @@ pub mod geometry;
 pub mod ids;
 pub mod key;
 pub mod layout;
+pub mod monitor;
 pub mod platform;
 pub mod snapshot;
 pub mod target;
@@ -205,6 +206,7 @@ pub use crate::geometry::{Direction, Orientation, Ratio, RatioOutOfRange, Rect, 
 pub use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 pub use crate::key::{Key, KeyChord, Modifier, Modifiers};
 pub use crate::layout::{BspEngine, LayoutCommand, LayoutEngine, LayoutKind, LayoutTree};
+pub use crate::monitor::{MonitorId, MonitorInfo};
 pub use crate::platform::{Platform, PlatformError};
 pub use crate::snapshot::{
     SNAPSHOT_VERSION, Snapshot, SnapshotError, WindowSnapshot, WorkspaceSnapshot,
