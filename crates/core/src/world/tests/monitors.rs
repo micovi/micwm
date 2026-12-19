@@ -171,6 +171,74 @@ fn a_monitor_change_never_leaves_the_previous_workspace_as_the_current_one() {
     assert_eq!(world.focused_window(), Some(id(2)));
 }
 
+/// [`two`] with window 3 on B, after A, the primary monitor, went.
+fn without_the_primary_monitor() -> (World, Vec<Effect>) {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    let effects = world
+        .apply(monitors_changed(vec![mon("b", B, true)]))
+        .unwrap();
+    (world, effects)
+}
+
+#[test]
+fn when_the_primary_monitor_goes_its_workspaces_wait_on_the_new_one() {
+    let (world, effects) = without_the_primary_monitor();
+    // Workspace 1 is laid out for B, 800 wide, and parked in its bottom-right corner.
+    let parked = Rect::new(1799, 599, 400, 600);
+    assert_eq!(set_frames(&effects), vec![(1, parked), (2, parked)]);
+    assert_eq!(shown_on(&world, "b"), "2");
+    assert_eq!(
+        world.workspace_by_id(WorkspaceId(1)).unwrap().monitor.0,
+        "b"
+    );
+    assert_eq!(focus_effect(&effects), Some(3));
+}
+
+#[test]
+fn when_the_primary_monitor_returns_its_workspaces_go_home() {
+    let (mut world, _) = without_the_primary_monitor();
+    // The focus stays with workspace 2 on B.
+    let effects = world.apply(monitors_changed(vec![a(), b()])).unwrap();
+    assert_eq!(set_frames(&effects), vec![(1, LEFT), (2, RIGHT)]);
+    assert_eq!(shown_on(&world, "a"), "1");
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(focus_effect(&effects), None);
+}
+
+#[test]
+fn a_new_resolution_lays_out_and_parks_again_on_every_monitor() {
+    let mut world = two();
+    world
+        .apply(appear_at(3, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    world
+        .apply(appear_at(4, Rect::new(1100, 100, 400, 300)))
+        .unwrap();
+    // Windows 1 and 2 are hidden on A, which parks bottom-left.
+    run(&mut world, "workspace 9");
+    // A grows, which moves B to the right, and B loses height.
+    let larger = mon("a", Rect::new(0, 0, 1200, 800), true);
+    let lower = mon("b", Rect::new(1200, 0, 800, 500), false);
+    let effects = world.apply(monitors_changed(vec![larger, lower])).unwrap();
+    // B no longer reaches down to A's bottom-right corner, so A parks there now.
+    let parked = Rect::new(1199, 799, 600, 800);
+    assert_eq!(
+        set_frames(&effects),
+        vec![
+            (3, Rect::new(1200, 0, 400, 500)),
+            (4, Rect::new(1600, 0, 400, 500)),
+            (1, parked),
+            (2, parked),
+        ]
+    );
+    assert_eq!(shown_on(&world, "a"), "9");
+    assert_eq!(shown_on(&world, "b"), "2");
+    assert_eq!(world.focused_monitor().info.id.0, "a");
+}
+
 #[test]
 fn a_guest_workspace_hidden_by_a_new_primary_monitor_hands_the_focus_on() {
     let mut world = focused_on_b();

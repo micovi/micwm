@@ -106,6 +106,22 @@ fn check_monitors(world: &World) -> Result<(), String> {
     Ok(())
 }
 
+/// A floating window that is not on the display it was put on lies inside the usable
+/// area of the monitor that hosts its workspace.
+fn check_floating(world: &World, window: &Window) -> Result<(), String> {
+    let host = world
+        .host_info(window.workspace)
+        .ok_or("a workspace without a host")?;
+    let frame = world.floating_frame(window);
+    if host.frame != window.floating.display && !host.usable.contains(frame) {
+        return Err(format!(
+            "{} floats at {frame}, outside {}",
+            window.info.id, host.usable
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn check(world: &World) -> Result<(), String> {
     check_monitors(world)?;
     let mut arranged = 0;
@@ -142,6 +158,7 @@ pub(super) fn check(world: &World) -> Result<(), String> {
         if !world.workspaces.contains_key(&window.workspace) {
             return Err(format!("{} is on an unknown workspace", window.info.id));
         }
+        check_floating(world, window)?;
         if window.state().is_arranged() {
             expected += 1;
         }
@@ -155,7 +172,7 @@ pub(super) fn check(world: &World) -> Result<(), String> {
 }
 
 fn rect() -> impl Strategy<Value = Rect> {
-    (-200i32..2000, -200i32..2000, 0i32..1500, 0i32..1500)
+    (-200i32..4000, -200i32..2400, 0i32..1500, 0i32..1500)
         .prop_map(|(x, y, w, h)| Rect::new(x, y, w, h))
 }
 
@@ -237,26 +254,52 @@ fn config_input() -> impl Strategy<Value = Config> {
     })
 }
 
-/// Up to three monitors side by side, one of them primary. An empty list is generated
-/// on purpose.
+/// The cells of a grid of two columns and two rows.
+const CELLS: [(usize, usize); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
+
+/// Up to three monitors, each filling a cell of a grid whose columns and rows have
+/// any width and height: side by side, stacked, or around a corner, so that every
+/// direction leads somewhere in some arrangement. One of them is primary, each has a
+/// menu bar, and some a Dock at the bottom or on a side. Now and then a monitor is
+/// listed twice. An empty list is generated on purpose.
 fn monitor_list() -> impl Strategy<Value = Vec<MonitorInfo>> {
     let ids = prop::sample::subsequence(vec!["a", "b", "c"], 0..=3);
-    (ids, 0usize..3, 600i32..2000, 400i32..1200).prop_map(|(ids, primary, w, h)| {
-        let count = ids.len().max(1);
-        ids.into_iter()
-            .enumerate()
-            .map(|(index, id)| {
-                let frame = Rect::new(i32::try_from(index).unwrap() * w, 0, w, h);
-                MonitorInfo {
+    let cells = Just(CELLS.to_vec()).prop_shuffle();
+    let lengths = (600i32..2000, 600i32..2000, 400i32..1200, 400i32..1200);
+    let docks = prop::collection::vec(
+        prop::sample::select(vec![(0, 0, 0), (60, 0, 0), (0, 70, 0), (0, 0, 60)]),
+        3,
+    );
+    (ids, cells, lengths, docks, 0usize..3, 0usize..6).prop_map(
+        |(ids, cells, (w0, w1, h0, h1), docks, primary, twice)| {
+            let count = ids.len().max(1);
+            let mut list = Vec::new();
+            for (index, id) in ids.into_iter().enumerate() {
+                let (col, row) = cells[index];
+                let frame = Rect::new([0, w0][col], [0, h0][row], [w0, w1][col], [h0, h1][row]);
+                let (left, bottom, right) = docks[index];
+                list.push(MonitorInfo {
                     id: MonitorId(id.to_owned()),
                     name: id.to_owned(),
                     frame,
-                    usable: Rect::new(frame.x, 25, w, h - 25),
+                    usable: Rect::new(
+                        frame.x + left,
+                        frame.y + 25,
+                        frame.w - left - right,
+                        frame.h - 25 - bottom,
+                    ),
                     primary: index == primary % count,
-                }
-            })
-            .collect()
-    })
+                });
+            }
+            if let Some(again) = list.get(twice).cloned() {
+                list.push(MonitorInfo {
+                    frame: Rect::new(5000, 0, 640, 480),
+                    ..again
+                });
+            }
+            list
+        },
+    )
 }
 
 pub(super) fn input() -> impl Strategy<Value = Input> {
@@ -328,7 +371,24 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
 /// Applies one input and checks everything that must hold afterwards.
 fn step(world: &mut World, input: Input) -> Result<(), String> {
     let before = snapshot(world);
-    match world.apply(input) {
+    let report = match &input {
+        Input::FrameObserved { .. } => true,
+        Input::WindowAppeared(_)
+        | Input::WindowGone(_)
+        | Input::WindowFocused(_)
+        | Input::NativeStateChanged { .. }
+        | Input::PointerReleased
+        | Input::MonitorsChanged(_)
+        | Input::Sweep(_)
+        | Input::LockChanged(_)
+        | Input::Command(_)
+        | Input::ConfigLoaded(_) => false,
+    };
+    let result = world.apply(input);
+    if report && before.2 != world.workspaces() {
+        return Err("a frame report alone changed a workspace".to_owned());
+    }
+    match result {
         Ok(effects) => check_effects(world, &before, &effects)?,
         Err(error) => {
             if before != snapshot(world) {
