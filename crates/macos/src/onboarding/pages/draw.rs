@@ -57,23 +57,40 @@ pub fn title_runs(title: &str) -> Vec<(&str, bool)> {
         .collect()
 }
 
+/// The font of a title's run.
+const fn title_font(em: bool) -> Font {
+    if em { style::TITLE_EM } else { style::TITLE }
+}
+
+/// Draws a title's runs from `left` at `top`, sharing one baseline.
+fn draw_runs(p: &Painter, top: f64, left: f64, runs: &[(&str, bool)]) {
+    let base = line_height(style::TITLE);
+    let mut x = left;
+    for (run, em) in runs {
+        let (ink, role) = (
+            title_font(*em),
+            if *em { Role::Accent } else { Role::Label },
+        );
+        // Text draws from its line's top; drop the shorter line onto the same baseline.
+        let y = top + (base - line_height(ink)) * if *em { 0.75 } else { 0.0 };
+        x += p.text(run, (x, y), (ink, role), Align::Left);
+    }
+}
+
 /// The title centered on `center` at `top`: plain runs in the title font, emphasized
 /// runs in the serif italic and the accent color, sharing one baseline.
 pub fn title(p: &Painter, top: f64, center: f64, title: &str) {
     let runs = title_runs(title);
-    let font = |em: bool| if em { style::TITLE_EM } else { style::TITLE };
     let total: f64 = runs
         .iter()
-        .map(|(run, em)| text_size(run, font(*em)).0)
+        .map(|(run, em)| text_size(run, title_font(*em)).0)
         .sum();
-    let base = line_height(style::TITLE);
-    let mut x = center - total / 2.0;
-    for (run, em) in runs {
-        let (ink, role) = (font(em), if em { Role::Accent } else { Role::Label });
-        // Text draws from its line's top; drop the shorter line onto the same baseline.
-        let y = top + (base - line_height(ink)) * if em { 0.75 } else { 0.0 };
-        x += p.text(run, (x, y), (ink, role), Align::Left);
-    }
+    draw_runs(p, top, center - total / 2.0, &runs);
+}
+
+/// The title as [`title`] draws it, starting at `left`.
+pub fn title_left(p: &Painter, top: f64, left: f64, title: &str) {
+    draw_runs(p, top, left, &title_runs(title));
 }
 
 /// The title centered at `top` and the body wrapped under it at `wrap` points.
@@ -95,13 +112,13 @@ pub fn scene(p: &Painter, which: Scene, height: f64) {
     p.fill(rect(0.0, height - 2.0, style::WIDTH, 2.0), 0.0, Role::Label);
 }
 
-/// Text on a scene, centered, with the landing page's soft dark shadow under it.
-pub fn scene_text(p: &Painter, text: &str, at: (f64, f64), font: Font) {
+/// Text on a scene, with the landing page's soft dark shadow under it.
+pub fn scene_text(p: &Painter, text: &str, at: (f64, f64), font: Font, align: Align) {
     let (x, y) = at;
     p.set_alpha(0.35);
-    p.text(text, (x, y + 2.0), (font, Role::Night), Align::Center);
+    p.text(text, (x, y + 2.0), (font, Role::Night), align);
     p.set_alpha(1.0);
-    p.text(text, (x, y), (font, Role::White), Align::Center);
+    p.text(text, (x, y), (font, Role::White), align);
 }
 
 /// A card's surface and border.

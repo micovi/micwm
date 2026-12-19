@@ -208,7 +208,6 @@ impl Canvas {
 
     /// Makes the canvas report pointer events. A canvas with a pointer handler does
     /// not move the window when dragged, and takes precedence over `on_click`.
-    #[expect(dead_code, reason = "used by the settings window, added next")]
     pub fn on_pointer(&self, pointer: impl Fn(Pointer) + 'static) {
         *self.ivars().pointer.borrow_mut() = Some(Rc::new(pointer));
     }

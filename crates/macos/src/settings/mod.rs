@@ -1,14 +1,50 @@
 //! The settings window: what it shows, what it reports, and how it is opened.
 
 pub mod board;
+mod controls;
 pub mod drag;
 pub mod layout;
+mod pages;
+mod sidebar;
+mod state;
+mod window;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use micwm_core::{BorderStyle, LayoutKind, UpdateCheck};
 
+use crate::error::Error;
 pub use crate::onboarding::{KeyRow, Telemetry};
+
+/// The pages of the window, in sidebar order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// Gaps, layout, the focus border, login and telemetry.
+    General,
+    /// Which app opens on which workspace.
+    Workspaces,
+    /// The key list.
+    Keys,
+    /// The version and the release check.
+    Updates,
+}
+
+impl Page {
+    /// Every page, in sidebar order.
+    pub const ALL: [Self; 4] = [Self::General, Self::Workspaces, Self::Keys, Self::Updates];
+
+    /// The page's name in the sidebar.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Workspaces => "Workspaces",
+            Self::Keys => "Keys",
+            Self::Updates => "Updates",
+        }
+    }
+}
 
 /// The settings in effect and the app assignments of `settings.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,4 +155,28 @@ pub struct Actions {
     pub open_config: Box<dyn Fn()>,
     /// Starts a release check.
     pub check_updates: Box<dyn Fn()>,
+}
+
+/// Opens the window on the General page, or brings the open one to the front. Returns
+/// at once; the window lives while the app's run loop runs.
+///
+/// # Errors
+///
+/// [`Error::NotMainThread`] off the main thread.
+pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
+    window::show(content, actions)
+}
+
+/// Renders every page in light and dark to `<dir>/<page>-<light|dark>.png` without
+/// showing the window, plus `workspaces-dragging-*.png` (an icon lifted over card 3),
+/// `workspaces-off-*.png` (assignments disabled), `general-locked-*.png` (all four
+/// settings locked), `general-error-*.png` (a file error with the reset button) and
+/// `controls-*.png` (the controls on, off and locked).
+///
+/// # Errors
+///
+/// When not on the main thread, a page cannot be rendered, or a file cannot be written.
+#[doc(hidden)]
+pub fn snapshot(content: Content, dir: &Path) -> std::io::Result<()> {
+    window::snapshot(content, dir)
 }

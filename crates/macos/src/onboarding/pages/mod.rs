@@ -1,7 +1,7 @@
 //! One builder per step. A page is a canvas that draws its illustration and texts, with
 //! its buttons as subviews. Pages are laid out with fixed frames from `style`.
 
-mod button;
+pub(crate) mod button;
 mod config;
 pub(crate) mod draw;
 mod footer;

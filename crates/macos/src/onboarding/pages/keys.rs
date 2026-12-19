@@ -59,7 +59,13 @@ pub fn page(mtm: MainThreadMarker, rows: &[KeyRow], note: &str) -> Retained<Canv
     page.on_draw(move |p| {
         scene(p, Scene::LakeStrip, style::KEYS_SCENE);
         let title_at = (style::WIDTH / 2.0, style::KEYS_TITLE_TOP);
-        scene_text(p, "Your keys", title_at, style::TITLE_ON_SCENE);
+        scene_text(
+            p,
+            "Your keys",
+            title_at,
+            style::TITLE_ON_SCENE,
+            Align::Center,
+        );
         card(p, frame);
         let note_at = (style::INSET, frame.y + frame.h + style::NOTE_GAP);
         p.text(

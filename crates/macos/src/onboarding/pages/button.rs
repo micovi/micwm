@@ -120,7 +120,7 @@ fn has_arrow(label: &str) -> bool {
 
 /// The face and the ledge under it: a raised button sits on a ledge and sinks onto it
 /// while pressed.
-fn raised(p: &Painter, ledge: f64) -> (Box2, Option<Box2>) {
+pub fn raised(p: &Painter, ledge: f64) -> (Box2, Option<Box2>) {
     let face_h = p.height() - ledge;
     if p.pressed() {
         (rect(0.0, ledge, p.width(), face_h), None)
