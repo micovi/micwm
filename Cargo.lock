@@ -365,6 +365,9 @@ version = "0.1.7"
 dependencies = [
  "micwm-core",
  "mlua",
+ "proptest",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 

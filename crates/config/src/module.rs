@@ -134,7 +134,7 @@ fn ranged(
 }
 
 /// `"accent"` or `"#rrggbb"` in either case.
-fn border_color(text: &str) -> Option<BorderColor> {
+pub(crate) fn border_color(text: &str) -> Option<BorderColor> {
     if text == "accent" {
         return Some(BorderColor::Accent);
     }

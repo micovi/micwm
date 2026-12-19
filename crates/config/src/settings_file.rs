@@ -1,0 +1,345 @@
+//! `settings.json`: settings as data, written by the settings window.
+//!
+//! The file is the base `init.lua` is evaluated over. See [`crate::load_pair`].
+
+use std::collections::BTreeMap;
+use std::io;
+
+use micwm_core::target::is_name;
+use micwm_core::{BorderColor, BorderStyle, Config, LayoutKind, Rule, UpdateCheck};
+use serde::{Deserialize, Serialize};
+
+use crate::module::border_color;
+
+/// The only `version` this crate reads and writes.
+pub const SETTINGS_VERSION: u32 = 1;
+
+/// The file's name, next to `init.lua`.
+pub const SETTINGS_FILE_NAME: &str = "settings.json";
+
+const WORKSPACE_NAME: &str =
+    "a workspace name (one word without `:`, not `focused`, no leading `#`)";
+
+/// The settings of one `settings.json`. A `None` means the key is absent and the
+/// built-in default applies; `border: None` also means no border.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SettingsFile {
+    /// Points around the screen edge and between tiled windows.
+    pub gaps: Option<u32>,
+    /// The layout of new workspaces.
+    pub default_layout: Option<LayoutKind>,
+    /// The background release-check policy.
+    pub update_check: Option<UpdateCheck>,
+    /// The ring around the focused window.
+    pub border: Option<BorderStyle>,
+    /// Apps assigned to workspaces.
+    pub app_workspaces: AppWorkspaces,
+}
+
+/// Apps assigned to workspaces, and whether the assignments apply.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AppWorkspaces {
+    /// Whether the assignments become rules.
+    pub enabled: bool,
+    /// The workspace name of each app, by lower-cased bundle ID.
+    pub apps: BTreeMap<String, String>,
+}
+
+/// Why a `settings.json` could not be read or written, and which file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{path}: {kind}")]
+pub struct SettingsError {
+    /// The file.
+    pub path: String,
+    /// What went wrong.
+    pub kind: SettingsErrorKind,
+}
+
+impl SettingsError {
+    /// Whether the file does not exist.
+    #[must_use]
+    pub fn is_not_found(&self) -> bool {
+        if let SettingsErrorKind::Read { kind, .. } = &self.kind {
+            *kind == io::ErrorKind::NotFound
+        } else {
+            false
+        }
+    }
+}
+
+/// What went wrong with a `settings.json`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsErrorKind {
+    /// The file could not be read.
+    #[error("cannot read the file: {message}")]
+    Read {
+        /// The kind of I/O error.
+        kind: io::ErrorKind,
+        /// The message of the I/O error.
+        message: String,
+    },
+    /// The file could not be written.
+    #[error("cannot write the file: {message}")]
+    Write {
+        /// The message of the I/O error.
+        message: String,
+    },
+    /// The text is not JSON of the expected shape: a syntax error, an unknown key, a
+    /// missing `version`, or a value of the wrong type.
+    #[error("{0}")]
+    Json(String),
+    /// The file has a `version` this crate does not read.
+    #[error("version {0} is not supported; this micwm reads version {SETTINGS_VERSION}")]
+    Version(u32),
+    /// A value has the right type and is not acceptable.
+    #[error("{what} is `{value}`, expected {expected}")]
+    Invalid {
+        /// The key, in words.
+        what: String,
+        /// The value as text.
+        value: String,
+        /// What is accepted, in words.
+        expected: &'static str,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gaps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_layout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_check: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    border: Option<RawBorder>,
+    #[serde(default, skip_serializing_if = "RawApps::is_default")]
+    app_workspaces: RawApps,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBorder {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    radius: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApps {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    apps: BTreeMap<String, String>,
+}
+
+impl RawApps {
+    fn is_default(&self) -> bool {
+        !self.enabled && self.apps.is_empty()
+    }
+}
+
+fn invalid(what: &str, value: &str, expected: &'static str) -> SettingsErrorKind {
+    SettingsErrorKind::Invalid {
+        what: what.to_owned(),
+        value: value.to_owned(),
+        expected,
+    }
+}
+
+fn update_check(text: &str) -> Result<UpdateCheck, SettingsErrorKind> {
+    match text {
+        "daily" => Ok(UpdateCheck::Daily),
+        "manual" => Ok(UpdateCheck::Manual),
+        other => Err(invalid("`update_check`", other, "\"daily\" or \"manual\"")),
+    }
+}
+
+const fn update_check_name(check: UpdateCheck) -> &'static str {
+    match check {
+        UpdateCheck::Daily => "daily",
+        UpdateCheck::Manual => "manual",
+    }
+}
+
+fn ranged(
+    value: Option<u32>,
+    default: u32,
+    range: &std::ops::RangeInclusive<u32>,
+    names: (&str, &'static str),
+) -> Result<u32, SettingsErrorKind> {
+    let value = value.unwrap_or(default);
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(invalid(names.0, &value.to_string(), names.1))
+    }
+}
+
+fn border(raw: RawBorder) -> Result<BorderStyle, SettingsErrorKind> {
+    let default = BorderStyle::default();
+    let color = match raw.color {
+        Some(text) => border_color(&text)
+            .ok_or_else(|| invalid("`border.color`", &text, "\"accent\" or \"#rrggbb\""))?,
+        None => default.color,
+    };
+    Ok(BorderStyle {
+        width: ranged(
+            raw.width,
+            default.width,
+            &BorderStyle::WIDTHS,
+            ("`border.width`", "1 to 20"),
+        )?,
+        radius: ranged(
+            raw.radius,
+            default.radius,
+            &BorderStyle::RADII,
+            ("`border.radius`", "0 to 40"),
+        )?,
+        color,
+    })
+}
+
+fn color_text(color: BorderColor) -> String {
+    match color {
+        BorderColor::Accent => "accent".to_owned(),
+        BorderColor::Rgb { red, green, blue } => format!("#{red:02x}{green:02x}{blue:02x}"),
+    }
+}
+
+fn apps(raw: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, SettingsErrorKind> {
+    let mut apps = BTreeMap::new();
+    for (app, workspace) in raw {
+        if app.is_empty() {
+            return Err(invalid(
+                "a key of `app_workspaces.apps`",
+                &app,
+                "a bundle ID",
+            ));
+        }
+        if !is_name(&workspace) {
+            let what = format!("the workspace of `{app}`");
+            return Err(invalid(&what, &workspace, WORKSPACE_NAME));
+        }
+        let app = app.to_ascii_lowercase();
+        if apps.insert(app.clone(), workspace).is_some() {
+            let message = format!("`{app}` is listed twice in `app_workspaces.apps`");
+            return Err(SettingsErrorKind::Json(message));
+        }
+    }
+    Ok(apps)
+}
+
+impl SettingsFile {
+    /// Reads the text of a `settings.json`.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsErrorKind::Json`] for text that is not JSON, an unknown key, a missing
+    /// `version`, a value of the wrong type, and an app listed twice;
+    /// [`SettingsErrorKind::Version`] for another version;
+    /// [`SettingsErrorKind::Invalid`] for a value out of range.
+    pub fn from_json(text: &str) -> Result<Self, SettingsErrorKind> {
+        let raw: Raw = serde_json::from_str(text)
+            .map_err(|error| SettingsErrorKind::Json(error.to_string()))?;
+        if raw.version != SETTINGS_VERSION {
+            return Err(SettingsErrorKind::Version(raw.version));
+        }
+        let default_layout = match raw.default_layout {
+            Some(text) => Some(
+                text.parse::<LayoutKind>()
+                    .map_err(|_| invalid("`default_layout`", &text, "\"bsp\" or \"niri\""))?,
+            ),
+            None => None,
+        };
+        let update_check = match raw.update_check {
+            Some(text) => Some(update_check(&text)?),
+            None => None,
+        };
+        let border = match raw.border {
+            Some(raw) => Some(border(raw)?),
+            None => None,
+        };
+        Ok(Self {
+            gaps: raw.gaps,
+            default_layout,
+            update_check,
+            border,
+            app_workspaces: AppWorkspaces {
+                enabled: raw.app_workspaces.enabled,
+                apps: apps(raw.app_workspaces.apps)?,
+            },
+        })
+    }
+
+    /// The text of the file: indented JSON that ends with a newline.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsErrorKind::Json`] when serialization fails.
+    pub fn to_json(&self) -> Result<String, SettingsErrorKind> {
+        let raw = Raw {
+            version: SETTINGS_VERSION,
+            gaps: self.gaps,
+            default_layout: self.default_layout.map(|kind| kind.to_string()),
+            update_check: self
+                .update_check
+                .map(|check| update_check_name(check).to_owned()),
+            border: self.border.map(|style| RawBorder {
+                width: Some(style.width),
+                radius: Some(style.radius),
+                color: Some(color_text(style.color)),
+            }),
+            app_workspaces: RawApps {
+                enabled: self.app_workspaces.enabled,
+                apps: self.app_workspaces.apps.clone(),
+            },
+        };
+        let mut text = serde_json::to_string_pretty(&raw)
+            .map_err(|error| SettingsErrorKind::Json(error.to_string()))?;
+        text.push('\n');
+        Ok(text)
+    }
+
+    /// The rules the assignments stand for: none unless they are enabled.
+    #[must_use]
+    pub fn rules(&self) -> Vec<Rule> {
+        let mut rules = Vec::new();
+        if self.app_workspaces.enabled {
+            for (app, workspace) in &self.app_workspaces.apps {
+                rules.push(Rule {
+                    app: app.clone(),
+                    float: None,
+                    workspace: Some(workspace.clone()),
+                });
+            }
+        }
+        rules
+    }
+
+    /// `config` with this file's settings in place of its own and this file's rules
+    /// before its own.
+    #[must_use]
+    pub fn over(&self, mut config: Config) -> Config {
+        if let Some(gaps) = self.gaps {
+            config.settings.gaps = gaps;
+        }
+        if let Some(layout) = self.default_layout {
+            config.settings.default_layout = layout;
+        }
+        if let Some(check) = self.update_check {
+            config.settings.update_check = check;
+        }
+        config.settings.border = self.border;
+        let mut rules = self.rules();
+        rules.append(&mut config.rules);
+        config.rules = rules;
+        config
+    }
+}

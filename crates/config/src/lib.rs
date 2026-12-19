@@ -51,6 +51,7 @@ mod convert;
 mod error;
 mod module;
 mod sandbox;
+mod settings_file;
 mod value;
 
 use std::env;
@@ -64,6 +65,10 @@ use mlua::chunk::ChunkMode;
 
 use crate::context::Context;
 pub use crate::error::{ConfigError, ErrorKind};
+pub use crate::settings_file::{
+    AppWorkspaces, SETTINGS_FILE_NAME, SETTINGS_VERSION, SettingsError, SettingsErrorKind,
+    SettingsFile,
+};
 
 /// The built-in config as Lua source. It doubles as the example `init.lua`.
 pub const DEFAULT_INIT_LUA: &str = include_str!("../default_init.lua");
