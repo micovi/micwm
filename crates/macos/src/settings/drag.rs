@@ -119,6 +119,23 @@ impl Drag {
         }
     }
 
+    /// The cards moved under the pointer, which stayed: a drag's target becomes what
+    /// `target_at` finds at the pointer.
+    #[must_use]
+    pub fn retargeted(self, target_at: impl FnOnce((f64, f64)) -> Option<String>) -> Self {
+        match self {
+            Self::Dragging {
+                app, from, pointer, ..
+            } => Self::Dragging {
+                app,
+                from,
+                pointer,
+                target: target_at(pointer),
+            },
+            Self::Idle | Self::Pressed { .. } | Self::Selected { .. } => self,
+        }
+    }
+
     /// The mouse went up.
     #[must_use]
     pub fn release(self) -> (Self, Outcome) {
@@ -260,6 +277,24 @@ mod tests {
             panic!("not dragging: {drag:?}");
         };
         assert_eq!((pointer, target), ((90.0, 40.0), None));
+    }
+
+    #[test]
+    fn only_a_drag_takes_a_new_target_at_its_pointer() {
+        let drag = dragging(Origin::Tray, Some("3")).retargeted(|pointer| {
+            assert_eq!(pointer, (30.0, 10.0));
+            Some("6".to_owned())
+        });
+        assert_eq!(drag.target(), Some("6"));
+        let none = |_| None;
+        assert_eq!(
+            dragging(Origin::Tray, Some("3")).retargeted(none).target(),
+            None
+        );
+        let selected = pressed(from("2")).release().0;
+        for held in [Drag::Idle, pressed(from("2")), selected] {
+            assert_eq!(held.clone().retargeted(|_| Some("6".to_owned())), held);
+        }
     }
 
     #[test]

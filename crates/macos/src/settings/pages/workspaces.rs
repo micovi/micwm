@@ -241,7 +241,12 @@ fn react(state: &State, event: Pointer) -> Reaction {
     match (event, mode_of(&snapshot)) {
         (Pointer::Scrolled(by), Mode::Live | Mode::Off | Mode::Frozen) => {
             let most = layout::max_scroll(board.columns.len());
-            state.scroll.set((scroll + by).clamp(0.0, most));
+            let scroll = (scroll + by).clamp(0.0, most);
+            state.scroll.set(scroll);
+            // The cards moved under a pointer that did not.
+            advance(state, |drag| {
+                drag.retargeted(|pointer| layout::target(pointer, &board, scroll))
+            });
         }
         (Pointer::Down(at), Mode::Live) => return down(state, &board, at),
         (Pointer::Dragged(at), Mode::Live) => {
@@ -651,6 +656,29 @@ mod tests {
         assert!((ten.scroll.get() - layout::max_scroll(10)).abs() < 1e-9);
         let _ = react(&ten, Pointer::Scrolled(-9000.0));
         assert!(ten.scroll.get().abs() < 1e-9);
+    }
+
+    #[test]
+    fn scrolling_during_a_drag_moves_the_drop_target_to_the_card_under_the_pointer() {
+        let mut start = snapshot(true, None);
+        let assignments = &mut start.values.assignments;
+        assignments.insert("a.browser".to_owned(), "web".to_owned());
+        let (state, log) = state(start);
+        // The first card of the third row: workspace 7, and after a row's scroll the
+        // tenth card, `web`.
+        let over = center(layout::card(6, 0.0));
+        let _ = react(&state, Pointer::Down(notes_seat()));
+        let _ = react(&state, Pointer::Dragged(over));
+        assert_eq!(state.drag.borrow().target(), Some("7"));
+        let row = layout::CARD_H + layout::GAP;
+        assert_eq!(react(&state, Pointer::Scrolled(row)), Reaction::Changed);
+        assert_eq!(state.drag.borrow().target(), Some("web"));
+        let _ = react(&state, Pointer::Up(over));
+        let sent = Change::Assign {
+            app: NOTES.to_owned(),
+            workspace: "web".to_owned(),
+        };
+        assert_eq!(*log.borrow(), vec![sent]);
     }
 
     #[test]
