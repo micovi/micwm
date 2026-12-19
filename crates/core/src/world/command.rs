@@ -297,12 +297,59 @@ impl World {
         Ok(())
     }
 
-    /// `move-app`: sends every window of an app to a workspace.
-    #[expect(
-        clippy::unused_self,
-        reason = "a stub until the next change fills it in"
-    )]
-    fn move_app(&mut self, _app: &str, _workspace: &str, _out: &mut Out) {}
+    /// The windows `move-app` has to move: those of the app that are tiled, floating or
+    /// minimized and not on the workspace with this name, each with its workspace.
+    fn app_windows_outside(&self, app: &str, name: &str) -> Vec<(WindowId, WorkspaceId, Arranged)> {
+        let mut target = None;
+        for workspace in self.workspaces.values() {
+            if workspace.name == name {
+                target = Some(workspace.id);
+            }
+        }
+        let mut moving = Vec::new();
+        for (id, window) in &self.windows {
+            if !window.info.app_id.eq_ignore_ascii_case(app) || Some(window.workspace) == target {
+                continue;
+            }
+            match window.state() {
+                WindowState::Tiled | WindowState::Floating => {
+                    moving.push((*id, window.workspace, Arranged::Yes));
+                }
+                WindowState::Minimized => moving.push((*id, window.workspace, Arranged::No)),
+                WindowState::Fullscreen | WindowState::Ignored => {}
+            }
+        }
+        moving
+    }
+
+    /// `move-app`: sends every tiled, floating and minimized window of an app to a
+    /// workspace. Ignored windows and windows in native fullscreen stay. Nothing
+    /// changes, and no workspace is created, when no window has to move.
+    fn move_app(&mut self, app: &str, name: &str, out: &mut Out) {
+        let moving = self.app_windows_outside(app, name);
+        if moving.is_empty() {
+            return;
+        }
+        let to = self.ensure_workspace(name, out);
+        let visible = self.monitor.visible;
+        self.assume_native_focus();
+        let mut refocus = false;
+        for (id, from, arranged) in moving {
+            if let Some(workspace) = self.workspaces.get_mut(&from) {
+                let had_focus = workspace.detach(id);
+                refocus |= had_focus && from == visible;
+            }
+            if let Some(window) = self.windows.get_mut(&id) {
+                window.workspace = to;
+            }
+            self.attach(id);
+            refocus |= to == visible && arranged == Arranged::Yes;
+        }
+        out.touch();
+        if refocus {
+            self.focus_moved(visible, Request::Ours, out);
+        }
+    }
 
     fn set_layout(&mut self, kind: LayoutKind, out: &mut Out) -> Result<(), Error> {
         let (screen, gaps) = (self.monitor.screen, self.gaps());
@@ -349,6 +396,13 @@ enum Follow {
 enum Step {
     Next,
     Prev,
+}
+
+/// Whether a window is in a workspace's lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arranged {
+    Yes,
+    No,
 }
 
 /// Where a window that starts to float goes: centered in `area`, 60% as wide and 70% as

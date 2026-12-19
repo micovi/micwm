@@ -139,6 +139,8 @@ fn command_text() -> impl Strategy<Value = String> {
     let name = prop::sample::select(vec!["1", "2", "web"]);
     let mode = prop::sample::select(vec!["default", "resize", "nope"]);
     prop_oneof![
+        2 => (0u32..3, name.clone())
+            .prop_map(|(app, name)| format!("move-app com.example.app{app} {name}")),
         3 => direction.clone().prop_map(|d| format!("focus {d}")),
         1 => Just("focus next".to_owned()),
         1 => Just("focus prev".to_owned()),
