@@ -8,8 +8,9 @@
 
 local m = require("micwm")
 
--- Use "manual" to check for releases only on request.
-m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
+-- Settings; these are the defaults. A setting given here wins over settings.json.
+-- Use update_check = "manual" to check for releases only on request.
+-- m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
 
 local directions = { h = "left", j = "down", k = "up", l = "right" }
 

@@ -12,8 +12,8 @@ use micwm_core::{BorderColor, BorderStyle, LayoutKind, Rule, UpdateCheck};
 use proptest::prelude::*;
 
 use crate::{
-    AppWorkspaces, LoadError, Loaded, Locked, SettingKey, SettingsError, SettingsErrorKind,
-    SettingsFile, default_config, load_over, load_pair, settings_path,
+    AppWorkspaces, DEFAULT_INIT_LUA, LoadError, Loaded, Locked, SettingKey, SettingsError,
+    SettingsErrorKind, SettingsFile, default_config, load_over, load_pair, settings_path,
 };
 
 fn parse(text: &str) -> Result<SettingsFile, SettingsErrorKind> {
@@ -667,6 +667,17 @@ fn the_file_replaces_the_defaults_and_locks_nothing() {
     assert_eq!(loaded.config.settings.border, Some(BorderStyle::default()));
     assert_eq!(loaded.config.rules, vec![rule("com.spotify.client", "9")]);
     assert_eq!(loaded.locked, Locked::default());
+}
+
+#[test]
+fn the_example_init_lua_sets_nothing_so_the_file_decides() {
+    let before = default_config();
+    let loaded = load_over(&assigned(), DEFAULT_INIT_LUA, "default_init.lua").unwrap();
+    assert_eq!(loaded.config.settings.gaps, 20);
+    assert_eq!(loaded.config.settings.default_layout, LayoutKind::Niri);
+    assert_eq!(loaded.config.settings.update_check, UpdateCheck::Manual);
+    assert!(loaded.locked.settings.is_empty(), "{:?}", loaded.locked);
+    assert_eq!(loaded.config.bindings, before.bindings);
 }
 
 #[test]

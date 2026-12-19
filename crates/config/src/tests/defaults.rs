@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use micwm_core::{Command, Config, DEFAULT_MODE, LayoutKind};
+use micwm_core::{Command, Config, DEFAULT_MODE, LayoutKind, Settings};
 
 use crate::{DEFAULT_INIT_LUA, default_config, default_path, load_str, resolve_path};
 
@@ -27,6 +27,8 @@ fn default_settings_and_rules() {
     let config = default_config();
     assert_eq!(config.settings.gaps, 8);
     assert_eq!(config.settings.default_layout, LayoutKind::Bsp);
+    // The file sets nothing, so that a copy of it leaves every setting to settings.json.
+    assert_eq!(config.settings, Settings::default());
     assert!(config.rules.is_empty());
     assert_eq!(config.modes(), vec![DEFAULT_MODE, "resize"]);
 }
