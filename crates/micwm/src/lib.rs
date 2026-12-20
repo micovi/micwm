@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod dry_run;
 mod exec;
 pub mod finder;
+pub mod hud;
 pub mod layout_file;
 mod log;
 pub mod onboarding;
