@@ -26,13 +26,16 @@
 //! # Threads
 //!
 //! - **Main:** the `AppKit` run loop. Hotkey presses, menu bar clicks, and workspace
-//!   notifications arrive here. Each wake runs the closure, which pumps the server
+//!   notifications arrive here, and so does what the keyboard monitor sees in other
+//!   apps ([`watch_keyboard`]). Each wake runs the closure, which pumps the server
 //!   until the queue is empty, so coalesced wakes lose nothing. The model is only
 //!   ever touched here.
 //! - **`micwm-socket`, `micwm-client`:** turn request lines into queue inputs.
 //! - **`micwm-signals`:** turns SIGINT and SIGTERM into a shutdown input.
 //! - **`micwm-inputs`:** forwards the backend's [`micwm_core::Input`]s into the queue.
 //! - **One per app** (inside the backend): all Accessibility calls for that app.
+//! - **`hud delay`:** one per hold of the workspace modifier; sleeps 200 ms and then
+//!   tells the daemon that the workspace strip may show.
 //! - **`micwm-grant`:** only while the permission is missing; looks once a second
 //!   whether it was granted and then wakes the main thread.
 //! - **`micwm-telemetry`:** sends anonymous usage and, with consent, crash reports
@@ -67,7 +70,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
-use micwm_macos::{Backend, MainLoop, MenuBarItem, ReopenWatch, Waker};
+use micwm_macos::{Backend, InputMonitor, MainLoop, MenuBarItem, ReopenWatch, Waker, Watched};
 
 use self::config::FileConfig;
 use self::desktop::{MacDesktop, StatusMenu};
@@ -78,7 +81,8 @@ use crate::cli::Seams;
 use crate::cli::args::{HotkeyMode, RunOptions, Verbosity, Writes};
 use crate::daemon::Flow;
 use crate::dry_run::DryRun;
-use crate::queue::{DaemonSender, queue_with_waker};
+use crate::hud::Gate;
+use crate::queue::{DaemonInput, DaemonSender, queue_with_waker};
 use crate::seams::{Desktop, HotkeySink};
 use crate::server::{Bound, Server, ServerPaths, ServerSetup};
 use crate::settings::{Files, Opener};
@@ -162,6 +166,33 @@ fn watch_for_grant(waker: Waker) {
              run `micwm sync` after granting it"
         ));
     }
+}
+
+/// What the keyboard monitor calls for each report: passes on to the daemon what the
+/// [`Gate`] lets through. It runs for every key press in every app, and for one the
+/// gate holds back it does nothing but the gate's check.
+fn forward_watched(sender: DaemonSender) -> impl Fn(Watched) {
+    let gate = Cell::new(Gate::default());
+    move |watched| {
+        let mut current = gate.get();
+        let pass = current.pass(watched);
+        gate.set(current);
+        if pass {
+            // The daemon may be stopping; nothing is lost.
+            let _ = sender.send(DaemonInput::Watched(watched));
+        }
+    }
+}
+
+/// Watches modifiers, keys and the pointer in other apps for the workspace strip,
+/// until the returned monitor is dropped. Without a monitor the strip never shows and
+/// everything else works.
+fn watch_keyboard(sender: DaemonSender) -> Option<InputMonitor> {
+    let monitor = micwm_macos::watch_input(forward_watched(sender));
+    if monitor.is_none() {
+        log::warn("cannot watch the keyboard; the workspace strip stays off");
+    }
+    monitor
 }
 
 /// State shared between startup, the daemon and the restart handoff.
@@ -341,8 +372,9 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
             None
         }
     };
-    // Kept for as long as the daemon runs.
+    // Both kept for as long as the daemon runs.
     let _reopen = ReopenWatch::new(show_setup);
+    let _keyboard = watch_keyboard(sender.clone());
     let handoff = crate::update::Handoff::default();
     let overlay_sender = sender.clone();
     let updates = Updates {
@@ -390,5 +422,60 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
 fn show_setup() {
     if let Err(error) = crate::onboarding::run_command(crate::cli::args::Place::Auto) {
         log::warn(&format!("cannot open the setup window: {error}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use micwm_core::{Modifier, Modifiers};
+
+    use super::*;
+    use crate::queue::queue;
+
+    const ALT: Modifiers = Modifiers::NONE.with(Modifier::Alt);
+
+    #[test]
+    fn the_monitor_s_reports_reach_the_daemon_through_the_gate() {
+        let (sender, inputs) = queue();
+        let forward = forward_watched(sender);
+        forward(Watched::Key);
+        forward(Watched::Pointer);
+        assert_eq!(inputs.try_iter().count(), 0, "nothing while typing");
+
+        forward(Watched::Modifiers(ALT));
+        forward(Watched::Key);
+        forward(Watched::Key);
+        forward(Watched::Pointer);
+        forward(Watched::Modifiers(Modifiers::NONE));
+        forward(Watched::Key);
+        let mut got = Vec::new();
+        for input in inputs.try_iter() {
+            got.push(format!("{input:?}"));
+        }
+        assert_eq!(
+            got,
+            vec![
+                format!("Watched(Modifiers({ALT:?}))"),
+                "Watched(Key)".to_owned(),
+                format!("Watched(Modifiers({:?}))", Modifiers::NONE),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_report_for_a_daemon_that_is_gone_is_dropped() {
+        let (sender, inputs) = queue();
+        drop(inputs);
+        let forward = forward_watched(sender);
+        forward(Watched::Modifiers(ALT));
+        forward(Watched::Key);
+    }
+
+    #[test]
+    fn off_the_main_thread_there_is_no_monitor() {
+        let (sender, inputs) = queue();
+        let installed = thread::spawn(move || watch_keyboard(sender).is_some()).join();
+        assert_eq!(installed.ok(), Some(false));
+        assert_eq!(inputs.try_iter().count(), 0);
     }
 }

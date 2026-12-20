@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_macos::hud::{Hud, Strip};
 use micwm_macos::shortcuts::Cheatsheet;
 use micwm_macos::{
     Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, ShortcutsOverlay,
@@ -134,6 +135,9 @@ fn platform_failure(record: &FailureRecord) -> PlatformFailure {
 /// How long the shortcuts overlay stays without a key press.
 const SHORTCUTS_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long the workspace modifier is held before the strip shows.
+const HUD_DELAY: Duration = Duration::from_millis(200);
+
 /// Owns the [`Backend`]. The daemon owns this in turn, so the backend has exactly one
 /// owner on the main thread and is dropped there together with the daemon; everything
 /// the wiring needs from it later (trust, counters, the final flush) goes through
@@ -146,7 +150,9 @@ pub struct MacDesktop {
     border: Option<FocusBorder>,
     /// The key binding overlay, made the first time it is shown.
     shortcuts: Option<ShortcutsOverlay>,
-    /// Where the overlay's timeout goes.
+    /// The workspace strip, made the first time it is shown.
+    hud: Option<Hud>,
+    /// Where the overlay's timeout and the end of the strip's wait go.
     daemon: DaemonSender,
     /// Opens the settings window, or brings the open one to the front.
     open_settings: Rc<dyn Fn()>,
@@ -166,6 +172,7 @@ impl MacDesktop {
             menu_bar,
             border: None,
             shortcuts: None,
+            hud: None,
             daemon,
             open_settings,
         }
@@ -298,6 +305,41 @@ impl Desktop for MacDesktop {
 
     fn show_settings(&mut self) {
         (self.open_settings)();
+    }
+
+    fn show_hud(&mut self, strip: Option<&Strip>) {
+        let Some(strip) = strip else {
+            if let Some(hud) = &self.hud {
+                hud.hide();
+            }
+            return;
+        };
+        if self.hud.is_none() {
+            match Hud::new() {
+                Ok(hud) => self.hud = Some(hud),
+                Err(error) => {
+                    log::warn(&format!("cannot show the workspace strip: {error}"));
+                    return;
+                }
+            }
+        }
+        if let Some(hud) = &self.hud {
+            hud.show(strip);
+        }
+    }
+
+    fn hud_timer(&mut self, generation: u64) {
+        let daemon = self.daemon.clone();
+        let timer = thread::Builder::new()
+            .name("hud delay".to_owned())
+            .spawn(move || {
+                thread::sleep(HUD_DELAY);
+                // The daemon may be gone by then; nothing is left to show.
+                let _ = daemon.send(DaemonInput::HudExpired(generation));
+            });
+        if let Err(error) = timer {
+            log::warn(&format!("the workspace strip will not show: {error}"));
+        }
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {
