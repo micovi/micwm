@@ -102,6 +102,11 @@ impl<P: Desktop> Desktop for DryRun<P> {
         self.inner.hud_timer(generation);
     }
 
+    /// Watched for real: the monitor only looks.
+    fn watch_keyboard(&mut self, on: bool) {
+        self.inner.watch_keyboard(on);
+    }
+
     /// Read for real: looking at the keyboard changes nothing.
     fn modifiers_held(&self) -> Option<Modifiers> {
         self.inner.modifiers_held()
@@ -146,6 +151,9 @@ mod tests {
         assert_eq!(dry.modifiers_held(), None);
         fake.state().modifiers_held = Some(Modifiers::NONE);
         assert_eq!(dry.modifiers_held(), Some(Modifiers::NONE));
+        dry.watch_keyboard(true);
+        dry.watch_keyboard(false);
+        assert_eq!(fake.take_keyboard_watches(), vec![true, false]);
         dry.hud_timer(4);
         dry.show_hud(Some(&strip));
         dry.show_hud(None);

@@ -97,6 +97,8 @@ pub struct FakeState {
     pub huds: Vec<Option<Strip>>,
     /// Every generation given to `hud_timer`, oldest first.
     pub hud_timers: Vec<u64>,
+    /// Every value given to `watch_keyboard`, oldest first.
+    pub keyboard_watches: Vec<bool>,
     /// What `Desktop::modifiers_held` answers.
     pub modifiers_held: Option<Modifiers>,
     /// What `sweep` returns.
@@ -146,6 +148,7 @@ impl FakePlatform {
             settings: 0,
             huds: Vec::new(),
             hud_timers: Vec::new(),
+            keyboard_watches: Vec::new(),
             modifiers_held: None,
             windows: Vec::new(),
             sweep_error: None,
@@ -192,6 +195,11 @@ impl FakePlatform {
     /// The generations given to `hud_timer` since the last call.
     pub fn take_hud_timers(&self) -> Vec<u64> {
         std::mem::take(&mut self.state().hud_timers)
+    }
+
+    /// The values given to `watch_keyboard` since the last call.
+    pub fn take_keyboard_watches(&self) -> Vec<bool> {
+        std::mem::take(&mut self.state().keyboard_watches)
     }
 
     /// The borders given to `show_border` since the last call.
@@ -304,6 +312,10 @@ impl Desktop for FakePlatform {
 
     fn hud_timer(&mut self, generation: u64) {
         self.state().hud_timers.push(generation);
+    }
+
+    fn watch_keyboard(&mut self, on: bool) {
+        self.state().keyboard_watches.push(on);
     }
 
     fn modifiers_held(&self) -> Option<Modifiers> {

@@ -106,6 +106,8 @@ pub struct Daemon<P: Desktop> {
     /// What the strip's trigger was last worked out to be; `None` before the first
     /// time.
     hud_wanted: Option<hud::Wanted>,
+    /// Whether the platform was last asked to watch the keyboard for the strip.
+    hud_watching: bool,
     /// The strip last given to [`Desktop::show_hud`], while it is on screen.
     hud_shown: Option<micwm_macos::hud::Strip>,
     /// Where the arrangement is kept, and whether it is restored or saved now.
@@ -162,6 +164,7 @@ impl<P: Desktop> Daemon<P> {
             next_shortcuts: 1,
             hud: crate::hud::Machine::default(),
             hud_wanted: None,
+            hud_watching: false,
             hud_shown: None,
             layout: LayoutFile::new(options.layout_path),
             arrangement: Arrangement::Waiting(None),
@@ -375,6 +378,7 @@ impl<P: Desktop> Daemon<P> {
         if self.hud_shown.take().is_some() {
             self.platform.show_hud(None);
         }
+        self.watch_keyboard(false);
     }
 
     /// Shows the shortcuts overlay, or hides it when it is shown.

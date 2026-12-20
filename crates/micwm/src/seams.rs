@@ -231,6 +231,15 @@ pub trait Desktop: Platform {
         let _ = generation;
     }
 
+    /// Starts (`true`) or stops (`false`) watching modifiers, keys and the pointer in
+    /// other apps; what is seen arrives as
+    /// [`DaemonInput::Watched`](crate::queue::DaemonInput::Watched). The daemon asks
+    /// only while the strip can show, so with the strip off nothing is watched. The
+    /// default watches nothing.
+    fn watch_keyboard(&mut self, on: bool) {
+        let _ = on;
+    }
+
     /// The modifiers held right now, read from the keyboard's state and not from the
     /// reports of the monitor, which misses what happens while a micwm window is the
     /// active one. `None` when the platform cannot tell, which is the default.

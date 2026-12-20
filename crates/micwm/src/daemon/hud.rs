@@ -66,6 +66,15 @@ impl<P: Desktop> Daemon<P> {
         }
     }
 
+    /// Has the platform watch the keyboard, or stop, when that is a change: nothing
+    /// is watched while no modifier can call the strip up.
+    pub(super) fn watch_keyboard(&mut self, on: bool) {
+        if self.hud_watching != on {
+            self.hud_watching = on;
+            self.platform.watch_keyboard(on);
+        }
+    }
+
     /// Brings the trigger in line with the config, then the screen in line with the
     /// machine. Called after every input.
     pub(super) fn refresh_hud(&mut self) {
@@ -77,7 +86,8 @@ impl<P: Desktop> Daemon<P> {
         }
     }
 
-    /// Gives the machine the trigger the config asks for when that changed, and says
+    /// Gives the machine the trigger the config asks for when that changed, starts or
+    /// stops watching the keyboard to match, and says
     /// in the log when the strip is on and no modifier can call it up. The first call
     /// counts as a change, so a config that starts that way is reported too.
     fn refresh_hud_trigger(&mut self) {
@@ -94,6 +104,7 @@ impl<P: Desktop> Daemon<P> {
             }
             Wanted::On(held) => Some(held),
         };
+        self.watch_keyboard(trigger.is_some());
         // Setting a trigger takes the strip down, so the same one is left alone.
         if trigger != self.hud.trigger() {
             self.hud.set_trigger(trigger);

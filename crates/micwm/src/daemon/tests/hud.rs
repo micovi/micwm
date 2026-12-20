@@ -7,7 +7,7 @@ use micwm_macos::hud::{Pill, PillApp, Strip};
 
 use super::Rig;
 use crate::queue::DaemonInput;
-use crate::testing::{config, floating, info};
+use crate::testing::{FakeConfig, FakePlatform, TempDir, config, floating, info};
 
 const ALT: Modifiers = Modifiers::NONE.with(Modifier::Alt);
 
@@ -482,4 +482,102 @@ fn a_key_ends_the_checks() {
     rig.expire(check);
     assert_eq!(rig.platform.take_hud_timers(), Vec::<u64>::new());
     assert_eq!(rig.platform.take_huds(), vec![]);
+}
+
+/// A daemon built on `config` and started; the fake's records are left as they are.
+fn start(config: Config) -> Rig {
+    let mut rig = Rig::build(FakeConfig::new(config), FakePlatform::new(), TempDir::new());
+    rig.daemon.start();
+    rig
+}
+
+fn hud_off() -> Config {
+    let mut off = keys();
+    off.settings.hud = false;
+    off
+}
+
+fn unshared() -> Config {
+    config(&[
+        ("default", "alt-1", "workspace 1"),
+        ("default", "cmd-2", "workspace 2"),
+    ])
+}
+
+#[test]
+fn the_keyboard_is_watched_from_the_start_while_the_strip_is_on() {
+    let mut rig = start(keys());
+    assert_eq!(rig.platform.take_keyboard_watches(), vec![true]);
+    rig.watch(Watched::Modifiers(ALT));
+    rig.input(Input::WindowAppeared(info(1, "com.example.a")));
+    assert_eq!(
+        rig.platform.take_keyboard_watches(),
+        Vec::<bool>::new(),
+        "asked once"
+    );
+}
+
+#[test]
+fn the_keyboard_is_not_watched_while_the_strip_is_off() {
+    let mut rig = start(hud_off());
+    rig.input(Input::WindowAppeared(info(1, "com.example.a")));
+    assert_eq!(rig.platform.take_keyboard_watches(), Vec::<bool>::new());
+    rig.daemon.shutdown();
+    assert_eq!(
+        rig.platform.take_keyboard_watches(),
+        Vec::<bool>::new(),
+        "never on"
+    );
+}
+
+#[test]
+fn bindings_without_a_shared_modifier_leave_the_keyboard_alone() {
+    let mut rig = start(unshared());
+    rig.reload(hud_off());
+    rig.reload(unshared());
+    rig.reload(config(&[("default", "alt-h", "focus left")]));
+    assert_eq!(rig.platform.take_keyboard_watches(), Vec::<bool>::new());
+}
+
+#[test]
+fn a_reload_starts_and_stops_watching_the_keyboard() {
+    let mut rig = start(keys());
+    rig.platform.take_keyboard_watches();
+    rig.reload(hud_off());
+    assert_eq!(rig.platform.take_keyboard_watches(), vec![false]);
+    rig.reload(unshared());
+    assert_eq!(
+        rig.platform.take_keyboard_watches(),
+        Vec::<bool>::new(),
+        "still off"
+    );
+    rig.reload(keys());
+    assert_eq!(rig.platform.take_keyboard_watches(), vec![true]);
+}
+
+#[test]
+fn a_reload_that_keeps_the_strip_on_does_not_ask_again() {
+    let mut rig = start(keys());
+    rig.platform.take_keyboard_watches();
+    let mut same = keys();
+    same.settings.gaps = 0;
+    rig.reload(same);
+    rig.reload(keys());
+    // Another trigger, still on: the monitor reports every modifier anyway.
+    rig.reload(config(&[("default", "ctrl-alt-1", "workspace 1")]));
+    assert_eq!(rig.platform.take_keyboard_watches(), Vec::<bool>::new());
+}
+
+#[test]
+fn stopping_stops_watching_the_keyboard() {
+    let mut rig = start(keys());
+    rig.platform.take_keyboard_watches();
+    rig.daemon.shutdown();
+    assert_eq!(rig.platform.take_keyboard_watches(), vec![false]);
+    rig.daemon.shutdown();
+    assert_eq!(
+        rig.platform.take_keyboard_watches(),
+        Vec::<bool>::new(),
+        "once"
+    );
 }

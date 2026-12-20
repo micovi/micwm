@@ -1,6 +1,6 @@
 //! The macOS backend as the daemon's [`Desktop`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
@@ -9,10 +9,12 @@ use micwm_core::{Modifiers, Pid, Platform, PlatformError, Rect, WindowId, Window
 use micwm_macos::hud::{Hud, Strip};
 use micwm_macos::shortcuts::Cheatsheet;
 use micwm_macos::{
-    Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, ShortcutsOverlay,
+    Backend, Chip, ChipStyle, FailureRecord, FocusBorder, InputMonitor, MenuBarItem,
+    ShortcutsOverlay, Watched,
 };
 
 use super::menu::{self, Menu, MenuContext};
+use crate::hud::Gate;
 use crate::log;
 use crate::queue::{DaemonInput, DaemonSender};
 use crate::seams::{
@@ -139,6 +141,33 @@ const SHORTCUTS_TIMEOUT: Duration = Duration::from_secs(10);
 /// until a strip on screen is checked again.
 const HUD_DELAY: Duration = Duration::from_millis(200);
 
+/// What the keyboard monitor calls for each report: passes on to the daemon what the
+/// [`Gate`] lets through. It runs for every key press in every app, and for one the
+/// gate holds back it does nothing but the gate's check.
+fn forward_watched(sender: DaemonSender) -> impl Fn(Watched) {
+    let gate = Cell::new(Gate::default());
+    move |watched| {
+        let mut current = gate.get();
+        let pass = current.pass(watched);
+        gate.set(current);
+        if pass {
+            // The daemon may be stopping; nothing is lost.
+            let _ = sender.send(DaemonInput::Watched(watched));
+        }
+    }
+}
+
+/// Watches modifiers, keys and the pointer in other apps for the workspace strip,
+/// until the returned monitor is dropped. Without a monitor the strip never shows and
+/// everything else works; the log says so.
+fn install_monitor(sender: DaemonSender) -> Option<InputMonitor> {
+    let monitor = micwm_macos::watch_input(forward_watched(sender));
+    if monitor.is_none() {
+        log::warn("cannot watch the keyboard; the workspace strip stays off");
+    }
+    monitor
+}
+
 /// Owns the [`Backend`]. The daemon owns this in turn, so the backend has exactly one
 /// owner on the main thread and is dropped there together with the daemon; everything
 /// the wiring needs from it later (trust, counters, the final flush) goes through
@@ -153,7 +182,10 @@ pub struct MacDesktop {
     shortcuts: Option<ShortcutsOverlay>,
     /// The workspace strip, made the first time it is shown.
     hud: Option<Hud>,
-    /// Where the overlay's timeout and the end of the strip's wait go.
+    /// The monitor behind the strip, installed only while the daemon asks for it.
+    keyboard: Option<InputMonitor>,
+    /// Where the overlay's timeout, the end of the strip's wait and what the monitor
+    /// sees go.
     daemon: DaemonSender,
     /// Opens the settings window, or brings the open one to the front.
     open_settings: Rc<dyn Fn()>,
@@ -174,6 +206,7 @@ impl MacDesktop {
             border: None,
             shortcuts: None,
             hud: None,
+            keyboard: None,
             daemon,
             open_settings,
         }
@@ -343,6 +376,18 @@ impl Desktop for MacDesktop {
         }
     }
 
+    /// Each start is a new monitor with a new gate, so nothing from before a stop is
+    /// remembered. A start that fails is tried again only when the daemon asks again.
+    fn watch_keyboard(&mut self, on: bool) {
+        if !on {
+            self.keyboard = None;
+            return;
+        }
+        if self.keyboard.is_none() {
+            self.keyboard = install_monitor(self.daemon.clone());
+        }
+    }
+
     fn modifiers_held(&self) -> Option<Modifiers> {
         Some(micwm_macos::modifiers_held())
     }
@@ -361,9 +406,58 @@ fn app_name(app: &IndicatorApp) -> String {
 
 #[cfg(test)]
 mod tests {
+    use micwm_core::Modifier;
     use micwm_macos::AxCall;
 
     use super::*;
+    use crate::queue::queue;
+
+    const ALT: Modifiers = Modifiers::NONE.with(Modifier::Alt);
+
+    #[test]
+    fn the_monitor_s_reports_reach_the_daemon_through_the_gate() {
+        let (sender, inputs) = queue();
+        let forward = forward_watched(sender);
+        forward(Watched::Key);
+        forward(Watched::Pointer);
+        assert_eq!(inputs.try_iter().count(), 0, "nothing while typing");
+
+        forward(Watched::Modifiers(ALT));
+        forward(Watched::Key);
+        forward(Watched::Key);
+        forward(Watched::Pointer);
+        forward(Watched::Modifiers(Modifiers::NONE));
+        forward(Watched::Key);
+        let mut got = Vec::new();
+        for input in inputs.try_iter() {
+            got.push(format!("{input:?}"));
+        }
+        assert_eq!(
+            got,
+            vec![
+                format!("Watched(Modifiers({ALT:?}))"),
+                "Watched(Key)".to_owned(),
+                format!("Watched(Modifiers({:?}))", Modifiers::NONE),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_report_for_a_daemon_that_is_gone_is_dropped() {
+        let (sender, inputs) = queue();
+        drop(inputs);
+        let forward = forward_watched(sender);
+        forward(Watched::Modifiers(ALT));
+        forward(Watched::Key);
+    }
+
+    #[test]
+    fn off_the_main_thread_there_is_no_monitor() {
+        let (sender, inputs) = queue();
+        let installed = thread::spawn(move || install_monitor(sender).is_some()).join();
+        assert_eq!(installed.ok(), Some(false));
+        assert_eq!(inputs.try_iter().count(), 0);
+    }
 
     #[test]
     fn a_failure_record_keeps_its_count_apart() {
