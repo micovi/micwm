@@ -4,50 +4,50 @@ use std::path::PathBuf;
 
 use crate::ffi::border::{Paint, srgb};
 use crate::ffi::onboarding::{Align, Family, Font, Painter, Role, Weight};
-use crate::hud::layout::{HEIGHT, NAME_CHAR, Placed, PlacedPill, float};
+use crate::hud::layout::{HEIGHT, NAME_CHAR, PILL_H, Placed, PlacedPill, float};
 use crate::hud::{Pill, PillApp, Strip};
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::draw::line_height;
 use crate::onboarding::pages::rect;
 
-/// The corner radius of the strip.
-pub const RADIUS: f64 = 20.0;
-/// The corner radius of a pill.
-const PILL_RADIUS: f64 = 12.0;
+/// The corner radius of the strip: a capsule.
+pub const RADIUS: f64 = HEIGHT / 2.0;
+/// The corner radius of a pill: a capsule too.
+pub const PILL_RADIUS: f64 = PILL_H / 2.0;
 /// How much of what is behind the strip its paper hides.
 const PAPER_ALPHA: f64 = 0.8;
 /// The opacity of the icons of a workspace that is not on screen.
 const DIMMED: f64 = 0.7;
 /// The height of the count on an icon, and its width for one digit.
-const BADGE: f64 = 13.0;
+const BADGE: f64 = 16.0;
 /// The radius of the dot under the focused app.
-const DOT: f64 = 2.0;
+const DOT: f64 = 2.5;
 /// Between an icon and the dot under it.
 const DOT_GAP: f64 = 3.0;
 /// The height of the chip under the number of apps of a compact pill.
-const COUNT_H: f64 = 18.0;
+const COUNT_H: f64 = 22.0;
 /// How far that chip reaches past the number on each side.
-const COUNT_PAD: f64 = 4.0;
+const COUNT_PAD: f64 = 6.0;
 /// The corner radius of a `+N` chip.
-const CHIP_RADIUS: f64 = 7.0;
+const CHIP_RADIUS: f64 = 9.0;
 
 /// A name and a count: every character advances by `layout::NAME_CHAR`.
 const NAME: Font = Font {
-    size: 14.0,
+    size: 17.0,
     weight: Weight::Semibold,
     family: Family::Mono,
     tracking: 0.0,
 };
 /// The text of a `+N` chip.
 const CHIP: Font = Font {
-    size: 11.0,
+    size: 13.0,
     weight: Weight::Medium,
     family: Family::Sans,
     tracking: 0.0,
 };
 /// The count on an icon.
 const BADGE_FONT: Font = Font {
-    size: 9.0,
+    size: 11.0,
     weight: Weight::Bold,
     family: Family::Sans,
     tracking: 0.0,
@@ -182,7 +182,7 @@ fn more(p: &Painter, chip: Box2, hidden: usize, role: Role) {
 /// Draws the number of windows on the top right corner of `icon`.
 fn count_badge(p: &Painter, icon: Box2, text: &str) {
     let width = if text.chars().count() > 1 {
-        BADGE + 5.0
+        BADGE + 6.0
     } else {
         BADGE
     };

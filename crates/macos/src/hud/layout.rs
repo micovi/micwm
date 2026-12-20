@@ -5,32 +5,33 @@ use crate::hud::{Pill, Strip};
 use crate::onboarding::art::Box2;
 
 /// The strip's height.
-pub const HEIGHT: f64 = 64.0;
+pub const HEIGHT: f64 = 80.0;
 /// Between the strip's edge and its pills.
-pub const PAD: f64 = 10.0;
+pub const PAD: f64 = 12.0;
 /// Between two pills.
-pub const PILL_GAP: f64 = 6.0;
-/// A pill's height.
-pub const PILL_H: f64 = 44.0;
+pub const PILL_GAP: f64 = 8.0;
+/// A pill's height: the strip's without [`PAD`] above and below, so that a pill's
+/// round ends follow the strip's.
+pub const PILL_H: f64 = 56.0;
 /// Between a pill's edge and what is in it.
-pub const PILL_PAD: f64 = 10.0;
+pub const PILL_PAD: f64 = 16.0;
 /// An icon's side.
-pub const ICON: f64 = 28.0;
+pub const ICON: f64 = 36.0;
 /// An icon's side when the strip is crowded.
-pub const ICON_SMALL: f64 = 22.0;
+pub const ICON_SMALL: f64 = 28.0;
 /// Between two icons.
-pub const ICON_GAP: f64 = 6.0;
+pub const ICON_GAP: f64 = 8.0;
 /// The most icons a pill shows.
 pub const MAX_ICONS: usize = 6;
 /// The width one character of a name or a count takes: both are drawn in a font
 /// whose characters all advance by this much.
-pub const NAME_CHAR: f64 = 8.5;
+pub const NAME_CHAR: f64 = 10.5;
 /// The most characters of a name that are drawn before it is cut.
 pub const NAME_MAX: usize = 8;
 /// Between a name and what follows it.
-pub const NAME_GAP: f64 = 8.0;
+pub const NAME_GAP: f64 = 10.0;
 /// The width of a `+N` chip.
-pub const MORE_W: f64 = 30.0;
+pub const MORE_W: f64 = 38.0;
 /// Between the strip and the screen's edge.
 pub const MARGIN: f64 = 24.0;
 
@@ -381,28 +382,28 @@ mod tests {
             pills: vec![pill("1", true, 2), pill("2", false, 1)],
             ..Strip::default()
         };
-        // name 8.5, gap 8, icons: two are 28 + 6 + 28, one is 28; 10 on each side.
-        let first = 10.0 + 8.5 + 8.0 + 62.0 + 10.0;
-        let second = 10.0 + 8.5 + 8.0 + 28.0 + 10.0;
+        // name 10.5, gap 10, icons: two are 36 + 8 + 36, one is 36; 16 on each side.
+        let first = 16.0 + 10.5 + 10.0 + 80.0 + 16.0;
+        let second = 16.0 + 10.5 + 10.0 + 36.0 + 16.0;
         let expected = Placed {
-            width: 10.0 + first + 6.0 + second + 10.0,
+            width: 12.0 + first + 8.0 + second + 12.0,
             fit: Fit::Full,
             pills: vec![
                 PlacedPill {
                     index: 0,
-                    rect: rect(10.0, 10.0, first, 44.0),
+                    rect: rect(12.0, 12.0, first, 56.0),
                     name: "1".to_owned(),
-                    name_at: (20.0, 32.0),
-                    icons: vec![rect(36.5, 18.0, 28.0, 28.0), rect(70.5, 18.0, 28.0, 28.0)],
+                    name_at: (28.0, 40.0),
+                    icons: vec![rect(48.5, 22.0, 36.0, 36.0), rect(92.5, 22.0, 36.0, 36.0)],
                     more: None,
                     count: None,
                 },
                 PlacedPill {
                     index: 1,
-                    rect: rect(10.0 + first + 6.0, 10.0, second, 44.0),
+                    rect: rect(12.0 + first + 8.0, 12.0, second, 56.0),
                     name: "2".to_owned(),
-                    name_at: (26.0 + first, 32.0),
-                    icons: vec![rect(26.0 + first + 16.5, 18.0, 28.0, 28.0)],
+                    name_at: (36.0 + first, 40.0),
+                    icons: vec![rect(36.0 + first + 20.5, 22.0, 36.0, 36.0)],
                     more: None,
                     count: None,
                 },
@@ -410,6 +411,13 @@ mod tests {
             left_out: None,
         };
         assert_eq!(place(&strip, 1400.0), expected);
+    }
+
+    #[test]
+    fn a_pill_is_as_far_from_every_edge_of_the_strip() {
+        // With both drawn as capsules, the round ends of the first and the last pill
+        // then follow the strip's.
+        assert!(close(PILL_H, HEIGHT - 2.0 * PAD));
     }
 
     #[test]
@@ -450,16 +458,16 @@ mod tests {
         let placed = place(&strip, f64::midpoint(small, full));
         assert_eq!((placed.fit, placed.pills.len()), (Fit::Small, 6));
         assert!(close(placed.width, small));
-        // name 8.5, gap 8, then 22-point icons 28 apart, centered in the strip.
+        // name 10.5, gap 10, then 28-point icons 36 apart, centered in the strip.
         let first = PlacedPill {
             index: 0,
-            rect: rect(10.0, 10.0, 10.0 + 8.5 + 8.0 + 78.0 + 10.0, 44.0),
+            rect: rect(12.0, 12.0, 16.0 + 10.5 + 10.0 + 100.0 + 16.0, 56.0),
             name: "1".to_owned(),
-            name_at: (20.0, 32.0),
+            name_at: (28.0, 40.0),
             icons: vec![
-                rect(36.5, 21.0, 22.0, 22.0),
-                rect(64.5, 21.0, 22.0, 22.0),
-                rect(92.5, 21.0, 22.0, 22.0),
+                rect(48.5, 26.0, 28.0, 28.0),
+                rect(84.5, 26.0, 28.0, 28.0),
+                rect(120.5, 26.0, 28.0, 28.0),
             ],
             more: None,
             count: None,
@@ -481,17 +489,17 @@ mod tests {
         // The name, a gap and one digit between the paddings.
         let other = PlacedPill {
             index: 0,
-            rect: rect(10.0, 10.0, 10.0 + 8.5 + 8.0 + 8.5 + 10.0, 44.0),
+            rect: rect(12.0, 12.0, 16.0 + 10.5 + 10.0 + 10.5 + 16.0, 56.0),
             name: "1".to_owned(),
-            name_at: (20.0, 32.0),
+            name_at: (28.0, 40.0),
             icons: Vec::new(),
             more: None,
-            count: Some((3, (36.5, 32.0))),
+            count: Some((3, (48.5, 40.0))),
         };
         assert_eq!(placed.pills[0], other);
         let visible = &placed.pills[1];
         assert_eq!((visible.icons.len(), visible.count), (3, None));
-        assert_eq!(visible.icons[0], rect(61.0 + 26.5, 21.0, 22.0, 22.0));
+        assert_eq!(visible.icons[0], rect(83.0 + 36.5, 26.0, 28.0, 28.0));
     }
 
     #[test]
@@ -499,21 +507,21 @@ mod tests {
         let mut strip = many(14);
         strip.pills[1].visible = false;
         strip.pills[13].visible = true;
-        let placed = place(&strip, 300.0);
+        let placed = place(&strip, 400.0);
         assert_eq!(placed.fit, Fit::Compact);
-        assert!(placed.width <= 300.0);
+        assert!(placed.width <= 400.0);
         // The first pills in order, then the visible one.
         let kept = placed.pills.len() - 1;
         let mut expected: Vec<usize> = (0..kept).collect();
         expected.push(13);
         assert_eq!(indexes(&placed), expected);
         let last = placed.pills[kept].rect;
-        let chip = rect(last.x + last.w + PILL_GAP, 10.0, MORE_W, PILL_H);
+        let chip = rect(last.x + last.w + PILL_GAP, PAD, MORE_W, PILL_H);
         assert_eq!(placed.left_out, Some((chip, 13 - kept)));
         assert!(close(chip.x + chip.w + PAD, placed.width));
         // One more pill would not have fitted.
         let next = pill_width(&strip.pills[kept], Fit::Compact);
-        assert!(placed.width + PILL_GAP + next > 300.0);
+        assert!(placed.width + PILL_GAP + next > 400.0);
     }
 
     #[test]
@@ -534,7 +542,7 @@ mod tests {
             pills: vec![pill("abcdefgh", false, 3), pill("abcdefgh", false, 3)],
             ..Strip::default()
         };
-        let placed = place(&strip, 60.0);
+        let placed = place(&strip, 70.0);
         assert!(placed.pills.is_empty());
         let Some((chip, hidden)) = placed.left_out else {
             panic!("a chip expected");
