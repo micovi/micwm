@@ -73,7 +73,7 @@ all windows, including native fullscreen ones.
 `hud`, a boolean, on by default.
 
 - `settings.json`: `"hud": false`.
-- `init.lua`: `m.set("hud", false)`, which locks the switch in the window like the
+- `init.lua`: `m.set { hud = false }`, which locks the switch in the window like the
   other settings.
 - Settings window: a switch on the General page, "Show workspaces while the modifier is
   held".
@@ -183,4 +183,4 @@ watching the mouse, and the rule about other keys is dropped from this version.
 ## Documentation
 
 README and `site/docs.html`: a short section on the HUD and the `hud` setting;
-`default_init.lua`: a commented `m.set("hud", false)` line.
+`default_init.lua`: a commented `m.set { hud = false }` line.
