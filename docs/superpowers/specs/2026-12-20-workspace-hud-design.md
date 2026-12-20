@@ -121,12 +121,23 @@ machine to idle.
 
   | State | Input | Next | Returns |
   | --- | --- | --- | --- |
-  | `Idle` | `Modifiers` equal to the trigger | `Armed(g)` | `g` |
-  | `Armed(g)` | `Expired(g)` | `Shown` | nothing |
-  | `Armed(g)` | `Expired` of another generation | `Armed(g)` | nothing |
-  | `Armed`, `Shown` | `Key` or `Pointer` | `Suppressed` | nothing |
+  | `Idle`, `Chorded` | `Modifiers` equal to the trigger | `Armed(g)` | `g` |
+  | `Idle`, `Chorded` | `Modifiers` with the trigger and more | `Chorded` | nothing |
+  | `Armed(g)` | `Expired(g)` | `Shown(w)` | `w` |
+  | `Shown(w)` | `Expired(w)` | `Shown(w')` | `w'` |
+  | `Armed(g)`, `Shown(w)` | `Expired` of another generation | unchanged | nothing |
+  | `Chorded`, `Armed`, `Shown` | `Key` or `Pointer` | `Suppressed` | nothing |
   | any | `Modifiers` without the full trigger | `Idle` | nothing |
   | `Armed`, `Shown`, `Suppressed` | `Modifiers` with the trigger and more | unchanged | nothing |
+
+  `Chorded` is the trigger held together with another modifier before any timer
+  started, as at the start of `alt-shift-t`. Without it the key of such a chord would
+  be forgotten, and releasing `shift` before `alt` would then start the timer.
+
+  `g` and `w` come from one counter, so the two kinds of timer cannot be confused:
+  `g` is the 200 ms wait before the strip shows, `w` is the check of a strip on screen
+  (see "The level check" below). `awaits(generation)` says whether a generation is the
+  current `g` or `w`.
 
   Everything else leaves the state as it is. Turning the setting off, or a reload that
   changes the trigger, resets the machine to `Idle`.

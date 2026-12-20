@@ -18,10 +18,16 @@ pub enum Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Idle,
+    /// The trigger went down together with another modifier, as at the start of a
+    /// chord like `alt-shift-t`: no timer yet, and a key or the pointer now means
+    /// the hold was never for the strip.
+    Chorded,
     /// Waiting for the timer of this generation before showing.
     Armed(u64),
     /// On screen; the timer of this generation asks whether it still belongs there.
     Shown(u64),
+    /// A key or the pointer got in the way: nothing shows until the trigger is
+    /// released.
     Suppressed,
 }
 
@@ -61,7 +67,7 @@ impl Machine {
     pub const fn is_shown(&self) -> bool {
         match self.state {
             State::Shown(_) => true,
-            State::Idle | State::Armed(_) | State::Suppressed => false,
+            State::Idle | State::Chorded | State::Armed(_) | State::Suppressed => false,
         }
     }
 
@@ -72,7 +78,7 @@ impl Machine {
     pub const fn awaits(&self, generation: u64) -> bool {
         match self.state {
             State::Armed(current) | State::Shown(current) => current == generation,
-            State::Idle | State::Suppressed => false,
+            State::Idle | State::Chorded | State::Suppressed => false,
         }
     }
 
@@ -114,13 +120,19 @@ impl Machine {
         generation
     }
 
-    /// The modifiers held changed: release goes idle, exactly the trigger arms.
+    /// The modifiers held changed: release goes idle, exactly the trigger arms, and
+    /// the trigger with more, from idle, is the start of a chord.
     fn modifiers(&mut self, held: Modifiers, trigger: Modifiers) -> Option<u64> {
         if !held.includes(trigger) {
             self.state = State::Idle;
             return None;
         }
-        if self.state != State::Idle || held != trigger {
+        match self.state {
+            State::Idle | State::Chorded => {}
+            State::Armed(_) | State::Shown(_) | State::Suppressed => return None,
+        }
+        if held != trigger {
+            self.state = State::Chorded;
             return None;
         }
         let generation = self.generation();
@@ -131,7 +143,7 @@ impl Machine {
     /// A key or the pointer: the strip stays away until the modifiers are released.
     fn interrupt(&mut self) {
         match self.state {
-            State::Armed(_) | State::Shown(_) => self.state = State::Suppressed,
+            State::Chorded | State::Armed(_) | State::Shown(_) => self.state = State::Suppressed,
             State::Idle | State::Suppressed => {}
         }
     }
@@ -339,8 +351,51 @@ mod tests {
         assert_eq!(machine.feed(Event::Modifiers(ALT_SHIFT)), None);
         assert_eq!(machine.feed(Event::Expired(1)), None);
         assert!(!machine.is_shown());
-        // Still idle: dropping the extra one leaves exactly the trigger, which arms.
+        // No key came: dropping the extra one leaves exactly the trigger, which arms.
         assert!(machine.feed(Event::Modifiers(ALT)).is_some());
+    }
+
+    #[test]
+    fn a_chord_with_an_extra_modifier_does_not_arm_afterwards() {
+        for interruption in [Event::Key, Event::Pointer] {
+            // alt-shift-t, then shift released first.
+            let mut machine = machine();
+            assert_eq!(machine.feed(Event::Modifiers(ALT_SHIFT)), None);
+            assert_eq!(machine.feed(interruption), None);
+            assert_eq!(
+                machine.feed(Event::Modifiers(ALT)),
+                None,
+                "{interruption:?}"
+            );
+            assert!(!machine.is_shown());
+
+            // Not before everything is released.
+            machine.feed(Event::Modifiers(Modifiers::NONE));
+            assert!(machine.feed(Event::Modifiers(ALT)).is_some());
+        }
+    }
+
+    #[test]
+    fn releasing_the_trigger_of_a_chord_goes_idle() {
+        let mut machine = machine();
+        machine.feed(Event::Modifiers(ALT_SHIFT));
+        assert_eq!(machine.feed(Event::Modifiers(SHIFT)), None);
+        // Idle, not chorded: a key now is forgotten.
+        machine.feed(Event::Key);
+        assert!(machine.feed(Event::Modifiers(ALT)).is_some());
+    }
+
+    #[test]
+    fn a_chord_that_grows_stays_a_chord() {
+        let mut machine = machine();
+        machine.feed(Event::Modifiers(ALT_SHIFT));
+        let more = ALT_SHIFT.with(Modifier::Cmd);
+        assert_eq!(machine.feed(Event::Modifiers(more)), None);
+        assert_eq!(machine.feed(Event::Expired(1)), None);
+        assert!(!machine.awaits(1));
+        assert!(!machine.is_shown());
+        machine.feed(Event::Key);
+        assert_eq!(machine.feed(Event::Modifiers(ALT)), None);
     }
 
     #[test]
