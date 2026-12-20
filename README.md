@@ -201,7 +201,8 @@ plus the visible one even when it is empty, in the order of the menu bar item. A
 shows the workspace name and the icon of each app on it. An app with several windows
 there has their count on its icon, and the app of the workspace's focused window has a
 dot under it. The pill of the visible workspace is filled with the focus border's
-colour (the accent colour when no border is set); the others are dimmed. When the
+colour (the accent colour when no border is set), with dark text when that colour is
+a light one and white text otherwise; the others are dimmed. When the
 strip would be wider than the screen, icons shrink, then the other pills show only
 their name and the number of apps, then pills are left out from the end with a `+N`.
 
@@ -216,8 +217,17 @@ It is there to look at: it takes no clicks and never takes the focus.
   the default mode has: alt with the built-in keys, ctrl and alt together if you bind
   `ctrl-alt-1` to `ctrl-alt-9`. If those bindings share no modifier, or there are
   none, there is no strip, and the log says so.
-- It does not appear over micwm's own windows (settings, setup) or while the
-  [shortcuts overlay](#shortcuts-overlay) is open.
+- A key pressed with the modifier and another one, such as `alt-shift-t`, keeps it
+  away too, whichever of the two is released first.
+- It does not appear while the [shortcuts overlay](#shortcuts-overlay) is open, and
+  holding the modifier while one of micwm's own windows (settings, setup) has the
+  keyboard does not call it up: micwm sees no keys there. A strip that is up when such
+  a window opens goes away within 200 ms of the release, because micwm checks the
+  keyboard five times a second while the strip shows.
+
+micwm watches modifiers, keys and clicks in other apps only for this strip, and only
+while it can show. With `hud` off, or with workspace bindings that share no modifier,
+nothing is watched.
 
 To turn it off, use one of:
 
