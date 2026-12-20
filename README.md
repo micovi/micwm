@@ -200,9 +200,11 @@ The strip has one pill per workspace: every workspace with a tiled or floating w
 plus the visible one even when it is empty, in the order of the menu bar item. A pill
 shows the workspace name and the icon of each app on it. An app with several windows
 there has their count on its icon, and the app of the workspace's focused window has a
-dot under it. The pill of the visible workspace is filled with the focus border's
-colour (the accent colour when no border is set), with dark text when that colour is
-a light one and white text otherwise; the others are dimmed. When the
+dot under it. On macOS 26 and later the strip is a capsule of Liquid Glass and the
+pill of the visible workspace is glass tinted with the focus border's colour (the
+accent colour when no border is set); on older systems the strip is a blurred panel
+and that pill is filled. Either way the pill has dark text when its colour is a
+light one and white text otherwise, and the others are dimmed. When the
 strip would be wider than the screen, icons shrink, then the other pills show only
 their name and the number of apps, then pills are left out from the end with a `+N`.
 

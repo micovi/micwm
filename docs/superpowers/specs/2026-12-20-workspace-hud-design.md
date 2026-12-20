@@ -19,26 +19,47 @@ workspace modifier is held.
 ## What it shows
 
 A floating strip, centred horizontally, 24 pt above the bottom edge of the usable area
-of the screen (so above a visible Dock). Translucent blurred background, rounded
-corners, colours from the existing `Role` palette, light or dark with the system.
+of the screen (so above a visible Dock). It is a capsule 80 pt high: its corner radius
+is half its height, and the pills in it are capsules 56 pt high, 12 pt from its edge.
+
+What it is on depends on the system:
+
+- macOS 26 and later: Liquid Glass. The strip is an `NSGlassEffectView` and the
+  visible workspace's pill a second one above it, tinted with the pill's colour, both
+  in one `NSGlassEffectContainerView`. Nothing is painted under the pills. Names,
+  counts and `+N` are drawn in AppKit's label colours (`labelColor`,
+  `secondaryLabelColor`), and letter tiles and chips are a trace of the label colour,
+  so all of them are dark on light glass and light on dark glass. The window has no
+  shadow of its own and is 20 pt larger than the strip on every side, so that the
+  shadow the glass draws is not cut off.
+- Older systems, where the class `NSGlassEffectView` does not exist: a blurred
+  background (`NSVisualEffectView`) with a wash of paper and a thin edge, and colours
+  from the existing `Role` palette. The window has the system's shadow.
+
+Which of the two is decided once, when the strip is made, by looking the glass classes
+up by name. Both are light or dark with the system.
 
 Inside, one pill per workspace, in workspace order:
 
-- The workspace name on the left, then one icon per app, 28 pt, in layout order (tiled
-  windows first, then floating), each app once.
+- The workspace name on the left, 17 pt, then one icon per app, 36 pt, in layout order
+  (tiled windows first, then floating), each app once.
 - An app with more than one window on that workspace carries a small count on the
   corner of its icon.
 - The app of the workspace's focused window has a dot under its icon.
-- The visible workspace's pill is filled with the colour of the focus border: the
-  `color` of the `border` setting, and the system's accent colour when no border is
-  set. The other pills are dimmed.
-- What is drawn on the visible pill follows how light its fill is. On a light fill
+- The visible workspace's pill has the colour of the focus border: the `color` of the
+  `border` setting, and the system's accent colour when no border is set. On glass it
+  is glass tinted with that colour, with a thin wash of the colour over it so that the
+  hue holds whatever is behind; without glass it is filled. The other pills have no
+  fill, and their icons are dimmed.
+- What is drawn on the visible pill follows how light its colour is. On a light one
   (yellow, orange, white) the name, the focus dot, `+N` and letter tiles are dark; on
   any other they are white, as on the system's blue. "Light" means white ink would
   have less than 3 to 1 contrast: a WCAG relative luminance above 0.3. The system's
   accent colour is resolved to sRGB at each draw and judged the same way.
 - An app whose icon cannot be found is drawn as a letter tile, as in the settings
   window.
+- A pill is never narrower than it is high: a short name alone, as on an empty visible
+  workspace, sits in the middle of a circle.
 
 Which workspaces: the ones the menu bar item lists, in the same order. That is every
 workspace with a tiled or floating window, plus the visible workspace even when it is
@@ -48,7 +69,7 @@ windows do not count.
 When there is too much to fit:
 
 1. A pill shows at most 6 icons, then a `+N` chip.
-2. If the strip is still wider than the screen minus 48 pt, icons shrink to 22 pt.
+2. If the strip is still wider than the screen minus 48 pt, icons shrink to 28 pt.
 3. If it is still too wide, pills other than the visible one show only the name and the
    number of apps, the number on a small chip so that it does not read as part of the
    name. An empty workspace shows only its name.
@@ -65,12 +86,14 @@ are `ctrl-alt-1` to `ctrl-alt-9`, both must be held. If the workspace bindings s
 modifier, or there are none, the HUD is off and one line in the log says why.
 
 - Held: when exactly the trigger modifiers are down (no extra modifier), a 200 ms timer
-  starts. When it ends with the modifiers still held, the strip fades in over 120 ms.
-- Released: the strip fades out over 80 ms. Every hide fades out this way.
+  starts. When it ends with the modifiers still held, the strip fades in over 180 ms
+  while it rises 10 pt into place, fast at first and slowing down.
+- Released: the strip fades out over 100 ms while it sinks 6 pt. Every hide fades out
+  this way.
 - While shown, the strip is redrawn after every change to the world: a workspace
   switch, a window moved, opened or closed, a focus change.
 - A key that is not a micwm binding, a mouse button press or a drag, while the
-  modifiers are held: the strip fades out over the same 80 ms and does not come back
+  modifiers are held: the strip fades out over the same 100 ms and does not come back
   until the modifiers are released. The same applies during the 200 ms wait, so
   typing `alt-t` or starting an `alt` drag never shows it.
 - A micwm binding (`alt-3`, `alt-h`) leaves the strip up.
@@ -200,14 +223,20 @@ keyboard's state (`NSEvent.modifierFlags`, the class method), whichever app is a
 - `examples/hud.rs --snapshot <dir>` renders the strip to PNG files off screen, light
   and dark: a usual strip, many workspaces, a crowded pill with `+N`, each fitting
   step, an empty visible workspace, a long name, a border colour of the user's own,
-  and a light border colour, which has dark ink on the visible pill.
+  and a light border colour, which has dark ink on the visible pill. Glass cannot be
+  rendered off screen, so a flat grey panel stands in for it and the visible pill is
+  filled; the ink, the sizes and the spacing are the real ones. Two of the cases are
+  also drawn as on a system without glass (`paper-*.png`).
 
 ### Wiring
 
 - `Desktop::show_hud(&mut self, strip: Option<&Strip>)`, empty by default; `Some`
   fades a hidden strip in and redraws a shown one at once, `None` fades it out. Fades
-  are numbered: the end of a fade takes the window off the screen only when it was a
-  fade out and no fade started after it, so a show during a fade out wins.
+  are numbered, and only the end of the fade started last does anything: after a fade
+  in it puts the window at its exact frame, after a fade out it takes the window off
+  the screen. So a show during a fade out wins, and hiding twice does no harm. A strip
+  caught in a fade out rises from where it is. A strip redrawn while it rises ends
+  the move, since its size may have changed.
   `Desktop::hud_timer(&mut self, generation: u64)`
   starts a thread that sleeps 200 ms and sends `DaemonInput::HudExpired(generation)`,
   as the shortcuts overlay does. `FakePlatform` records both.
