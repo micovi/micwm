@@ -1,8 +1,10 @@
 //! Commands from key bindings, the CLI, and the socket.
 
+use std::collections::BTreeMap;
+
 use super::focus::nearest;
 use super::{FocusRequest, Out, Request, World};
-use crate::command::{Command, FocusTarget};
+use crate::command::{Command, FocusTarget, MonitorTarget};
 use crate::error::Error;
 use crate::event::EventKind;
 use crate::geometry::{Direction, Rect, Size};
@@ -38,6 +40,15 @@ impl World {
             Command::MoveToWorkspaceFollow(name) => {
                 self.move_to_workspace(&name, Follow::Follow, out)
             }
+            Command::FocusMonitor(target) => {
+                self.focus_monitor(target, out);
+                Ok(())
+            }
+            Command::MoveToMonitor(target) => self.move_to_monitor(target, out),
+            Command::MoveWorkspaceToMonitor(target) => {
+                self.move_workspace_to_monitor(target, out);
+                Ok(())
+            }
             Command::Layout(kind) => self.set_layout(kind, out),
             Command::Close => {
                 out.close = Some(self.focused_window().ok_or(Error::NoFocusedWindow)?);
@@ -59,9 +70,10 @@ impl World {
         }
     }
 
-    /// Shows a workspace at the user's request and focuses its window.
-    fn switch_to(&mut self, id: WorkspaceId, out: &mut Out) {
-        if id != self.monitor.visible && self.workspaces.contains_key(&id) {
+    /// Shows a workspace at the user's request and focuses its window. One that is
+    /// shown on another monitor stays there, and that monitor gets the focus.
+    pub(super) fn switch_to(&mut self, id: WorkspaceId, out: &mut Out) {
+        if id != self.current() && self.workspaces.contains_key(&id) {
             self.assume_native_focus();
             self.show(id, out);
             self.focus_moved(id, Request::Ours, out);
@@ -87,14 +99,16 @@ impl World {
     }
 
     fn focus(&mut self, target: &FocusTarget, out: &mut Out) -> Result<(), Error> {
-        let window = match target {
+        let reach = match target {
             FocusTarget::Direction(direction) => self.neighbor(*direction)?,
-            FocusTarget::Next => self.cycle(Step::Next)?,
-            FocusTarget::Prev => self.cycle(Step::Prev)?,
-            FocusTarget::Target(target) => Some(self.focusable(target)?),
+            FocusTarget::Next => Reach::from(self.cycle(Step::Next)?),
+            FocusTarget::Prev => Reach::from(self.cycle(Step::Prev)?),
+            FocusTarget::Target(target) => Reach::Window(self.focusable(target)?),
         };
-        if let Some(window) = window {
-            self.focus_window(window, out);
+        match reach {
+            Reach::Window(window) => self.focus_window(window, out),
+            Reach::Workspace(workspace) => self.switch_to(workspace, out),
+            Reach::Nothing => {}
         }
         Ok(())
     }
@@ -109,37 +123,65 @@ impl World {
         }
     }
 
-    /// The nearest tiled window of the visible workspace in a direction. Zoom is
-    /// ignored: the tiled frames underneath decide.
+    /// What lies in a direction: the nearest tiled window of the focused workspace,
+    /// else the monitor on that side. Zoom is ignored: the tiled frames underneath
+    /// decide.
     ///
-    /// Floating windows are never a target, because they overlap the tiling and would
-    /// win by geometry over the tiled neighbor the user means. A focused floating
+    /// Floating windows are never a target by geometry, because they overlap the
+    /// tiling and would win over the tiled neighbor the user means. A focused floating
     /// window still counts as the origin, so a direction leads from it into the tiling;
     /// `focus next`, `focus prev`, and `focus <target>` reach floating windows.
-    fn neighbor(&self, direction: Direction) -> Result<Option<WindowId>, Error> {
-        let focused = self.focused_window().ok_or(Error::NoFocusedWindow)?;
-        let Some(workspace) = self.workspace(self.monitor.visible) else {
-            return Ok(None);
-        };
-        let minimums = self.minimums();
-        let frames = workspace.tree_frames(self.monitor.screen, self.gaps(), &minimums);
-        let own = self.windows.get(&focused).map(|window| {
-            if workspace.floating.contains(&focused) {
-                window.floating_frame
-            } else {
-                window.info.frame
+    ///
+    /// On the monitor on that side the nearest tiled window of its workspace is
+    /// found the same way; when none lines up with the origin, the focused window of
+    /// that workspace; when it has none, the workspace itself. Without a monitor there
+    /// nothing is found, which is an error only when no window has the focus.
+    fn neighbor(&self, direction: Direction) -> Result<Reach, Error> {
+        let focused = self.focused_window();
+        let origin = focused.and_then(|id| self.focus_origin(id));
+        if let (Some(origin), Some(focused)) = (origin, focused) {
+            let frames = self.tree_frames_of(self.current());
+            if let Some(found) = nearest(origin, direction, &frames, Some(focused)) {
+                return Ok(Reach::Window(found));
             }
-        });
-        let Some(origin) = frames.get(&focused).copied().or(own) else {
-            return Ok(None);
+        }
+        let Some(there) = self.visible_toward(MonitorTarget::Direction(direction)) else {
+            return focused
+                .map(|_| Reach::Nothing)
+                .ok_or(Error::NoFocusedWindow);
         };
-        Ok(nearest(origin, direction, &frames, focused))
+        let frames = self.tree_frames_of(there);
+        let across = origin.and_then(|origin| nearest(origin, direction, &frames, None));
+        let window = across.or_else(|| self.workspace(there).and_then(|ws| ws.focused));
+        Ok(window.map_or(Reach::Workspace(there), Reach::Window))
+    }
+
+    /// Where `focus <direction>` starts from: the tiled frame of the focused window,
+    /// the floating frame of one that floats, else the frame it was last seen at.
+    fn focus_origin(&self, focused: WindowId) -> Option<Rect> {
+        let here = self.current();
+        if let Some(frame) = self.tree_frames_of(here).get(&focused) {
+            return Some(*frame);
+        }
+        let window = self.windows.get(&focused)?;
+        let floats = self.workspace(here)?.floating.contains(&focused);
+        Some(if floats {
+            self.floating_frame(window)
+        } else {
+            window.info.frame
+        })
+    }
+
+    /// The frames of the tiled windows of a workspace on its monitor, without zoom.
+    fn tree_frames_of(&self, workspace: WorkspaceId) -> BTreeMap<WindowId, Rect> {
+        let minimums = self.minimums();
+        self.workspace(workspace).map_or_else(BTreeMap::new, |ws| {
+            ws.tree_frames(self.area_of(workspace), self.gaps(), &minimums)
+        })
     }
 
     fn cycle(&self, step: Step) -> Result<Option<WindowId>, Error> {
-        let order = self
-            .workspace(self.monitor.visible)
-            .map(super::Workspace::order);
+        let order = self.workspace(self.current()).map(super::Workspace::order);
         let order = order.unwrap_or_default();
         if order.is_empty() {
             return Err(Error::NoFocusedWindow);
@@ -160,10 +202,11 @@ impl World {
         let Some(workspace) = self.windows.get(&id).map(|window| window.workspace) else {
             return;
         };
+        let current = self.current();
         let Some(ws) = self.workspaces.get_mut(&workspace) else {
             return;
         };
-        let moved = ws.focused != Some(id) || self.monitor.visible != workspace;
+        let moved = ws.focused != Some(id) || current != workspace;
         ws.set_focus(Some(id));
         self.show(workspace, out);
         if moved {
@@ -175,7 +218,8 @@ impl World {
 
     fn layout(&mut self, command: LayoutCommand, out: &mut Out) -> Result<(), Error> {
         let focused = self.focused_tiled()?;
-        if let Some(workspace) = self.workspaces.get_mut(&self.monitor.visible)
+        let current = self.current();
+        if let Some(workspace) = self.workspaces.get_mut(&current)
             && workspace.engine.apply(focused, command)
         {
             out.touch();
@@ -187,7 +231,7 @@ impl World {
         let focused = self.focused_tiled()?;
         let other = self.resolve_window(target).one(target)?;
         let other = self.require_tiled(other)?;
-        let here = self.monitor.visible;
+        let here = self.current();
         let there = self
             .windows
             .get(&other)
@@ -220,7 +264,8 @@ impl World {
 
     fn zoom(&mut self, out: &mut Out) -> Result<(), Error> {
         let focused = self.focused_tiled()?;
-        if let Some(workspace) = self.workspaces.get_mut(&self.monitor.visible) {
+        let current = self.current();
+        if let Some(workspace) = self.workspaces.get_mut(&current) {
             workspace.zoomed = if workspace.zoomed == Some(focused) {
                 None
             } else {
@@ -233,18 +278,20 @@ impl World {
 
     fn float(&mut self, out: &mut Out) -> Result<(), Error> {
         let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
-        let (screen, gaps) = (self.monitor.screen, self.gaps());
-        let (Some(window), Some(workspace)) = (
-            self.windows.get_mut(&id),
-            self.workspaces.get_mut(&self.monitor.visible),
-        ) else {
+        let current = self.current();
+        let (screen, gaps) = (self.area_of(current), self.gaps());
+        let area = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
+        let minimum = self.windows.get(&id).map(|window| window.minimum);
+        let place = self.placed_on_host(current, centered(area, minimum.unwrap_or_default()));
+        let (Some(window), Some(workspace)) =
+            (self.windows.get_mut(&id), self.workspaces.get_mut(&current))
+        else {
             return Err(Error::NoFocusedWindow);
         };
         match window.state() {
             WindowState::Tiled => {
                 window.kind = WindowKind::Floating;
-                let area = screen.inset(i32::try_from(gaps).unwrap_or(i32::MAX));
-                window.floating_frame = centered(area, window.minimum);
+                window.floating = place;
                 workspace.add_floating(id);
             }
             WindowState::Floating => {
@@ -266,22 +313,13 @@ impl World {
         out: &mut Out,
     ) -> Result<(), Error> {
         let id = self.focused_window().ok_or(Error::NoFocusedWindow)?;
-        let from = self.monitor.visible;
+        let from = self.current();
         let to = self.ensure_workspace(name, out);
         if to == from {
             return Ok(());
         }
         self.assume_native_focus();
-        if let Some(workspace) = self.workspaces.get_mut(&from) {
-            workspace.detach(id);
-        }
-        if let Some(window) = self.windows.get_mut(&id) {
-            window.workspace = to;
-        }
-        self.attach(id);
-        if let Some(workspace) = self.workspaces.get_mut(&to) {
-            workspace.set_focus(Some(id));
-        }
+        self.send_window(id, from, to);
         out.touch();
         match follow {
             Follow::Stay => self.focus_moved(from, Request::Ours, out),
@@ -294,8 +332,9 @@ impl World {
     }
 
     fn set_layout(&mut self, kind: LayoutKind, out: &mut Out) -> Result<(), Error> {
-        let (screen, gaps) = (self.monitor.screen, self.gaps());
-        let Some(workspace) = self.workspaces.get_mut(&self.monitor.visible) else {
+        let current = self.current();
+        let (screen, gaps) = (self.area_of(current), self.gaps());
+        let Some(workspace) = self.workspaces.get_mut(&current) else {
             return Ok(());
         };
         if workspace.engine.kind() == kind {
@@ -324,6 +363,21 @@ impl World {
             out.publish(EventKind::ModeChanged { mode: name });
         }
         Ok(())
+    }
+}
+
+/// What `focus` found.
+#[derive(Debug, Clone, Copy)]
+enum Reach {
+    Window(WindowId),
+    /// A workspace without a window to focus, shown on another monitor.
+    Workspace(WorkspaceId),
+    Nothing,
+}
+
+impl From<Option<WindowId>> for Reach {
+    fn from(window: Option<WindowId>) -> Self {
+        window.map_or(Self::Nothing, Self::Window)
     }
 }
 

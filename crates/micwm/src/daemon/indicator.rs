@@ -1,30 +1,38 @@
-//! What the menu bar item shows: which workspaces are in use and which one is visible.
+//! What the menu bar item shows: which workspaces are in use, on which monitor, and
+//! which ones are visible.
 
 use std::cmp::Ordering;
 
-use micwm_core::{DEFAULT_MODE, WorkspaceView, World};
+use micwm_core::{DEFAULT_MODE, MonitorId, MonitorInfo, WorkspaceView, World, monitor};
 
 use crate::seams::{Indicator, IndicatorApp, IndicatorWorkspace};
 
 /// The indicator for a world.
 ///
-/// It lists the visible workspace and every other workspace that holds a window.
-/// Numbered workspaces come first in numeric order, then the named ones in
+/// It lists every visible workspace and every other workspace that holds a window,
+/// monitor after monitor from left to right, then top to bottom. Within a monitor the
+/// numbered workspaces come first in numeric order, then the named ones in
 /// alphabetical order. The mode is given when it is not the default one.
 pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
+    let positions = positions(world);
+    let focused = world.focused_monitor().visible;
     let mut shown = Vec::new();
     for workspace in world.workspaces() {
         if workspace.visible || !workspace.tiled.is_empty() || !workspace.floating.is_empty() {
-            shown.push(workspace);
+            shown.push((position_of(&positions, &workspace.monitor), workspace));
         }
     }
-    shown.sort_by(by_name);
+    shown.sort_by(|(a_position, a), (b_position, b)| {
+        a_position.cmp(b_position).then_with(|| by_name(a, b))
+    });
     let mut workspaces = Vec::new();
-    for workspace in shown {
+    for (position, workspace) in shown {
         let apps = apps_of(world, &workspace);
         workspaces.push(IndicatorWorkspace {
+            focused: workspace.id == focused,
             name: workspace.name,
             visible: workspace.visible,
+            monitor: position,
             apps,
         });
     }
@@ -35,6 +43,32 @@ pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
         mode,
         config_error: config_error.map(str::to_owned),
     }
+}
+
+/// Every monitor with its position from left to right, then top to bottom.
+fn positions(world: &World) -> Vec<(MonitorId, usize)> {
+    let mut infos: Vec<MonitorInfo> = Vec::with_capacity(world.monitors().len());
+    for monitor in world.monitors() {
+        infos.push(monitor.info.clone());
+    }
+    let mut positions = Vec::with_capacity(infos.len());
+    for (position, index) in monitor::ordered(&infos).into_iter().enumerate() {
+        if let Some(info) = infos.get(index) {
+            positions.push((info.id.clone(), position));
+        }
+    }
+    positions
+}
+
+/// The position of a monitor. A monitor that is not connected counts as the first;
+/// the model puts every workspace on a connected one.
+fn position_of(positions: &[(MonitorId, usize)], monitor: &MonitorId) -> usize {
+    for (id, position) in positions {
+        if id == monitor {
+            return *position;
+        }
+    }
+    0
 }
 
 /// The apps with windows on a workspace, each once, tiled windows first.
@@ -64,5 +98,78 @@ fn by_name(a: &WorkspaceView, b: &WorkspaceView) -> Ordering {
             let folded = a.name.to_lowercase().cmp(&b.name.to_lowercase());
             folded.then_with(|| a.name.cmp(&b.name))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use micwm_core::{Config, Input, MonitorId, MonitorInfo, Rect};
+
+    use super::*;
+
+    fn monitor(id: &str, x: i32, primary: bool) -> MonitorInfo {
+        let frame = Rect::new(x, 0, 1000, 600);
+        MonitorInfo {
+            id: MonitorId(id.to_owned()),
+            name: id.to_owned(),
+            frame,
+            usable: frame,
+            primary,
+        }
+    }
+
+    /// A world whose platform lists the right monitor `b` before the left one `a`.
+    fn two_monitors() -> World {
+        let mut world = World::new(Config::default(), monitor("b", 1000, false));
+        world
+            .apply(Input::MonitorsChanged(vec![
+                monitor("b", 1000, false),
+                monitor("a", 0, true),
+            ]))
+            .unwrap();
+        world
+    }
+
+    /// Each workspace as its name, monitor position, `visible`, and `focused`.
+    fn rows(indicator: &Indicator) -> Vec<(&str, usize, bool, bool)> {
+        let mut rows = Vec::new();
+        for workspace in &indicator.workspaces {
+            rows.push((
+                workspace.name.as_str(),
+                workspace.monitor,
+                workspace.visible,
+                workspace.focused,
+            ));
+        }
+        rows
+    }
+
+    #[test]
+    fn workspaces_are_grouped_by_monitor_from_left_to_right() {
+        let world = two_monitors();
+        let indicator = of(&world, None);
+        let groups: Vec<usize> = indicator.workspaces.iter().map(|w| w.monitor).collect();
+        assert_eq!(groups, vec![0, 1]);
+        assert_eq!(indicator.workspaces[0].name, "2");
+    }
+
+    #[test]
+    fn only_the_workspace_on_the_focused_monitor_is_focused() {
+        let world = two_monitors();
+        assert_eq!(world.focused_monitor().info.id, MonitorId("b".to_owned()));
+        let indicator = of(&world, None);
+        assert_eq!(
+            rows(&indicator),
+            vec![("2", 0, true, false), ("1", 1, true, true)]
+        );
+        assert_eq!(indicator.to_string(), "(2) | [1]");
+    }
+
+    #[test]
+    fn one_monitor_is_one_group_with_its_workspace_focused() {
+        let world = World::new(Config::default(), monitor("a", 0, true));
+        let indicator = of(&world, None);
+        assert_eq!(rows(&indicator), vec![("1", 0, true, true)]);
+        assert_eq!(indicator.to_string(), "[1]");
     }
 }

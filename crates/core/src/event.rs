@@ -5,6 +5,7 @@ use crate::config::Config;
 use crate::geometry::Rect;
 use crate::ids::{Revision, WindowId, WorkspaceId};
 use crate::layout::LayoutKind;
+use crate::monitor::MonitorInfo;
 use crate::window::{NativeState, WindowInfo};
 
 /// Whether the screen is locked.
@@ -41,9 +42,15 @@ pub enum Input {
         /// Its frame on screen.
         frame: Rect,
     },
-    /// The usable area of the monitor changed (the visible frame, without menu bar and
-    /// Dock).
-    ScreenChanged(Rect),
+    /// The left mouse button was released somewhere: a drag, if there was one, is
+    /// over. A window on screen that the user left with its center on another monitor
+    /// joins the workspace shown there. Frame reports alone never do that, since the
+    /// system also moves windows while displays change.
+    PointerReleased,
+    /// The connected monitors, all of them. Sent at start and whenever displays, the
+    /// Dock, or the menu bar change. An empty list is dropped: macOS reports none for
+    /// a moment while displays reconfigure.
+    MonitorsChanged(Vec<MonitorInfo>),
     /// The full list of windows that exist. Known windows missing from the list are
     /// removed unless locked, so the list must still contain windows of apps that did
     /// not answer. Frames in the list are taken as real and corrected where needed.
@@ -130,4 +137,6 @@ pub enum EventKind {
         /// Its new layout.
         layout: LayoutKind,
     },
+    /// Monitors were connected, disconnected, or changed shape.
+    MonitorsChanged,
 }

@@ -75,11 +75,69 @@ fn parses_every_spec_command() {
             Command::Exec(name("open -a Terminal")),
         ),
         ("shortcuts", Command::Shortcuts),
+        (
+            "focus-monitor left",
+            Command::FocusMonitor(MonitorTarget::Direction(Direction::Left)),
+        ),
+        (
+            "move-to-monitor next",
+            Command::MoveToMonitor(MonitorTarget::Next),
+        ),
+        (
+            "move-workspace-to-monitor prev",
+            Command::MoveWorkspaceToMonitor(MonitorTarget::Prev),
+        ),
     ];
     for (text, expected) in cases {
         assert_eq!(parse(text), Ok(expected.clone()), "{text}");
         assert_eq!(expected.to_string(), text);
     }
+}
+
+#[test]
+fn monitor_commands_parse_and_print() {
+    for text in [
+        "focus-monitor left",
+        "focus-monitor next",
+        "move-to-monitor prev",
+        "move-to-monitor down",
+        "move-workspace-to-monitor right",
+        "move-workspace-to-monitor up",
+    ] {
+        assert_eq!(text.parse::<Command>().unwrap().to_string(), text);
+    }
+    for command in [
+        "focus-monitor",
+        "move-to-monitor",
+        "move-workspace-to-monitor",
+    ] {
+        assert_eq!(
+            command.parse::<Command>(),
+            Err(ParseError::MissingArgument {
+                command,
+                argument: "a direction, `next`, or `prev`",
+            })
+        );
+    }
+    assert_eq!(
+        "focus-monitor sideways".parse::<Command>(),
+        Err(ParseError::InvalidMonitorTarget("sideways".to_owned()))
+    );
+    assert_eq!(
+        "move-to-monitor left right".parse::<Command>(),
+        Err(ParseError::UnexpectedArgument("right".to_owned()))
+    );
+}
+
+#[test]
+fn monitor_targets_parse_and_print() {
+    for text in ["left", "right", "up", "down", "next", "prev"] {
+        assert_eq!(text.parse::<MonitorTarget>().unwrap().to_string(), text);
+    }
+    assert_eq!(
+        "Next".parse::<MonitorTarget>(),
+        Err(ParseError::InvalidMonitorTarget("Next".to_owned()))
+    );
 }
 
 #[test]
@@ -224,6 +282,14 @@ fn focus_target() -> impl Strategy<Value = FocusTarget> {
     ]
 }
 
+fn monitor_target() -> impl Strategy<Value = MonitorTarget> {
+    prop_oneof![
+        direction().prop_map(MonitorTarget::Direction),
+        Just(MonitorTarget::Next),
+        Just(MonitorTarget::Prev),
+    ]
+}
+
 fn command() -> impl Strategy<Value = Command> {
     let percent = prop_oneof![-100i32..0, 1i32..=100].prop_map(|p| Percent::new(p).unwrap());
     prop_oneof![
@@ -241,6 +307,9 @@ fn command() -> impl Strategy<Value = Command> {
         Just(Command::WorkspaceBack),
         word().prop_map(Command::MoveToWorkspace),
         word().prop_map(Command::MoveToWorkspaceFollow),
+        monitor_target().prop_map(Command::FocusMonitor),
+        monitor_target().prop_map(Command::MoveToMonitor),
+        monitor_target().prop_map(Command::MoveWorkspaceToMonitor),
         prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
         Just(Command::Close),
         Just(Command::Shortcuts),

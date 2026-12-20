@@ -61,8 +61,12 @@ impl fmt::Display for PlatformFailure {
 pub struct IndicatorWorkspace {
     /// The workspace name.
     pub name: String,
-    /// Whether it is the workspace on screen.
+    /// Whether it is on screen, on any monitor.
     pub visible: bool,
+    /// The position of its monitor from left to right, then top to bottom.
+    pub monitor: usize,
+    /// Whether it is the workspace with the focus: the one on the focused monitor.
+    pub focused: bool,
     /// The apps with windows on it, each once: tiled windows in layout order first,
     /// then floating ones.
     pub apps: Vec<IndicatorApp>,
@@ -100,13 +104,16 @@ impl UpdateDisplay {
 /// The workspaces in use, the active mode, and a config that failed to load, for a
 /// menu bar item.
 ///
-/// As text it reads `1 [2] C (resize)`: the visible workspace in brackets, the mode in
-/// parentheses. The config error is not part of the text.
+/// As text it reads `1 [2] C (resize)`: the focused workspace in brackets, the mode in
+/// parentheses. With more monitors it reads `1 [2] | (3) C (resize)`: ` | ` between
+/// the workspaces of two monitors, and a workspace shown on a monitor without the
+/// focus in parentheses. The config error is not part of the text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Indicator {
     /// Updated independently from the layout revision.
     pub update: UpdateDisplay,
-    /// The visible workspace and every other one that holds a window, in display order.
+    /// Every visible workspace and every other one that holds a window, in display
+    /// order: monitor after monitor, so the workspaces of one monitor follow each other.
     pub workspaces: Vec<IndicatorWorkspace>,
     /// The mode, when it is not the default one.
     pub mode: Option<String>,
@@ -117,13 +124,19 @@ pub struct Indicator {
 impl fmt::Display for Indicator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut separator = "";
+        let mut monitor = None;
         for workspace in &self.workspaces {
-            if workspace.visible {
-                write!(f, "{separator}[{}]", workspace.name)?;
-            } else {
-                write!(f, "{separator}{}", workspace.name)?;
+            if monitor.is_some_and(|monitor| monitor != workspace.monitor) {
+                separator = " | ";
+            }
+            let name = &workspace.name;
+            match (workspace.visible, workspace.focused) {
+                (true, true) => write!(f, "{separator}[{name}]")?,
+                (true, false) => write!(f, "{separator}({name})")?,
+                (false, true | false) => write!(f, "{separator}{name}")?,
             }
             separator = " ";
+            monitor = Some(workspace.monitor);
         }
         if let Some(mode) = &self.mode {
             write!(f, "{separator}({mode})")?;
@@ -208,9 +221,18 @@ pub trait Desktop: Platform {
     /// it by itself after a while sends
     /// [`DaemonInput::ShortcutsExpired`](crate::queue::DaemonInput::ShortcutsExpired)
     /// with `generation`. The default shows nothing.
-    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
-        let _ = (sheet, generation);
+    fn show_shortcuts(&mut self, shortcuts: Option<Shortcuts<'_>>, generation: u64) {
+        let _ = (shortcuts, generation);
     }
+}
+
+/// The key binding overlay and where it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcuts<'a> {
+    /// What it lists.
+    pub sheet: &'a Cheatsheet,
+    /// The usable area of the focused monitor, in Accessibility coordinates.
+    pub area: Rect,
 }
 
 /// The ring around the focused window.
@@ -267,5 +289,60 @@ pub trait HotkeySink {
 impl<F: FnMut(&[(KeyChord, u32)]) -> Result<(), String>> HotkeySink for F {
     fn set(&mut self, bindings: &[(KeyChord, u32)]) -> Result<(), String> {
         self(bindings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace(name: &str, visible: bool, monitor: usize, focused: bool) -> IndicatorWorkspace {
+        IndicatorWorkspace {
+            name: name.to_owned(),
+            visible,
+            monitor,
+            focused,
+            apps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn monitors_are_separated_and_the_focused_one_is_bracketed() {
+        let indicator = Indicator {
+            workspaces: vec![
+                workspace("1", true, 0, true),
+                workspace("3", false, 0, false),
+                workspace("2", true, 1, false),
+            ],
+            ..Indicator::default()
+        };
+        assert_eq!(indicator.to_string(), "[1] 3 | (2)");
+    }
+
+    #[test]
+    fn one_monitor_reads_as_it_did_before_there_were_more() {
+        let indicator = Indicator {
+            workspaces: vec![
+                workspace("1", false, 0, false),
+                workspace("2", true, 0, true),
+                workspace("C", false, 0, false),
+            ],
+            mode: Some("resize".to_owned()),
+            ..Indicator::default()
+        };
+        assert_eq!(indicator.to_string(), "1 [2] C (resize)");
+    }
+
+    #[test]
+    fn the_mode_follows_the_last_monitor_after_a_space() {
+        let indicator = Indicator {
+            workspaces: vec![
+                workspace("1", true, 0, false),
+                workspace("2", true, 1, true),
+            ],
+            mode: Some("resize".to_owned()),
+            ..Indicator::default()
+        };
+        assert_eq!(indicator.to_string(), "(1) | [2] (resize)");
     }
 }

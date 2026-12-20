@@ -9,6 +9,7 @@ use crate::geometry::Rect;
 use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 use crate::key::KeyChord;
 use crate::layout::LayoutKind;
+use crate::monitor::MonitorId;
 use crate::target::{ObjectId, Resolved, Target, window_has_name};
 use crate::window::{WindowKind, WindowState};
 
@@ -29,7 +30,8 @@ pub struct WindowView {
     pub workspace: WorkspaceId,
     /// The lifecycle state.
     pub state: WindowState,
-    /// Whether this is the focused window of the visible workspace.
+    /// Whether this is the focused window: the one that has the focus on the
+    /// workspace shown on the focused monitor.
     pub focused: bool,
 }
 
@@ -40,11 +42,15 @@ pub struct WorkspaceView {
     pub id: WorkspaceId,
     /// The name.
     pub name: String,
+    /// The ID of the monitor the workspace is on now: its home when that is
+    /// connected, else the primary one.
+    pub monitor: MonitorId,
     /// The layout engine in use.
     pub layout: LayoutKind,
-    /// Whether the workspace is on screen.
+    /// Whether the workspace is shown on its monitor.
     pub visible: bool,
-    /// The window that has focus when the workspace is visible.
+    /// The window that has the focus of the workspace. It is the focused window
+    /// while the workspace is shown on the focused monitor.
     pub focused: Option<WindowId>,
     /// The tiled windows in layout order.
     pub tiled: Vec<WindowId>,
@@ -104,8 +110,12 @@ impl World {
         WorkspaceView {
             id: workspace.id,
             name: workspace.name.clone(),
+            monitor: self
+                .monitors
+                .get(self.host(workspace.id))
+                .map_or_else(|| self.focused.clone(), |m| m.info.id.clone()),
             layout: workspace.engine.kind(),
-            visible: workspace.id == self.monitor.visible,
+            visible: self.is_shown(workspace.id),
             focused: workspace.focused,
             tiled: workspace.engine.windows(),
             floating: workspace.floating.clone(),
@@ -113,15 +123,15 @@ impl World {
         }
     }
 
-    /// The focused window: the focus of the visible workspace.
+    /// The focused window: the focus of the workspace shown on the focused monitor.
     #[must_use]
     pub fn focused_window(&self) -> Option<WindowId> {
-        self.workspace(self.monitor.visible)?.focused
+        self.workspace(self.current())?.focused
     }
 
     /// The focused window and the frame it was last seen at, for a focus border: only
     /// for a tiled or floating window on screen while the session is unlocked. `None`
-    /// while its last report is from the parking corner.
+    /// while its last report is from a place it was parked at.
     #[must_use]
     pub fn focus_frame(&self) -> Option<(WindowId, Rect)> {
         if self.lock == LockState::Locked {
@@ -136,15 +146,24 @@ impl World {
             }
         }
         let frame = window.info.frame;
-        let on_screen =
-            window.workspace == self.monitor.visible && (frame.x, frame.y) != self.park_corner();
+        let on_screen = self.is_shown(window.workspace) && !self.is_from_parking(id, frame);
         on_screen.then_some((id, frame))
     }
 
-    /// The monitor: its usable area and the visible workspace.
+    /// The connected monitors, in platform order, with the workspace each shows.
     #[must_use]
-    pub const fn monitor(&self) -> Monitor {
-        self.monitor
+    pub fn monitors(&self) -> &[Monitor] {
+        &self.monitors
+    }
+
+    /// The monitor that has the focus.
+    ///
+    /// # Panics
+    ///
+    /// Never: a world always has a monitor.
+    #[must_use]
+    pub fn focused_monitor(&self) -> &Monitor {
+        &self.monitors[self.focused_index()]
     }
 
     /// The current binding mode.
@@ -222,7 +241,7 @@ impl World {
     }
 
     fn window_at(&self, position: usize) -> Option<WindowId> {
-        let order = self.workspace(self.monitor.visible)?.order();
+        let order = self.workspace(self.current())?.order();
         order.get(position.checked_sub(1)?).copied()
     }
 
@@ -243,7 +262,7 @@ impl World {
         let mut matches = Vec::new();
         for (index, workspace) in self.workspaces.values().enumerate() {
             let hit = match target {
-                Target::Focused => workspace.id == self.monitor.visible,
+                Target::Focused => workspace.id == self.current(),
                 Target::Window(_) => false,
                 Target::Workspace(id) => workspace.id == *id,
                 Target::Position(position) => index + 1 == *position,

@@ -5,17 +5,17 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
-use micwm_macos::shortcuts::Cheatsheet;
+use micwm_core::{MonitorInfo, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::{
-    Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, ShortcutsOverlay,
+    Backend, Chip, ChipStyle, FailureRecord, FocusBorder, MenuBarItem, Segment, ShortcutsOverlay,
 };
 
 use super::menu::{self, Menu, MenuContext};
 use crate::log;
 use crate::queue::{DaemonInput, DaemonSender};
 use crate::seams::{
-    Border, Desktop, DesktopStatus, Indicator, IndicatorApp, PlatformFailure, SweepReason, Swept,
+    Border, Desktop, DesktopStatus, Indicator, IndicatorApp, IndicatorWorkspace, PlatformFailure,
+    Shortcuts, SweepReason, Swept,
 };
 
 /// The menu bar item: it shows the workspaces in use, and a click opens its menu
@@ -65,22 +65,11 @@ impl StatusMenu {
         }
     }
 
-    /// The visible workspace as a filled chip, the others as plain text, the mode as
-    /// a note after them; the menu to match.
+    /// The workspaces as chips ([`segments`]), the mode as a note after them; the menu
+    /// to match.
     fn show(&mut self, indicator: &Indicator) {
         menu::updates::refresh(&indicator.update);
-        let mut chips = Vec::with_capacity(indicator.workspaces.len());
-        for workspace in &indicator.workspaces {
-            let style = if workspace.visible {
-                ChipStyle::Filled
-            } else {
-                ChipStyle::Plain
-            };
-            chips.push(Chip {
-                text: workspace.name.clone(),
-                style,
-            });
-        }
+        let segments = segments(indicator);
         let note = if indicator.update.available() {
             Some(
                 indicator
@@ -92,11 +81,39 @@ impl StatusMenu {
             indicator.mode.clone()
         };
         let mut item = self.item.borrow_mut();
-        item.show(&chips, note.as_deref());
+        item.show(&segments, note.as_deref());
         let menu = Menu::build(indicator, self.context.files(), &app_name);
         item.set_menu(menu.entries());
         *self.menu.borrow_mut() = menu;
         indicator.clone_into(&mut self.indicator.borrow_mut());
+    }
+}
+
+/// What the menu bar item draws for an indicator: one chip per workspace and a
+/// separator wherever the next workspace is on another monitor.
+fn segments(indicator: &Indicator) -> Vec<Segment> {
+    let mut segments = Vec::with_capacity(indicator.workspaces.len());
+    let mut monitor = None;
+    for workspace in &indicator.workspaces {
+        if monitor.is_some_and(|monitor| monitor != workspace.monitor) {
+            segments.push(Segment::Separator);
+        }
+        monitor = Some(workspace.monitor);
+        segments.push(Segment::Chip(Chip {
+            text: workspace.name.clone(),
+            style: chip_style(workspace),
+        }));
+    }
+    segments
+}
+
+/// The focused workspace is filled, one shown on a monitor without the focus is
+/// outlined, and one that is not on screen is plain text.
+const fn chip_style(workspace: &IndicatorWorkspace) -> ChipStyle {
+    match (workspace.visible, workspace.focused) {
+        (true, true) => ChipStyle::Filled,
+        (true, false) => ChipStyle::Outlined,
+        (false, true | false) => ChipStyle::Plain,
     }
 }
 
@@ -161,8 +178,8 @@ impl Platform for MacDesktop {
         self.backend.sweep()
     }
 
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        self.backend.screen()
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        self.backend.monitors()
     }
 }
 
@@ -234,8 +251,8 @@ impl Desktop for MacDesktop {
         }
     }
 
-    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
-        let Some(sheet) = sheet else {
+    fn show_shortcuts(&mut self, shortcuts: Option<Shortcuts<'_>>, generation: u64) {
+        let Some(shortcuts) = shortcuts else {
             if let Some(overlay) = &self.shortcuts {
                 overlay.hide();
             }
@@ -251,7 +268,7 @@ impl Desktop for MacDesktop {
             }
         }
         if let Some(overlay) = &self.shortcuts {
-            overlay.show(sheet);
+            overlay.show(shortcuts.sheet, shortcuts.area);
         }
         let daemon = self.daemon.clone();
         let timer = thread::Builder::new()
@@ -285,6 +302,88 @@ mod tests {
     use micwm_macos::AxCall;
 
     use super::*;
+    use crate::seams::IndicatorWorkspace;
+
+    fn workspace(name: &str, visible: bool, monitor: usize, focused: bool) -> IndicatorWorkspace {
+        IndicatorWorkspace {
+            name: name.to_owned(),
+            visible,
+            monitor,
+            focused,
+            apps: Vec::new(),
+        }
+    }
+
+    fn chip(text: &str, style: ChipStyle) -> Segment {
+        Segment::Chip(Chip {
+            text: text.to_owned(),
+            style,
+        })
+    }
+
+    #[test]
+    fn the_focused_workspace_is_filled_and_one_shown_elsewhere_outlined() {
+        let indicator = Indicator {
+            workspaces: vec![
+                workspace("1", true, 0, true),
+                workspace("3", false, 0, false),
+                workspace("2", true, 1, false),
+                workspace("4", false, 1, false),
+            ],
+            ..Indicator::default()
+        };
+        assert_eq!(
+            segments(&indicator),
+            vec![
+                chip("1", ChipStyle::Filled),
+                chip("3", ChipStyle::Plain),
+                Segment::Separator,
+                chip("2", ChipStyle::Outlined),
+                chip("4", ChipStyle::Plain),
+            ]
+        );
+    }
+
+    #[test]
+    fn one_monitor_has_no_separator_and_no_outlined_chip() {
+        let indicator = Indicator {
+            workspaces: vec![
+                workspace("1", false, 0, false),
+                workspace("2", true, 0, true),
+                workspace("C", false, 0, false),
+            ],
+            ..Indicator::default()
+        };
+        assert_eq!(
+            segments(&indicator),
+            vec![
+                chip("1", ChipStyle::Plain),
+                chip("2", ChipStyle::Filled),
+                chip("C", ChipStyle::Plain),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_workspace_is_drawn_by_where_it_shows() {
+        assert_eq!(
+            chip_style(&workspace("1", true, 0, true)),
+            ChipStyle::Filled
+        );
+        assert_eq!(
+            chip_style(&workspace("1", true, 0, false)),
+            ChipStyle::Outlined
+        );
+        assert_eq!(
+            chip_style(&workspace("1", false, 0, false)),
+            ChipStyle::Plain
+        );
+        // Focus implies being shown; a hidden workspace is never drawn as focused.
+        assert_eq!(
+            chip_style(&workspace("1", false, 0, true)),
+            ChipStyle::Plain
+        );
+    }
 
     #[test]
     fn a_failure_record_keeps_its_count_apart() {

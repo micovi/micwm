@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{MonitorInfo, Platform, PlatformError, Rect, WindowId, WindowInfo};
 
 use crate::log;
 use crate::seams::{
@@ -45,8 +45,8 @@ impl<P: Platform> Platform for DryRun<P> {
         self.inner.sweep()
     }
 
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        self.inner.screen()
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        self.inner.monitors()
     }
 }
 
@@ -127,7 +127,7 @@ mod tests {
         fake.state().status.timeouts = 4;
         let mut dry = DryRun::new(fake.clone());
         assert_eq!(dry.sweep().unwrap().len(), 1);
-        assert_eq!(dry.screen(), Ok(SCREEN));
+        assert_eq!(dry.monitors(), Ok(vec![MonitorInfo::primary(SCREEN)]));
         assert_eq!(
             dry.status(),
             DesktopStatus {

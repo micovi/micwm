@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::geometry::{Direction, Orientation, Rect};
 use crate::ids::WindowId;
 
-/// The window nearest to `origin` toward `direction`.
+/// The window nearest to `origin` toward `direction`, `skip` left out.
 ///
 /// A candidate must have its center beyond the origin's center and must overlap the
 /// origin across the direction. The smallest gap between the facing edges wins; ties go
@@ -14,11 +14,11 @@ pub(super) fn nearest(
     origin: Rect,
     direction: Direction,
     candidates: &BTreeMap<WindowId, Rect>,
-    skip: WindowId,
+    skip: Option<WindowId>,
 ) -> Option<WindowId> {
     let mut best: Option<((i64, i64), WindowId)> = None;
     for (id, rect) in candidates {
-        if *id == skip {
+        if Some(*id) == skip {
             continue;
         }
         let Some(score) = score(origin, *rect, direction) else {
@@ -96,7 +96,13 @@ mod tests {
             (3, Rect::new(500, 300, 500, 300)),
         ]);
         let go = |from: u32, direction| {
-            nearest(frames[&WindowId(from)], direction, &frames, WindowId(from)).map(|id| id.0)
+            nearest(
+                frames[&WindowId(from)],
+                direction,
+                &frames,
+                Some(WindowId(from)),
+            )
+            .map(|id| id.0)
         };
         assert_eq!(go(1, Direction::Right), Some(2));
         assert_eq!(go(2, Direction::Down), Some(3));
@@ -117,7 +123,7 @@ mod tests {
         ]);
         // 2 and 3 are equally close; 3 is better aligned. 4 does not overlap vertically.
         assert_eq!(
-            nearest(origin, Direction::Right, &frames, WindowId(9)),
+            nearest(origin, Direction::Right, &frames, None),
             Some(WindowId(3))
         );
     }

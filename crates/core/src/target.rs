@@ -6,17 +6,17 @@ use std::str::FromStr;
 use crate::error::{Error, ParseError};
 use crate::ids::{WindowId, WorkspaceId};
 
-/// The word for the focused window (or the visible workspace).
+/// The word for the focused window (or the focused workspace).
 pub const FOCUSED: &str = "focused";
 
 /// Names a window or a workspace.
 ///
 /// | Text | Meaning |
 /// |---|---|
-/// | `focused` | the focused window; for workspaces, the visible one |
+/// | `focused` | the focused window; for workspaces, the one shown on the focused monitor |
 /// | `window:<id>` | the window with that ID |
 /// | `workspace:<id>` | the workspace with that ID |
-/// | `#<n>` | position, counted from 1: the n-th window of the visible workspace (tiled in tree order, then floating), or the n-th workspace in creation order |
+/// | `#<n>` | position, counted from 1: the n-th window of the focused workspace (tiled in tree order, then floating), or the n-th workspace in creation order |
 /// | anything else | a name: a workspace name, or for windows an app ID (`com.apple.finder`), its last part (`finder`), or an exact title; app IDs compare without case |
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Target {

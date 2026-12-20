@@ -1,6 +1,6 @@
 //! One-line descriptions of inputs and effects for the verbose log.
 
-use micwm_core::{Effect, Input, WindowInfo};
+use micwm_core::{Effect, Input, MonitorInfo, WindowInfo};
 
 use crate::queue::DaemonInput;
 
@@ -13,6 +13,18 @@ fn window(info: &WindowInfo) -> String {
     )
 }
 
+/// A monitor as the platform described it.
+fn monitor(info: &MonitorInfo) -> String {
+    format!(
+        "{} {:?} frame {} usable {}{}",
+        info.id,
+        info.name,
+        info.frame,
+        info.usable,
+        if info.primary { " primary" } else { "" }
+    )
+}
+
 fn platform(input: &Input) -> String {
     match input {
         Input::WindowAppeared(info) => format!("window appeared: {}", window(info)),
@@ -20,7 +32,15 @@ fn platform(input: &Input) -> String {
         Input::WindowFocused(id) => format!("window focused: {id}"),
         Input::NativeStateChanged { id, state } => format!("native state of {id}: {state:?}"),
         Input::FrameObserved { id, frame } => format!("frame of {id} observed: {frame}"),
-        Input::ScreenChanged(screen) => format!("screen: {screen}"),
+        Input::PointerReleased => "pointer released".to_owned(),
+        Input::MonitorsChanged(monitors) => {
+            let mut text = format!("monitors: {}", monitors.len());
+            for info in monitors {
+                text.push_str("\n    ");
+                text.push_str(&monitor(info));
+            }
+            text
+        }
         Input::Sweep(windows) => {
             let mut text = format!("sweep with {} windows", windows.len());
             for info in windows {
@@ -111,6 +131,26 @@ mod tests {
         );
         assert!(text.contains("com.example.app Tiled at "), "{text}");
         assert!(!text.contains("title"), "{text}");
+    }
+
+    #[test]
+    fn a_monitor_change_lists_every_monitor() {
+        let mut second = MonitorInfo::primary(Rect::new(800, 0, 400, 300));
+        second.id = micwm_core::MonitorId("B".to_owned());
+        second.name = "Side".to_owned();
+        second.primary = false;
+        let monitors = vec![MonitorInfo::primary(Rect::new(0, 0, 800, 600)), second];
+        let text = input(&DaemonInput::Platform(Input::MonitorsChanged(monitors)));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], "monitors: 2");
+        assert!(
+            lines[1].starts_with("    primary \"primary\" frame "),
+            "{text}"
+        );
+        assert!(lines[1].ends_with(" primary"), "{text}");
+        assert!(lines[2].starts_with("    B \"Side\" frame "), "{text}");
+        assert!(!lines[2].ends_with(" primary"), "{text}");
     }
 
     #[test]

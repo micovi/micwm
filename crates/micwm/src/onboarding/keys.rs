@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use micwm_core::{
     Command, Config, DEFAULT_MODE, Direction, FocusTarget, KeyChord, Modifier, Modifiers,
+    MonitorTarget,
 };
 use micwm_macos::onboarding::{KeyPart, KeyRow};
 use micwm_macos::shortcuts::{Cheatsheet, Section};
@@ -217,6 +218,21 @@ fn group(config: &Config, mode: &str) -> Vec<Grouped> {
     out.extend(directional(&mut left, "Resize", resize_direction));
     out.extend(directional(&mut left, "Focus", focus_direction));
     out.extend(directional(&mut left, "Move window", move_direction));
+    out.extend(directional(
+        &mut left,
+        "Focus monitor",
+        focus_monitor_direction,
+    ));
+    out.extend(directional(
+        &mut left,
+        "Send to monitor",
+        send_monitor_direction,
+    ));
+    out.extend(directional(
+        &mut left,
+        "Move workspace to monitor",
+        workspace_monitor_direction,
+    ));
     out.extend(named(&mut left, "Workspace", workspace_name));
     out.extend(named(&mut left, "Send to workspace", send_name));
     out.extend(named(&mut left, "Send and follow", follow_name));
@@ -263,6 +279,30 @@ fn move_direction(command: &Command) -> Option<Direction> {
 
 fn resize_direction(command: &Command) -> Option<Direction> {
     if let Command::Resize { direction, .. } = command {
+        Some(*direction)
+    } else {
+        None
+    }
+}
+
+fn focus_monitor_direction(command: &Command) -> Option<Direction> {
+    if let Command::FocusMonitor(MonitorTarget::Direction(direction)) = command {
+        Some(*direction)
+    } else {
+        None
+    }
+}
+
+fn send_monitor_direction(command: &Command) -> Option<Direction> {
+    if let Command::MoveToMonitor(MonitorTarget::Direction(direction)) = command {
+        Some(*direction)
+    } else {
+        None
+    }
+}
+
+fn workspace_monitor_direction(command: &Command) -> Option<Direction> {
+    if let Command::MoveWorkspaceToMonitor(MonitorTarget::Direction(direction)) = command {
         Some(*direction)
     } else {
         None
@@ -844,6 +884,34 @@ mod tests {
                 "~to finish"
             ])
         );
+    }
+
+    #[test]
+    fn monitor_commands_group_by_direction_and_the_rest_keep_their_text() {
+        let rows = key_rows(&config(
+            r#"local m = require("micwm")
+            for key, direction in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+              m.bind("ctrl-alt-" .. key, "focus-monitor " .. direction)
+              m.bind("ctrl-alt-shift-" .. key, "move-to-monitor " .. direction)
+              m.bind("ctrl-cmd-" .. key, "move-workspace-to-monitor " .. direction)
+            end
+            m.bind("alt-o", "focus-monitor next")
+            m.bind("alt-shift-o", "move-to-monitor prev")
+            m.bind("alt-p", "move-workspace-to-monitor next")"#,
+        ));
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Focus monitor",
+                "Send to monitor",
+                "Move workspace to monitor",
+                "Focus-monitor next",
+                "Move-workspace-to-monitor next",
+                "Move-to-monitor prev",
+            ]
+        );
+        assert_eq!(rows[0].parts, caps(&["⌃", "⌥", "~+", "H", "J", "K", "L"]));
     }
 
     #[test]
