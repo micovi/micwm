@@ -156,6 +156,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::hud::strategies::modifiers;
 
     const ALT: Modifiers = Modifiers::NONE.with(Modifier::Alt);
     const ALT_SHIFT: Modifiers = ALT.with(Modifier::Shift);
@@ -452,50 +453,108 @@ mod tests {
         assert_eq!(machine.feed(Event::Modifiers(ALT)), Some(1));
     }
 
-    fn modifiers() -> impl Strategy<Value = Modifiers> {
-        any::<[bool; 4]>().prop_map(|held| {
-            let mut modifiers = Modifiers::NONE;
-            for (modifier, held) in Modifier::ALL.into_iter().zip(held) {
-                if held {
-                    modifiers = modifiers.with(modifier);
-                }
-            }
-            modifiers
-        })
+    /// One step of a run: an event, or the end of the timer started last, which is
+    /// what moves the machine on to showing and keeps it there.
+    #[derive(Debug, Clone, Copy)]
+    enum Step {
+        Feed(Event),
+        ExpireLatest,
     }
 
-    fn event() -> impl Strategy<Value = Event> {
+    fn step() -> impl Strategy<Value = Step> {
         prop_oneof![
-            modifiers().prop_map(Event::Modifiers),
-            Just(Event::Key),
-            Just(Event::Pointer),
-            (0..5_u64).prop_map(Event::Expired),
+            3 => modifiers().prop_map(|held| Step::Feed(Event::Modifiers(held))),
+            // Mostly the trigger itself, so that runs arm often.
+            3 => Just(Step::Feed(Event::Modifiers(ALT))),
+            1 => Just(Step::Feed(Event::Key)),
+            1 => Just(Step::Feed(Event::Pointer)),
+            1 => (0..5_u64).prop_map(|stale| Step::Feed(Event::Expired(stale))),
+            4 => Just(Step::ExpireLatest),
         ]
+    }
+
+    /// Feeds `steps` to `machine` and calls `after` with the machine and the event
+    /// after each one. Returns how often the strip was showing.
+    fn run(machine: &mut Machine, steps: &[Step], mut after: impl FnMut(&Machine, Event)) -> usize {
+        let mut latest = 0;
+        let mut shown = 0;
+        for step in steps {
+            let event = match *step {
+                Step::Feed(event) => event,
+                Step::ExpireLatest => Event::Expired(latest),
+            };
+            if let Some(generation) = machine.feed(event) {
+                latest = generation;
+            }
+            shown += usize::from(machine.is_shown());
+            after(machine, event);
+        }
+        shown
+    }
+
+    #[test]
+    fn the_runs_of_the_property_tests_reach_the_shown_strip() {
+        let steps = [
+            Step::Feed(Event::Modifiers(ALT)),
+            Step::ExpireLatest,
+            Step::ExpireLatest,
+            Step::Feed(Event::Key),
+            Step::ExpireLatest,
+        ];
+        let mut seen = Vec::new();
+        let shown = run(&mut machine(), &steps, |machine, _| {
+            seen.push(machine.is_shown());
+        });
+        assert_eq!(seen, vec![false, true, true, false, false]);
+        assert_eq!(shown, 2);
     }
 
     proptest! {
         #[test]
-        fn releasing_the_trigger_always_ends_idle(events in vec(event(), 0..40)) {
+        fn releasing_the_trigger_always_ends_idle(steps in vec(step(), 0..40)) {
             let mut machine = machine();
-            for event in events {
-                machine.feed(event);
-            }
+            run(&mut machine, &steps, |_, _| {});
             machine.feed(Event::Modifiers(Modifiers::NONE));
             prop_assert!(!machine.is_shown());
             prop_assert!(machine.feed(Event::Modifiers(ALT)).is_some());
         }
 
         #[test]
-        fn the_strip_shows_only_with_the_trigger_held(events in vec(event(), 0..40)) {
-            let mut machine = machine();
+        fn the_strip_shows_only_with_the_trigger_held(steps in vec(step(), 0..40)) {
             let mut held = Modifiers::NONE;
-            for event in events {
+            let mut broken = None;
+            run(&mut machine(), &steps, |machine, event| {
                 if let Event::Modifiers(now) = event {
                     held = now;
                 }
-                machine.feed(event);
-                prop_assert!(!machine.is_shown() || held.includes(ALT));
-            }
+                if machine.is_shown() && !held.includes(ALT) {
+                    broken = Some(event);
+                }
+            });
+            prop_assert_eq!(broken, None);
+        }
+
+        /// A key or the pointer with the trigger held keeps the strip away until a
+        /// report of the modifiers without the trigger.
+        #[test]
+        fn a_key_keeps_the_strip_away_until_release(steps in vec(step(), 0..60)) {
+            let mut held = Modifiers::NONE;
+            let mut interrupted = false;
+            let mut broken = None;
+            run(&mut machine(), &steps, |machine, event| {
+                match event {
+                    Event::Modifiers(now) => {
+                        held = now;
+                        interrupted &= now.includes(ALT);
+                    }
+                    Event::Key | Event::Pointer => interrupted |= held.includes(ALT),
+                    Event::Expired(_) => {}
+                }
+                if interrupted && machine.is_shown() {
+                    broken = Some(event);
+                }
+            });
+            prop_assert_eq!(broken, None);
         }
     }
 }

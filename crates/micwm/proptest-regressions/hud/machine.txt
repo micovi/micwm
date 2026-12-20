@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 295693c5865d807298be101437efae35633cbfcb6d5b2f42ccdde070bacfbba9 # shrinks to steps = [Feed(Modifiers(Modifiers(6))), Feed(Key), Feed(Modifiers(Modifiers(2))), Feed(Expired(1))]
