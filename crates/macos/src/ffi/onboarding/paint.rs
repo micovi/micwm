@@ -180,9 +180,8 @@ impl Painter {
         NSBezierPath::bezierPathWithOvalInRect(ns_rect(rect)).fill();
     }
 
-    /// Fills a circle with a colour that is not one of the palette's roles: a colour
-    /// the focus border can have.
-    pub fn disc(&self, center: (f64, f64), radius: f64, paint: Paint) {
+    /// Sets the fill to a colour that is not one of the palette's roles.
+    fn set_fill(&self, paint: Paint) {
         let color = match paint {
             Paint::Accent => NSColor::controlAccentColor(),
             Paint::Srgb(red, green, blue) => {
@@ -195,6 +194,12 @@ impl Painter {
         } else {
             color.setFill();
         }
+    }
+
+    /// Fills a circle with a colour that is not one of the palette's roles: a colour
+    /// the focus border can have.
+    pub fn disc(&self, center: (f64, f64), radius: f64, paint: Paint) {
+        self.set_fill(paint);
         let rect = Box2 {
             x: center.0 - radius,
             y: center.1 - radius,
@@ -202,6 +207,13 @@ impl Painter {
             h: radius * 2.0,
         };
         NSBezierPath::bezierPathWithOvalInRect(ns_rect(rect)).fill();
+    }
+
+    /// Fills a rounded rectangle with a colour the focus border can have.
+    pub fn fill_paint(&self, rect: Box2, radius: f64, paint: Paint) {
+        self.set_fill(paint);
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(ns_rect(rect), radius, radius)
+            .fill();
     }
 
     /// Strokes an arc, angles in degrees, clockwise on screen from `start` to `end`.
@@ -288,6 +300,14 @@ impl Painter {
     /// a daylight scene stay in daylight.
     pub fn daylight(&self, draw: impl FnOnce()) {
         let dark = self.dark.replace(false);
+        draw();
+        self.dark.set(dark);
+    }
+
+    /// Runs `draw` in the dark palette whatever the appearance: what sits on the accent
+    /// colour is drawn as it is at night, light on dark.
+    pub fn night(&self, draw: impl FnOnce()) {
+        let dark = self.dark.replace(true);
         draw();
         self.dark.set(dark);
     }

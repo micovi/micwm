@@ -26,7 +26,7 @@ mod panel;
 use crate::error::Error;
 use crate::ffi::appkit::main_thread;
 use crate::ffi::onboarding::Canvas;
-use crate::ffi::shortcuts::OverlayWindow;
+use crate::ffi::shortcuts::{OverlayWindow, Place};
 
 /// The overlay. Lives on the main thread.
 pub struct ShortcutsOverlay {
@@ -57,8 +57,12 @@ impl ShortcutsOverlay {
         let (blocks, height) = panel::layout(sheet, usable - 2.0 * panel::MARGIN);
         let canvas = Canvas::new(mtm, panel::frame(height));
         canvas.on_draw(move |p| panel::draw(p, &blocks));
-        self.window
-            .show(mtm, &canvas, (panel::WIDTH, height), panel::MARGIN);
+        self.window.show(
+            mtm,
+            &canvas,
+            (panel::WIDTH, height),
+            Place::Right(panel::MARGIN),
+        );
     }
 
     /// Takes the overlay off the screen.
