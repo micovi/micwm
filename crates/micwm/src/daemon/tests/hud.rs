@@ -1,6 +1,6 @@
 //! The workspace strip: when the daemon shows it, redraws it and hides it.
 
-use micwm_core::{Config, Input, Modifier, Modifiers};
+use micwm_core::{BorderColor, BorderStyle, Config, Input, Modifier, Modifiers};
 use micwm_ipc::{Outcome, Reply, Request};
 use micwm_macos::Watched;
 use micwm_macos::hud::{Pill, PillApp, Strip};
@@ -37,7 +37,10 @@ fn pill(name: &str, visible: bool, apps: &[(&str, usize, bool)]) -> Pill {
 }
 
 fn strip(pills: Vec<Pill>) -> Strip {
-    Strip { pills }
+    Strip {
+        pills,
+        ..Strip::default()
+    }
 }
 
 impl Rig {
@@ -328,5 +331,32 @@ fn the_strip_lists_the_workspaces_of_the_menu_bar_item_in_its_order() {
             pill("web", false, &[("com.example.a", 1, true)]),
         ]))],
         "workspace 1 is empty and hidden, so it is left out"
+    );
+}
+
+#[test]
+fn the_visible_pill_has_the_colour_of_the_focus_border() {
+    let rig = Rig::showing();
+    let shown = rig.daemon.hud_shown.clone().unwrap();
+    assert_eq!(shown.accent, BorderColor::Accent, "no border: the system's");
+
+    let orange = BorderColor::Rgb {
+        red: 255,
+        green: 140,
+        blue: 0,
+    };
+    let mut bordered = keys();
+    bordered.settings.border = Some(BorderStyle {
+        color: orange,
+        ..BorderStyle::default()
+    });
+    let mut rig = Rig::showing();
+    rig.reload(bordered);
+    let mut expected = strip(vec![pill("1", true, &[])]);
+    expected.accent = orange;
+    assert_eq!(
+        rig.platform.take_huds(),
+        vec![Some(expected)],
+        "redrawn in the new colour"
     );
 }

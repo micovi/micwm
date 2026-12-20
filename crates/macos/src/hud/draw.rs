@@ -78,7 +78,7 @@ pub fn badge(windows: usize) -> Option<String> {
     }
 }
 
-/// The colours of a pill: the visible workspace is drawn on the accent colour.
+/// The colours of a pill: the visible workspace is drawn on the strip's accent colour.
 #[derive(Debug, Clone, Copy)]
 struct Ink {
     /// The name.
@@ -191,11 +191,21 @@ fn count(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
-/// Draws one pill.
-fn pill(p: &Painter, pill: &Pill, placed: &PlacedPill, icon: &dyn Fn(&str) -> Option<PathBuf>) {
+/// What the pill of the visible workspace is filled with.
+fn accent(strip: &Strip) -> Paint {
+    crate::border::paint(strip.accent)
+}
+
+/// Draws one pill; the visible one is filled with `accent`.
+fn pill(
+    p: &Painter,
+    (pill, placed): (&Pill, &PlacedPill),
+    accent: Paint,
+    icon: &dyn Fn(&str) -> Option<PathBuf>,
+) {
     let ink = ink(pill.visible);
     if pill.visible {
-        p.fill_paint(placed.rect, PILL_RADIUS, Paint::Accent);
+        p.fill_paint(placed.rect, PILL_RADIUS, accent);
     }
     text_at(p, &placed.name, placed.name_at, (NAME, ink.name));
     for (shown, at) in pill.apps.iter().zip(&placed.icons) {
@@ -227,10 +237,11 @@ pub fn draw(p: &Painter, strip: &Strip, placed: &Placed, icon: &dyn Fn(&str) -> 
     p.fill(whole, RADIUS, Role::Paper);
     p.set_alpha(1.0);
     p.stroke(whole, RADIUS, Role::Separator, 1.0);
+    let accent = accent(strip);
     for placed_pill in &placed.pills {
         // A placed pill always comes from the strip it was placed for.
         if let Some(shown) = strip.pills.get(placed_pill.index) {
-            pill(p, shown, placed_pill, icon);
+            pill(p, (shown, placed_pill), accent, icon);
         }
     }
     if let Some((chip, hidden)) = placed.left_out {
@@ -240,6 +251,8 @@ pub fn draw(p: &Painter, strip: &Strip, placed: &Placed, icon: &dyn Fn(&str) -> 
 
 #[cfg(test)]
 mod tests {
+    use micwm_core::BorderColor;
+
     use super::*;
 
     #[test]
@@ -253,6 +266,20 @@ mod tests {
     fn a_bundle_id_without_a_last_part_has_a_question_mark() {
         assert_eq!(letter(""), "?");
         assert_eq!(letter("com.apple."), "?");
+    }
+
+    #[test]
+    fn the_visible_pill_is_filled_with_the_strip_s_colour() {
+        assert_eq!(accent(&Strip::default()), Paint::Accent);
+        let strip = Strip {
+            accent: BorderColor::Rgb {
+                red: 255,
+                green: 0,
+                blue: 51,
+            },
+            ..Strip::default()
+        };
+        assert_eq!(accent(&strip), Paint::Srgb(1.0, 0.0, 0.2));
     }
 
     #[test]

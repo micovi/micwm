@@ -7,6 +7,8 @@ pub mod layout;
 pub struct Strip {
     /// The workspaces, left to right.
     pub pills: Vec<Pill>,
+    /// The colour of the visible workspace's pill: the one the focus border has.
+    pub accent: BorderColor,
 }
 
 /// One workspace.
@@ -37,6 +39,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use micwm_core::BorderColor;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 

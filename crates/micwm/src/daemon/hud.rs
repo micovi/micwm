@@ -1,6 +1,6 @@
 //! The workspace strip: the daemon's side of [`crate::hud`].
 
-use micwm_core::{Config, Modifiers, WorkspaceView, World};
+use micwm_core::{BorderColor, Config, Modifiers, WorkspaceView, World};
 use micwm_macos::Watched;
 use micwm_macos::hud::{Pill, PillApp, Strip};
 
@@ -89,7 +89,9 @@ impl<P: Desktop> Daemon<P> {
     }
 }
 
-/// The strip for a world: the workspaces the menu bar item lists, in its order.
+/// The strip for a world: the workspaces the menu bar item lists, in its order. The
+/// visible one has the colour of the focus border, and the system's accent colour
+/// when no border is configured.
 fn strip(world: &World) -> Strip {
     let mut pills = Vec::new();
     for workspace in indicator::listed(world) {
@@ -100,7 +102,11 @@ fn strip(world: &World) -> Strip {
             apps,
         });
     }
-    Strip { pills }
+    let accent = match world.config().settings.border {
+        Some(style) => style.color,
+        None => BorderColor::Accent,
+    };
+    Strip { pills, accent }
 }
 
 /// The apps of a workspace, each once, tiled windows first, with the number of their

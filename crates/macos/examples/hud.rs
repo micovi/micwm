@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
+use micwm_core::BorderColor;
 use micwm_macos::MainLoop;
 use micwm_macos::hud::layout::{self, Fit};
 use micwm_macos::hud::{Hud, Pill, PillApp, Strip};
@@ -70,7 +71,10 @@ fn usual() -> Strip {
         app.focused = true;
         app.windows = 12;
     }
-    Strip { pills }
+    Strip {
+        pills,
+        ..Strip::default()
+    }
 }
 
 /// One workspace with nine apps next to a quiet one.
@@ -83,6 +87,7 @@ fn crowded() -> Strip {
     }
     Strip {
         pills: vec![busy, other, pill("3", 9, 2)],
+        ..Strip::default()
     }
 }
 
@@ -97,7 +102,10 @@ fn many(count: usize) -> Strip {
         }
         pills.push(pill);
     }
-    Strip { pills }
+    Strip {
+        pills,
+        ..Strip::default()
+    }
 }
 
 /// The workspace on screen has no windows.
@@ -106,6 +114,7 @@ fn empty_visible() -> Strip {
     empty.visible = true;
     Strip {
         pills: vec![pill("1", 0, 2), pill("2", 4, 1), empty],
+        ..Strip::default()
     }
 }
 
@@ -120,6 +129,19 @@ fn long_name() -> Strip {
             pill("development", 4, 2),
             pill("mmmmwwww", 7, 1),
         ],
+        ..Strip::default()
+    }
+}
+
+/// The usual strip of a config whose focus border has its own colour.
+fn custom_colour() -> Strip {
+    Strip {
+        accent: BorderColor::Rgb {
+            red: 255,
+            green: 95,
+            blue: 31,
+        },
+        ..usual()
     }
 }
 
@@ -149,6 +171,7 @@ fn cases() -> Vec<(&'static str, Strip, f64)> {
         ("left-out", many(14), 700.0),
         ("empty-visible", empty_visible(), WIDE),
         ("long-name", long_name(), WIDE),
+        ("custom-colour", custom_colour(), WIDE),
     ]
 }
 

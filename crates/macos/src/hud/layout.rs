@@ -344,7 +344,10 @@ mod tests {
         for index in 0..n {
             pills.push(pill(&(index + 1).to_string(), index == 1, 3));
         }
-        Strip { pills }
+        Strip {
+            pills,
+            ..Strip::default()
+        }
     }
 
     fn natural(strip: &Strip, fit: Fit) -> f64 {
@@ -376,6 +379,7 @@ mod tests {
     fn a_small_strip_is_full_and_hugs_its_pills() {
         let strip = Strip {
             pills: vec![pill("1", true, 2), pill("2", false, 1)],
+            ..Strip::default()
         };
         // name 8.5, gap 8, icons: two are 28 + 6 + 28, one is 28; 10 on each side.
         let first = 10.0 + 8.5 + 8.0 + 62.0 + 10.0;
@@ -412,6 +416,7 @@ mod tests {
     fn a_crowded_pill_shows_six_icons_and_the_rest_as_a_chip() {
         let strip = Strip {
             pills: vec![pill("1", true, 9)],
+            ..Strip::default()
         };
         let placed = place(&strip, 1400.0);
         let only = &placed.pills[0];
@@ -430,6 +435,7 @@ mod tests {
     fn six_apps_need_no_chip() {
         let strip = Strip {
             pills: vec![pill("1", true, 6)],
+            ..Strip::default()
         };
         let placed = place(&strip, 1400.0);
         assert_eq!(placed.pills[0].icons.len(), 6);
@@ -514,6 +520,7 @@ mod tests {
     fn a_strip_narrower_than_one_pill_keeps_the_visible_pill_only() {
         let strip = Strip {
             pills: vec![pill("1", false, 3), pill("2", true, 9), pill("3", false, 3)],
+            ..Strip::default()
         };
         let placed = place(&strip, 60.0);
         assert_eq!(placed.pills.len(), 1);
@@ -525,6 +532,7 @@ mod tests {
     fn without_a_visible_pill_a_narrow_strip_is_only_the_chip() {
         let strip = Strip {
             pills: vec![pill("abcdefgh", false, 3), pill("abcdefgh", false, 3)],
+            ..Strip::default()
         };
         let placed = place(&strip, 60.0);
         assert!(placed.pills.is_empty());
@@ -540,6 +548,7 @@ mod tests {
     fn an_empty_visible_workspace_is_a_pill_with_only_its_name() {
         let strip = Strip {
             pills: vec![pill("1", false, 1), pill("web", true, 0)],
+            ..Strip::default()
         };
         let placed = place(&strip, 1400.0);
         let empty = &placed.pills[1];
@@ -568,6 +577,7 @@ mod tests {
     fn a_long_name_is_cut_with_an_ellipsis() {
         let strip = Strip {
             pills: vec![pill("development", true, 0), pill("eight888", false, 0)],
+            ..Strip::default()
         };
         let placed = place(&strip, 1400.0);
         assert_eq!(placed.pills[0].name, "developm…");
@@ -608,7 +618,10 @@ mod tests {
                         apps: apps(n),
                     });
                 }
-                Strip { pills }
+                Strip {
+                    pills,
+                    ..Strip::default()
+                }
             })
     }
 
