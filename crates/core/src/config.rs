@@ -75,6 +75,8 @@ pub struct Settings {
     pub update_check: UpdateCheck,
     /// The ring around the focused window; `None` shows none.
     pub border: Option<BorderStyle>,
+    /// Whether the workspaces show while the workspace modifier is held.
+    pub hud: bool,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             default_layout: LayoutKind::Bsp,
             update_check: UpdateCheck::Daily,
             border: None,
+            hud: true,
         }
     }
 }
@@ -172,6 +175,7 @@ mod tests {
                 default_layout: LayoutKind::Bsp,
                 update_check: UpdateCheck::Daily,
                 border: None,
+                hud: true,
             }
         );
         assert_eq!(

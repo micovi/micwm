@@ -44,6 +44,7 @@ end)
 -- color ("accent" or "#rrggbb"):
 -- m.set { border = true }
 -- m.set { border = { width = 4, radius = 20, color = "#ff8800" } }
+-- m.set { hud = false } -- no workspace strip while the modifier is held
 
 -- Run a shell command with /bin/sh -c, for example:
 -- m.bind("alt-return", "exec open -na Terminal")

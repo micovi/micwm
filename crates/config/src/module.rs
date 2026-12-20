@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use micwm_core::target::is_name;
 use micwm_core::{
-    BorderColor, BorderStyle, Command, DEFAULT_MODE, KeyChord, LayoutKind, Rule, UpdateCheck,
+    BorderColor, BorderStyle, Command, DEFAULT_MODE, KeyChord, LayoutKind, Rule, Settings,
+    UpdateCheck,
 };
 use mlua::{Lua, MultiValue, Table, Value};
 
@@ -16,7 +17,7 @@ use crate::value::Reader;
 
 /// The name `require` accepts.
 const MODULE: &str = "micwm";
-const SET_FIELDS: &[&str] = &["gaps", "default_layout", "update_check", "border"];
+const SET_FIELDS: &[&str] = &["gaps", "default_layout", "update_check", "border", "hud"];
 const BORDER_FIELDS: &[&str] = &["width", "radius", "color"];
 const RULE_FIELDS: &[&str] = &["app", "float", "workspace"];
 const MODE_NAME: &str = "a mode name (one word without `:`, not `focused`, no leading `#`)";
@@ -69,36 +70,50 @@ fn set(reader: &Reader, argument: &Value) -> mlua::Result<()> {
     let mut settings = reader.ctx.builder.borrow().config.settings.clone();
     let mut keys = Vec::new();
     for (field, value) in reader.fields(argument, "set", SET_FIELDS)? {
-        let what = format!("`{field}` in `set`");
-        if field == "gaps" {
-            let number = reader.integer(&value, &what)?;
-            let expected = "a whole number from 0 to 4294967295";
-            settings.gaps = u32::try_from(number)
-                .map_err(|_| reader.invalid(&what, &number.to_string(), expected))?;
-            keys.push(SettingKey::Gaps);
-        } else if field == "border" {
-            settings.border = border(reader, &value)?;
-            keys.push(SettingKey::Border);
-        } else if field == "update_check" {
-            let text = reader.string(&value, &what)?;
-            settings.update_check = match text.as_str() {
-                "daily" => UpdateCheck::Daily,
-                "manual" => UpdateCheck::Manual,
-                other => return Err(reader.invalid(&what, other, "\"daily\" or \"manual\"")),
-            };
-            keys.push(SettingKey::UpdateCheck);
-        } else {
-            let text = reader.string(&value, &what)?;
-            settings.default_layout = text
-                .parse::<LayoutKind>()
-                .map_err(|_| reader.invalid(&what, &text, "\"bsp\" or \"niri\""))?;
-            keys.push(SettingKey::DefaultLayout);
-        }
+        keys.push(assign(reader, &mut settings, &field, &value)?);
     }
     let mut builder = reader.ctx.builder.borrow_mut();
     builder.config.settings = settings;
     builder.locked.settings.extend(keys);
     Ok(())
+}
+
+/// Reads one field of `set` into `settings` and returns the setting it assigned.
+/// `field` is one of [`SET_FIELDS`].
+fn assign(
+    reader: &Reader,
+    settings: &mut Settings,
+    field: &str,
+    value: &Value,
+) -> mlua::Result<SettingKey> {
+    let what = format!("`{field}` in `set`");
+    if field == "gaps" {
+        let number = reader.integer(value, &what)?;
+        let expected = "a whole number from 0 to 4294967295";
+        settings.gaps = u32::try_from(number)
+            .map_err(|_| reader.invalid(&what, &number.to_string(), expected))?;
+        Ok(SettingKey::Gaps)
+    } else if field == "border" {
+        settings.border = border(reader, value)?;
+        Ok(SettingKey::Border)
+    } else if field == "hud" {
+        settings.hud = reader.boolean(value, &what)?;
+        Ok(SettingKey::Hud)
+    } else if field == "update_check" {
+        let text = reader.string(value, &what)?;
+        settings.update_check = match text.as_str() {
+            "daily" => UpdateCheck::Daily,
+            "manual" => UpdateCheck::Manual,
+            other => return Err(reader.invalid(&what, other, "\"daily\" or \"manual\"")),
+        };
+        Ok(SettingKey::UpdateCheck)
+    } else {
+        let text = reader.string(value, &what)?;
+        settings.default_layout = text
+            .parse::<LayoutKind>()
+            .map_err(|_| reader.invalid(&what, &text, "\"bsp\" or \"niri\""))?;
+        Ok(SettingKey::DefaultLayout)
+    }
 }
 
 /// `true`, `false`, or a table with any of `width`, `radius` and `color`.

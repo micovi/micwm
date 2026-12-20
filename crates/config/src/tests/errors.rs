@@ -136,12 +136,12 @@ fn unknown_set_field() {
     let kind = ErrorKind::UnknownField {
         function: "set",
         field: "gap".to_owned(),
-        expected: &["gaps", "default_layout", "update_check", "border"],
+        expected: &["gaps", "default_layout", "update_check", "border", "hud"],
     };
     assert_error(&error, Some(3), &kind);
     assert_eq!(
         error.to_string(),
-        "test.lua:3: unknown field `gap` in `set` (fields: gaps, default_layout, update_check, border)"
+        "test.lua:3: unknown field `gap` in `set` (fields: gaps, default_layout, update_check, border, hud)"
     );
 }
 
@@ -151,7 +151,7 @@ fn positional_set_value_is_an_unknown_field() {
     let kind = ErrorKind::UnknownField {
         function: "set",
         field: "1".to_owned(),
-        expected: &["gaps", "default_layout", "update_check", "border"],
+        expected: &["gaps", "default_layout", "update_check", "border", "hud"],
     };
     assert_error(&error, Some(2), &kind);
 }
@@ -179,6 +179,17 @@ fn set_wrong_types() {
         found: "boolean",
     };
     assert_error(&error, Some(2), &kind);
+    let error = err_m("m.set { hud = 'no' }");
+    let kind = ErrorKind::WrongType {
+        what: "`hud` in `set`".to_owned(),
+        expected: "a boolean",
+        found: "string",
+    };
+    assert_error(&error, Some(2), &kind);
+    assert_eq!(
+        error.to_string(),
+        "test.lua:2: `hud` in `set` must be a boolean, got string"
+    );
     let error = err_m("m.set(8)");
     let kind = ErrorKind::WrongType {
         what: "the argument of `set`".to_owned(),

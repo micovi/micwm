@@ -36,6 +36,8 @@ pub struct SettingsFile {
     pub update_check: Option<UpdateCheck>,
     /// The ring around the focused window.
     pub border: Option<BorderStyle>,
+    /// Whether the workspaces show while the workspace modifier is held.
+    pub hud: Option<bool>,
     /// Apps assigned to workspaces.
     pub app_workspaces: AppWorkspaces,
 }
@@ -163,6 +165,8 @@ struct Raw {
     update_check: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     border: Option<RawBorder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hud: Option<bool>,
     #[serde(default, skip_serializing_if = "RawApps::is_default")]
     app_workspaces: RawApps,
 }
@@ -376,6 +380,7 @@ impl SettingsFile {
             default_layout,
             update_check,
             border,
+            hud: raw.hud,
             app_workspaces: AppWorkspaces {
                 enabled: raw.app_workspaces.enabled,
                 apps: apps(raw.app_workspaces.apps)?,
@@ -407,6 +412,7 @@ impl SettingsFile {
                 radius: Some(style.radius),
                 color: Some(color_text(style.color)),
             }),
+            hud: self.hud,
             app_workspaces: RawApps {
                 enabled: self.app_workspaces.enabled,
                 apps: saved_apps(&self.app_workspaces.apps)?,
@@ -497,6 +503,9 @@ impl SettingsFile {
             config.settings.update_check = check;
         }
         config.settings.border = self.border;
+        if let Some(hud) = self.hud {
+            config.settings.hud = hud;
+        }
         let mut rules = self.rules();
         rules.append(&mut config.rules);
         config.rules = rules;

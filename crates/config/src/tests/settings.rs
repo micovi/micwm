@@ -36,6 +36,7 @@ fn every_key_is_read() {
         "gaps": 12,
         "default_layout": "niri",
         "update_check": "manual",
+        "hud": false,
         "border": { "width": 4, "radius": 20, "color": "#FF8800" },
         "app_workspaces": {
             "enabled": true,
@@ -50,6 +51,7 @@ fn every_key_is_read() {
         gaps: Some(12),
         default_layout: Some(LayoutKind::Niri),
         update_check: Some(UpdateCheck::Manual),
+        hud: Some(false),
         border: Some(BorderStyle {
             width: 4,
             radius: 20,
@@ -97,6 +99,7 @@ fn each_mistake_is_an_error_that_names_it() {
             r#"{ "version": 1, "update_check": "hourly" }"#,
             "`update_check` is `hourly`",
         ),
+        (r#"{ "version": 1, "hud": "no" }"#, "invalid type"),
         (
             r#"{ "version": 1, "border": { "width": 0 } }"#,
             "`border.width` is `0`",
@@ -147,6 +150,7 @@ fn printing_then_parsing_returns_the_same_settings() {
         gaps: Some(0),
         default_layout: Some(LayoutKind::Bsp),
         update_check: Some(UpdateCheck::Daily),
+        hud: Some(false),
         border: Some(BorderStyle::default()),
         app_workspaces: AppWorkspaces {
             enabled: false,
@@ -603,15 +607,17 @@ fn settings_file() -> impl Strategy<Value = SettingsFile> {
         prop::option::of(any::<u32>()),
         prop::option::of(layout),
         prop::option::of(check),
+        prop::option::of(any::<bool>()),
         prop::option::of(border),
         any::<bool>(),
         apps,
     )
         .prop_map(
-            |(gaps, default_layout, update_check, border, enabled, apps)| SettingsFile {
+            |(gaps, default_layout, update_check, hud, border, enabled, apps)| SettingsFile {
                 gaps,
                 default_layout,
                 update_check,
+                hud,
                 border,
                 app_workspaces: AppWorkspaces { enabled, apps },
             },
@@ -633,6 +639,7 @@ fn assigned() -> SettingsFile {
         gaps: Some(20),
         default_layout: Some(LayoutKind::Niri),
         update_check: Some(UpdateCheck::Manual),
+        hud: Some(false),
         border: Some(BorderStyle::default()),
         app_workspaces: AppWorkspaces {
             enabled: true,
@@ -664,6 +671,7 @@ fn the_file_replaces_the_defaults_and_locks_nothing() {
     assert_eq!(loaded.config.settings.gaps, 20);
     assert_eq!(loaded.config.settings.default_layout, LayoutKind::Niri);
     assert_eq!(loaded.config.settings.update_check, UpdateCheck::Manual);
+    assert!(!loaded.config.settings.hud);
     assert_eq!(loaded.config.settings.border, Some(BorderStyle::default()));
     assert_eq!(loaded.config.rules, vec![rule("com.spotify.client", "9")]);
     assert_eq!(loaded.locked, Locked::default());
@@ -676,6 +684,7 @@ fn the_example_init_lua_sets_nothing_so_the_file_decides() {
     assert_eq!(loaded.config.settings.gaps, 20);
     assert_eq!(loaded.config.settings.default_layout, LayoutKind::Niri);
     assert_eq!(loaded.config.settings.update_check, UpdateCheck::Manual);
+    assert!(!loaded.config.settings.hud);
     assert!(loaded.locked.settings.is_empty(), "{:?}", loaded.locked);
     assert_eq!(loaded.config.bindings, before.bindings);
 }
@@ -702,13 +711,36 @@ fn init_lua_wins_and_locks_what_it_sets() {
 }
 
 #[test]
+fn the_strip_setting_of_the_file_is_read_and_an_absent_one_is_the_default() {
+    let off = parse(r#"{ "version": 1, "hud": false }"#).unwrap();
+    assert_eq!(off.hud, Some(false));
+    let loaded = over(&off, "");
+    assert!(!loaded.config.settings.hud);
+    assert!(loaded.locked.settings.is_empty(), "{:?}", loaded.locked);
+    assert!(over(&SettingsFile::default(), "").config.settings.hud);
+}
+
+#[test]
+fn init_lua_wins_over_the_strip_setting_of_the_file_and_locks_it() {
+    let off = parse(r#"{ "version": 1, "hud": false }"#).unwrap();
+    let loaded = over(&off, "m.set { hud = true }");
+    assert!(loaded.config.settings.hud);
+    assert_eq!(loaded.locked.settings, BTreeSet::from([SettingKey::Hud]));
+    let loaded = over(&SettingsFile::default(), "m.set { hud = false }");
+    assert!(!loaded.config.settings.hud);
+    assert_eq!(loaded.locked.settings, BTreeSet::from([SettingKey::Hud]));
+}
+
+#[test]
 fn every_set_field_has_its_key() {
-    let lua = "m.set { gaps = 1, default_layout = 'bsp', update_check = 'daily', border = true }";
+    let lua = "m.set { gaps = 1, default_layout = 'bsp', update_check = 'daily', border = true, \
+               hud = true }";
     let keys = [
         SettingKey::Gaps,
         SettingKey::DefaultLayout,
         SettingKey::UpdateCheck,
         SettingKey::Border,
+        SettingKey::Hud,
     ];
     assert_eq!(
         over(&SettingsFile::default(), lua).locked.settings,

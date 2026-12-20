@@ -15,6 +15,8 @@ pub enum SettingKey {
     UpdateCheck,
     /// `border`.
     Border,
+    /// `hud`.
+    Hud,
 }
 
 /// What `init.lua` set, and `settings.json` therefore cannot change.
