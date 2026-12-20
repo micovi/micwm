@@ -50,6 +50,11 @@ pub enum DaemonInput {
     },
     /// The shortcuts overlay shown with this generation timed out.
     ShortcutsExpired(u64),
+    /// The keyboard monitor saw a modifier change, or the first key or pointer press
+    /// after one.
+    Watched(micwm_macos::Watched),
+    /// The wait before the workspace strip shows, started with this generation, ended.
+    HudExpired(u64),
     /// Put parked windows back and stop (SIGINT, SIGTERM).
     Shutdown,
 }

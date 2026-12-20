@@ -5,8 +5,9 @@ use std::fmt;
 use std::time::Duration;
 
 use micwm_core::{
-    BorderStyle, Config, KeyChord, Platform, PlatformError, Rect, WindowId, WindowInfo,
+    BorderStyle, Config, KeyChord, Modifiers, Platform, PlatformError, Rect, WindowId, WindowInfo,
 };
+use micwm_macos::hud::Strip;
 use micwm_macos::shortcuts::Cheatsheet;
 
 /// How the window system is doing, for `server status`.
@@ -223,6 +224,41 @@ pub trait Desktop: Platform {
     /// with `generation`. The default shows nothing.
     fn show_shortcuts(&mut self, shortcuts: Option<Shortcuts<'_>>, generation: u64) {
         let _ = (shortcuts, generation);
+    }
+
+    /// Opens the settings window, or brings the open one to the front. The default
+    /// opens nothing.
+    fn show_settings(&mut self) {}
+
+    /// Shows the workspace strip at the bottom of an area, or redraws it; hides it
+    /// with `None`. The area is the usable area of the focused monitor, in
+    /// Accessibility coordinates. The default shows nothing.
+    fn show_hud(&mut self, strip: Option<(&Strip, Rect)>) {
+        let _ = strip;
+    }
+
+    /// Starts the wait before the strip shows, or before a strip on screen is checked
+    /// again: after it, the platform sends
+    /// [`DaemonInput::HudExpired`](crate::queue::DaemonInput::HudExpired) with
+    /// `generation`. The default never does.
+    fn hud_timer(&mut self, generation: u64) {
+        let _ = generation;
+    }
+
+    /// Starts (`true`) or stops (`false`) watching modifiers, keys and the pointer in
+    /// other apps; what is seen arrives as
+    /// [`DaemonInput::Watched`](crate::queue::DaemonInput::Watched). The daemon asks
+    /// only while the strip can show, so with the strip off nothing is watched. The
+    /// default watches nothing.
+    fn watch_keyboard(&mut self, on: bool) {
+        let _ = on;
+    }
+
+    /// The modifiers held right now, read from the keyboard's state and not from the
+    /// reports of the monitor, which misses what happens while a micwm window is the
+    /// active one. `None` when the platform cannot tell, which is the default.
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        None
     }
 }
 

@@ -124,7 +124,10 @@ mod tests {
                 Effect::SetFrame { window, frame } => platform.set_frame(window, frame),
                 Effect::Focus(window) => platform.focus(window),
                 Effect::Close(window) => platform.close(window),
-                Effect::Exec(_) | Effect::ToggleShortcuts | Effect::Publish(_) => Ok(()),
+                Effect::Exec(_)
+                | Effect::ToggleShortcuts
+                | Effect::OpenSettings
+                | Effect::Publish(_) => Ok(()),
             };
             errors.extend(result.err());
         }

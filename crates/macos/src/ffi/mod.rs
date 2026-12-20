@@ -9,6 +9,8 @@ pub mod border;
 pub mod carbon;
 pub mod cg;
 pub mod display;
+pub mod glass;
 pub mod onboarding;
 pub mod runloop;
+pub mod settings;
 pub mod shortcuts;

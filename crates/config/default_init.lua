@@ -8,8 +8,9 @@
 
 local m = require("micwm")
 
--- Use "manual" to check for releases only on request.
-m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
+-- Settings; these are the defaults. A setting given here wins over settings.json.
+-- Use update_check = "manual" to check for releases only on request.
+-- m.set { gaps = 8, default_layout = "bsp", update_check = "daily" }
 
 local directions = { h = "left", j = "down", k = "up", l = "right" }
 
@@ -29,6 +30,7 @@ m.bind("alt-shift-space", "float")
 m.bind("alt-shift-r", "retile")
 m.bind("alt-r", "mode resize")
 m.bind("alt-shift-slash", "shortcuts") -- alt-shift-? shows every key
+-- m.bind("alt-comma", "settings") -- the settings window
 
 m.mode("resize", function()
   for key, direction in pairs(directions) do
@@ -42,6 +44,7 @@ end)
 -- color ("accent" or "#rrggbb"):
 -- m.set { border = true }
 -- m.set { border = { width = 4, radius = 20, color = "#ff8800" } }
+-- m.set { hud = false } -- no workspace strip while the modifier is held
 
 -- Run a shell command with /bin/sh -c, for example:
 -- m.bind("alt-return", "exec open -na Terminal")

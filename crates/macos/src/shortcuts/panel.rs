@@ -106,6 +106,7 @@ pub fn draw(p: &Painter, blocks: &[Block]) {
         "Shortcuts",
         (WIDTH / 2.0, TITLE_TOP),
         style::TITLE_ON_SCENE,
+        Align::Center,
     );
     for block in blocks {
         match block {

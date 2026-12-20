@@ -71,6 +71,18 @@ impl Modifiers {
         self.0 & modifier.bit() != 0
     }
 
+    /// Whether every modifier of `other` is in the set.
+    #[must_use]
+    pub const fn includes(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// The modifiers in both sets.
+    #[must_use]
+    pub const fn common(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
     /// Whether the set is empty.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -242,6 +254,27 @@ mod tests {
 
     fn chord(text: &str) -> KeyChord {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn includes_is_true_for_a_subset() {
+        let alt = Modifiers::NONE.with(Modifier::Alt);
+        let both = alt.with(Modifier::Shift);
+        assert!(both.includes(alt));
+        assert!(alt.includes(alt));
+        assert!(!alt.includes(both));
+        assert!(alt.includes(Modifiers::NONE));
+    }
+
+    #[test]
+    fn common_keeps_what_both_hold() {
+        let alt = Modifiers::NONE.with(Modifier::Alt);
+        let both = alt.with(Modifier::Shift);
+        assert_eq!(both.common(alt), alt);
+        assert_eq!(
+            alt.common(Modifiers::NONE.with(Modifier::Cmd)),
+            Modifiers::NONE
+        );
     }
 
     #[test]

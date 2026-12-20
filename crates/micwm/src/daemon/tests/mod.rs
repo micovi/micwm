@@ -1,5 +1,6 @@
 //! The daemon against the fake platform.
 
+mod hud;
 mod layout;
 mod monitors;
 
@@ -302,6 +303,17 @@ fn a_reload_turns_the_border_on_and_off() {
         Outcome::Ok(Reply::Done)
     );
     assert_eq!(rig.platform.take_borders(), vec![None]);
+}
+
+// --- the settings window -----------------------------------------------------------
+
+#[test]
+fn the_settings_command_opens_the_window_once_per_command() {
+    let mut rig = Rig::started(overlay_keys());
+    rig.ok("settings");
+    rig.ok("settings");
+    assert_eq!(rig.platform.take_settings(), 2);
+    assert_eq!(rig.platform.take_settings(), 0);
 }
 
 // --- the shortcuts overlay ---------------------------------------------------------

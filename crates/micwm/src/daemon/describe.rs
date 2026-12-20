@@ -1,6 +1,7 @@
 //! One-line descriptions of inputs and effects for the verbose log.
 
 use micwm_core::{Effect, Input, MonitorInfo, WindowInfo};
+use micwm_macos::Watched;
 
 use crate::queue::DaemonInput;
 
@@ -59,6 +60,15 @@ fn platform(input: &Input) -> String {
     }
 }
 
+/// What the keyboard monitor saw. Which key or button is never known.
+fn watched_text(watched: Watched) -> String {
+    match watched {
+        Watched::Modifiers(held) => format!("modifiers held: {:?}", held.to_vec()),
+        Watched::Key => "a key that is not bound, with a modifier held".to_owned(),
+        Watched::Pointer => "a mouse press or drag, with a modifier held".to_owned(),
+    }
+}
+
 /// What arrived on the daemon's queue.
 pub fn input(input: &DaemonInput) -> String {
     match input {
@@ -74,6 +84,10 @@ pub fn input(input: &DaemonInput) -> String {
         DaemonInput::ShortcutsExpired(generation) => {
             format!("shortcuts overlay {generation} timed out")
         }
+        DaemonInput::Watched(watched) => watched_text(*watched),
+        DaemonInput::HudExpired(generation) => {
+            format!("workspace strip timer {generation} ended")
+        }
         DaemonInput::Shutdown => "shutdown (signal)".to_owned(),
     }
 }
@@ -86,6 +100,7 @@ pub fn effect(effect: &Effect) -> String {
         Effect::Close(window) => format!("close {window}"),
         Effect::Exec(line) => format!("exec {line}"),
         Effect::ToggleShortcuts => "toggle the shortcuts overlay".to_owned(),
+        Effect::OpenSettings => "open the settings window".to_owned(),
         Effect::Publish(event) => {
             format!("publish {:?} at revision {}", event.kind, event.revision.0)
         }
@@ -96,7 +111,7 @@ pub fn effect(effect: &Effect) -> String {
 mod tests {
     use std::sync::mpsc;
 
-    use micwm_core::{Rect, WindowId};
+    use micwm_core::{Modifier, Modifiers, Rect, WindowId};
     use micwm_ipc::Request;
 
     use super::*;
@@ -112,6 +127,25 @@ mod tests {
             ),
             (DaemonInput::Hotkey(3), "hotkey 3 pressed"),
             (DaemonInput::Shutdown, "shutdown (signal)"),
+            (
+                DaemonInput::Watched(Watched::Modifiers(
+                    Modifiers::NONE.with(Modifier::Alt).with(Modifier::Shift),
+                )),
+                "modifiers held: [Alt, Shift]",
+            ),
+            (
+                DaemonInput::Watched(Watched::Modifiers(Modifiers::NONE)),
+                "modifiers held: []",
+            ),
+            (
+                DaemonInput::Watched(Watched::Key),
+                "a key that is not bound, with a modifier held",
+            ),
+            (
+                DaemonInput::Watched(Watched::Pointer),
+                "a mouse press or drag, with a modifier held",
+            ),
+            (DaemonInput::HudExpired(3), "workspace strip timer 3 ended"),
             (
                 DaemonInput::Request {
                     request: Request::Sync,

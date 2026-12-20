@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use micwm_core::{
-    Command, Config, KeyChord, MonitorInfo, Pid, Platform, PlatformError, Rect, WindowId,
-    WindowInfo, WindowKind,
+    Command, Config, KeyChord, Modifiers, MonitorInfo, Pid, Platform, PlatformError, Rect,
+    WindowId, WindowInfo, WindowKind,
 };
+
+use micwm_macos::hud::Strip;
 
 use crate::seams::{
     Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure,
@@ -88,6 +90,18 @@ pub struct FakeState {
     pub borders: Vec<Option<Border>>,
     /// Every overlay given to `show_shortcuts` as its section titles and generation.
     pub shortcuts: Vec<Option<(Vec<String>, u64)>>,
+    /// How often `show_settings` was called.
+    pub settings: usize,
+    /// Every strip given to `show_hud`, oldest first.
+    pub huds: Vec<Option<Strip>>,
+    /// The area of every strip given to `show_hud`, oldest first.
+    pub hud_areas: Vec<Rect>,
+    /// Every generation given to `hud_timer`, oldest first.
+    pub hud_timers: Vec<u64>,
+    /// Every value given to `watch_keyboard`, oldest first.
+    pub keyboard_watches: Vec<bool>,
+    /// What `Desktop::modifiers_held` answers.
+    pub modifiers_held: Option<Modifiers>,
     /// The area of every overlay given to `show_shortcuts`, oldest first.
     pub shortcut_areas: Vec<Rect>,
     /// What `sweep` returns.
@@ -132,6 +146,12 @@ impl FakePlatform {
             indicator: None,
             borders: Vec::new(),
             shortcuts: Vec::new(),
+            settings: 0,
+            huds: Vec::new(),
+            hud_areas: Vec::new(),
+            hud_timers: Vec::new(),
+            keyboard_watches: Vec::new(),
+            modifiers_held: None,
             shortcut_areas: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
@@ -172,6 +192,26 @@ impl FakePlatform {
     /// The overlays given to `show_shortcuts` since the last call.
     pub fn take_shortcuts(&self) -> Vec<Option<(Vec<String>, u64)>> {
         std::mem::take(&mut self.state().shortcuts)
+    }
+
+    /// How often `show_settings` was called since the last call.
+    pub fn take_settings(&self) -> usize {
+        std::mem::take(&mut self.state().settings)
+    }
+
+    /// The strips given to `show_hud` since the last call.
+    pub fn take_huds(&self) -> Vec<Option<Strip>> {
+        std::mem::take(&mut self.state().huds)
+    }
+
+    /// The generations given to `hud_timer` since the last call.
+    pub fn take_hud_timers(&self) -> Vec<u64> {
+        std::mem::take(&mut self.state().hud_timers)
+    }
+
+    /// The values given to `watch_keyboard` since the last call.
+    pub fn take_keyboard_watches(&self) -> Vec<bool> {
+        std::mem::take(&mut self.state().keyboard_watches)
     }
 
     /// The borders given to `show_border` since the last call.
@@ -271,6 +311,31 @@ impl Desktop for FakePlatform {
             (titles, generation)
         });
         state.shortcuts.push(shown);
+    }
+
+    fn show_settings(&mut self) {
+        self.state().settings += 1;
+    }
+
+    fn show_hud(&mut self, strip: Option<(&Strip, Rect)>) {
+        let mut state = self.state();
+        let shown = strip.map(|(strip, area)| {
+            state.hud_areas.push(area);
+            strip.clone()
+        });
+        state.huds.push(shown);
+    }
+
+    fn hud_timer(&mut self, generation: u64) {
+        self.state().hud_timers.push(generation);
+    }
+
+    fn watch_keyboard(&mut self, on: bool) {
+        self.state().keyboard_watches.push(on);
+    }
+
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        self.state().modifiers_held
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

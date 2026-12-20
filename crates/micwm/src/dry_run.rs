@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use micwm_core::{MonitorInfo, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{Modifiers, MonitorInfo, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_macos::hud::Strip;
 
 use crate::log;
 use crate::seams::{
@@ -83,6 +84,33 @@ impl<P: Desktop> Desktop for DryRun<P> {
     fn show_indicator(&mut self, indicator: &Indicator) {
         self.inner.show_indicator(indicator);
     }
+
+    /// Opened for real, like the menu of a dry run. Only window moves are held back:
+    /// the window writes the real `settings.json` and `telemetry.json` and can change
+    /// the login item.
+    fn show_settings(&mut self) {
+        self.inner.show_settings();
+    }
+
+    /// Shown for real: the strip moves no window.
+    fn show_hud(&mut self, strip: Option<(&Strip, Rect)>) {
+        self.inner.show_hud(strip);
+    }
+
+    /// Started for real, so the strip of a dry run shows like any other.
+    fn hud_timer(&mut self, generation: u64) {
+        self.inner.hud_timer(generation);
+    }
+
+    /// Watched for real: the monitor only looks.
+    fn watch_keyboard(&mut self, on: bool) {
+        self.inner.watch_keyboard(on);
+    }
+
+    /// Read for real: looking at the keyboard changes nothing.
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        self.inner.modifiers_held()
+    }
 }
 
 #[cfg(test)]
@@ -106,6 +134,31 @@ mod tests {
         assert!(dry.flush(Duration::ZERO));
         assert_eq!(fake.take_calls(), vec![]);
         assert_eq!(fake.state().flushes, 0);
+    }
+
+    #[test]
+    fn the_settings_window_opens_for_real() {
+        let fake = FakePlatform::new();
+        DryRun::new(fake.clone()).show_settings();
+        assert_eq!(fake.take_settings(), 1);
+    }
+
+    #[test]
+    fn the_workspace_strip_and_its_timer_are_real() {
+        let fake = FakePlatform::new();
+        let mut dry = DryRun::new(fake.clone());
+        let strip = Strip::default();
+        assert_eq!(dry.modifiers_held(), None);
+        fake.state().modifiers_held = Some(Modifiers::NONE);
+        assert_eq!(dry.modifiers_held(), Some(Modifiers::NONE));
+        dry.watch_keyboard(true);
+        dry.watch_keyboard(false);
+        assert_eq!(fake.take_keyboard_watches(), vec![true, false]);
+        dry.hud_timer(4);
+        dry.show_hud(Some((&strip, Rect::new(0, 0, 800, 600))));
+        dry.show_hud(None);
+        assert_eq!(fake.take_hud_timers(), vec![4]);
+        assert_eq!(fake.take_huds(), vec![Some(strip), None]);
     }
 
     #[test]

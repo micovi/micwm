@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5df302abbd09d2f48e1b3999a2dea1d9e6b1c45b60a5e1afae040be976d8452f # shrinks to trigger = Modifiers(5), steps = [Report(Modifiers(Modifiers(8))), Report(Key), Report(Modifiers(Modifiers(5))), Report(Key), ExpireLatest]

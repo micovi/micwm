@@ -9,8 +9,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBezierPath, NSColor, NSScreen, NSSystemColorsDidChangeNotification,
-    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+    NSBackingStoreType, NSBezierPath, NSColor, NSColorSpace, NSScreen,
+    NSSystemColorsDidChangeNotification, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
 
@@ -23,6 +24,24 @@ pub enum Paint {
     Accent,
     /// A fixed sRGB colour, each channel 0 to 1.
     Srgb(f64, f64, f64),
+}
+
+/// The sRGB channels of `paint`, each 0 to 1. The system accent colour is read as it
+/// is for the appearance being drawn, so this is for use while drawing; `None` when
+/// it has no sRGB form.
+pub fn srgb(paint: Paint) -> Option<(f64, f64, f64)> {
+    match paint {
+        Paint::Srgb(red, green, blue) => Some((red, green, blue)),
+        Paint::Accent => {
+            let color = NSColor::controlAccentColor()
+                .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+            Some((
+                color.redComponent(),
+                color.greenComponent(),
+                color.blueComponent(),
+            ))
+        }
+    }
 }
 
 /// What the view draws.

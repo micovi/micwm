@@ -426,6 +426,14 @@ fn shortcuts_asks_the_daemon_to_toggle_the_overlay() {
 }
 
 #[test]
+fn settings_asks_for_the_window_and_changes_nothing() {
+    let mut world = world_with(1);
+    let revision = world.revision();
+    assert_eq!(run(&mut world, "settings"), vec![Effect::OpenSettings]);
+    assert_eq!(world.revision(), revision);
+}
+
+#[test]
 fn mode_switches_to_a_known_mode() {
     let mut config = config();
     config.bind("resize", "h".parse().unwrap(), Command::Zoom);

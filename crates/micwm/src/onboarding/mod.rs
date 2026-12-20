@@ -49,7 +49,7 @@ impl Env {
 }
 
 /// The key rows and the line under them, from what loading the config gave.
-fn keys_from(
+pub(crate) fn keys_from(
     loaded: Result<Config, micwm_config::ConfigError>,
     shown: &str,
 ) -> (Vec<KeyRow>, String) {
@@ -84,8 +84,12 @@ fn telemetry(state: Option<&Path>) -> Telemetry {
 /// A telemetry checkbox in the window: writes both choices to `telemetry.json`.
 fn set_telemetry(state: Option<&Path>, wanted: Telemetry) -> Result<(), String> {
     let state = state.ok_or("cannot find the state directory")?;
-    let path = settings::path(state);
-    settings::update(&path, |saved| {
+    write_telemetry(&settings::path(state), wanted)
+}
+
+/// Writes both telemetry choices to the `telemetry.json` at `path`.
+pub(crate) fn write_telemetry(path: &Path, wanted: Telemetry) -> Result<(), String> {
+    settings::update(path, |saved| {
         saved.usage = wanted.usage;
         saved.crashes = wanted.crashes;
     })

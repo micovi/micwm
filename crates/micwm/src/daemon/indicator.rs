@@ -14,19 +14,9 @@ use crate::seams::{Indicator, IndicatorApp, IndicatorWorkspace};
 /// numbered workspaces come first in numeric order, then the named ones in
 /// alphabetical order. The mode is given when it is not the default one.
 pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
-    let positions = positions(world);
     let focused = world.focused_monitor().visible;
-    let mut shown = Vec::new();
-    for workspace in world.workspaces() {
-        if workspace.visible || !workspace.tiled.is_empty() || !workspace.floating.is_empty() {
-            shown.push((position_of(&positions, &workspace.monitor), workspace));
-        }
-    }
-    shown.sort_by(|(a_position, a), (b_position, b)| {
-        a_position.cmp(b_position).then_with(|| by_name(a, b))
-    });
     let mut workspaces = Vec::new();
-    for (position, workspace) in shown {
+    for (position, workspace) in listed(world) {
         let apps = apps_of(world, &workspace);
         workspaces.push(IndicatorWorkspace {
             focused: workspace.id == focused,
@@ -43,6 +33,23 @@ pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
         mode,
         config_error: config_error.map(str::to_owned),
     }
+}
+
+/// The workspaces the menu bar item lists, each with the position of its monitor,
+/// in the item's order: every visible one and every other one that holds a tiled or
+/// floating window, monitor after monitor, numbered ones first.
+pub(super) fn listed(world: &World) -> Vec<(usize, WorkspaceView)> {
+    let positions = positions(world);
+    let mut shown = Vec::new();
+    for workspace in world.workspaces() {
+        if workspace.visible || !workspace.tiled.is_empty() || !workspace.floating.is_empty() {
+            shown.push((position_of(&positions, &workspace.monitor), workspace));
+        }
+    }
+    shown.sort_by(|(a_position, a), (b_position, b)| {
+        a_position.cmp(b_position).then_with(|| by_name(a, b))
+    });
+    shown
 }
 
 /// Every monitor with its position from left to right, then top to bottom.

@@ -139,7 +139,7 @@ pub fn workspaces(mtm: MainThreadMarker, state: &Rc<State>) -> Retained<Canvas> 
         scene(p, Scene::Hill, style::WORKSPACES_SCENE);
         p.daylight(|| menu_bar(p, &names, &slots, loop_phase(state.seconds())));
         let caption = (style::WIDTH / 2.0, BAR.y + BAR.h + style::CAPTION_GAP);
-        scene_text(p, "your menu bar", caption, style::STRONG);
+        scene_text(p, "your menu bar", caption, style::STRONG, Align::Center);
         let body = "Each workspace is its own set of windows. The menu bar shows them; \
                     the filled one is on screen. Click one to switch.";
         heading(

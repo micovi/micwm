@@ -248,6 +248,38 @@ fn percent_bounds() {
     assert_eq!("-7".parse::<Percent>().map(Percent::get), Ok(-7));
 }
 
+#[test]
+fn move_app_takes_a_bundle_id_and_a_workspace() {
+    let moved = Command::MoveApp {
+        app: name("com.spotify.client"),
+        workspace: name("9"),
+    };
+    assert_eq!(parse("move-app com.spotify.client 9"), Ok(moved.clone()));
+    assert_eq!(moved.to_string(), "move-app com.spotify.client 9");
+    assert_eq!(
+        parse("move-app"),
+        Err(ParseError::MissingArgument {
+            command: "move-app",
+            argument: "a bundle ID",
+        })
+    );
+    assert_eq!(
+        parse("move-app com.spotify.client"),
+        Err(ParseError::MissingArgument {
+            command: "move-app",
+            argument: "a name",
+        })
+    );
+    assert_eq!(
+        parse("move-app a b c"),
+        Err(ParseError::UnexpectedArgument(name("c")))
+    );
+    assert_eq!(
+        parse("move-app a focused"),
+        Err(ParseError::InvalidName(name("focused")))
+    );
+}
+
 fn direction() -> impl Strategy<Value = Direction> {
     prop::sample::select(Direction::ALL.to_vec())
 }
@@ -307,12 +339,14 @@ fn command() -> impl Strategy<Value = Command> {
         Just(Command::WorkspaceBack),
         word().prop_map(Command::MoveToWorkspace),
         word().prop_map(Command::MoveToWorkspaceFollow),
+        (word(), word()).prop_map(|(app, workspace)| Command::MoveApp { app, workspace }),
         monitor_target().prop_map(Command::FocusMonitor),
         monitor_target().prop_map(Command::MoveToMonitor),
         monitor_target().prop_map(Command::MoveWorkspaceToMonitor),
         prop::sample::select(vec![LayoutKind::Bsp, LayoutKind::Niri]).prop_map(Command::Layout),
         Just(Command::Close),
         Just(Command::Shortcuts),
+        Just(Command::Settings),
         word().prop_map(Command::Mode),
         "[!-~]([ -~]{0,20}[!-~])?".prop_map(Command::Exec),
     ]
@@ -328,4 +362,14 @@ proptest! {
     fn parsing_never_panics(text in "\\PC{0,40}") {
         let _ = text.parse::<Command>();
     }
+}
+
+#[test]
+fn settings_takes_no_argument() {
+    assert_eq!(parse("settings"), Ok(Command::Settings));
+    assert_eq!(Command::Settings.to_string(), "settings");
+    assert_eq!(
+        parse("settings now"),
+        Err(ParseError::UnexpectedArgument(name("now")))
+    );
 }

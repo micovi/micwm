@@ -21,8 +21,8 @@ const TURN_ON: &str = "Turn on";
 const AGENT: &str = "LaunchAgent dev.micovi.micwm";
 
 /// The telemetry checkboxes: title, and what is sent.
-const USAGE: (&str, &str) = ("Share anonymous usage", "Version, macOS, language; daily");
-const CRASHES: (&str, &str) = ("Send crash reports", "Where it crashed; failed updates");
+pub(crate) const USAGE: (&str, &str) = ("Share anonymous usage", "Version, macOS, language; daily");
+pub(crate) const CRASHES: (&str, &str) = ("Send crash reports", "Where it crashed; failed updates");
 
 /// Between a checkbox and its texts.
 const CHECKBOX_GAP: f64 = 10.0;

@@ -17,12 +17,14 @@ Window commands (the same text works in init.lua bindings):
   workspace <name>|back            back: the workspace shown before
   move-to-workspace <name> [--follow]
                                    --follow: go along with the window
+  move-app <bundle-id> <name>      send every window of an app to a workspace
   focus-monitor left|right|up|down|next|prev
   move-to-monitor left|right|up|down|next|prev
                                    send the focused window to that monitor
   move-workspace-to-monitor left|right|up|down|next|prev
                                    show the focused workspace on that monitor
   layout bsp|niri                  mode <name>
+  settings                         open the settings window
   exec <shell command>             run it with /bin/sh -c, without waiting
 
 Queries:
@@ -552,6 +554,11 @@ mod tests {
         assert_eq!(action("onboarding --here"), Action::Onboarding(Place::Here));
         assert_eq!(error("onboarding --x"), "unknown option `--x`");
         assert_eq!(error("onboarding x"), "`onboarding` takes no arguments");
+    }
+
+    #[test]
+    fn settings_goes_to_the_daemon_as_a_command() {
+        assert_eq!(action("settings"), Action::Command("settings".to_owned()));
     }
 
     #[test]

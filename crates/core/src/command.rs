@@ -129,6 +129,14 @@ pub enum Command {
     /// show that workspace, and keep the window focused. The flag may also come
     /// before the name.
     MoveToWorkspaceFollow(String),
+    /// `move-app <bundle-id> <workspace>`: send every window of an app to a
+    /// workspace. The bundle ID is compared without case.
+    MoveApp {
+        /// The bundle ID of the app.
+        app: String,
+        /// The workspace name.
+        workspace: String,
+    },
     /// `focus-monitor <direction>|next|prev`: focus a monitor and the focused window
     /// of the workspace it shows.
     FocusMonitor(MonitorTarget),
@@ -149,6 +157,8 @@ pub enum Command {
     Mode(String),
     /// `shortcuts`: show the overlay with every key binding, or hide it when shown.
     Shortcuts,
+    /// `settings`: open the settings window.
+    Settings,
     /// `exec <shell command>`: run the rest of the line with `/bin/sh -c`, without
     /// waiting for it. The text is kept verbatim, trimmed at both ends.
     Exec(String),
@@ -181,6 +191,7 @@ impl fmt::Display for Command {
             Self::MoveToWorkspaceFollow(name) => {
                 write!(f, "move-to-workspace {name} {FOLLOW}")
             }
+            Self::MoveApp { app, workspace } => write!(f, "move-app {app} {workspace}"),
             Self::FocusMonitor(target) => write!(f, "focus-monitor {target}"),
             Self::MoveToMonitor(target) => write!(f, "move-to-monitor {target}"),
             Self::MoveWorkspaceToMonitor(target) => {
@@ -191,6 +202,7 @@ impl fmt::Display for Command {
             Self::Retile => f.write_str("retile"),
             Self::Mode(name) => write!(f, "mode {name}"),
             Self::Shortcuts => f.write_str("shortcuts"),
+            Self::Settings => f.write_str("settings"),
             Self::Exec(line) => write!(f, "{EXEC} {line}"),
         }
     }
@@ -279,6 +291,13 @@ impl<'a> Arguments<'a> {
         }
     }
 
+    /// A bundle ID and a workspace name.
+    fn move_app(&mut self) -> Result<Command, ParseError> {
+        let app = self.next("a bundle ID")?.to_owned();
+        let workspace = self.name()?;
+        Ok(Command::MoveApp { app, workspace })
+    }
+
     fn resize(&mut self) -> Result<Command, ParseError> {
         let direction = self.direction()?;
         let percent = self.next("a percent")?.parse()?;
@@ -307,7 +326,7 @@ fn exec(rest: &str) -> Result<Command, ParseError> {
 }
 
 /// The command names, in the order of the grammar.
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 19] = [
     "focus",
     "move",
     "swap",
@@ -317,6 +336,7 @@ const NAMES: [&str; 17] = [
     "split",
     "workspace",
     "move-to-workspace",
+    "move-app",
     "focus-monitor",
     "move-to-monitor",
     "move-workspace-to-monitor",
@@ -325,6 +345,7 @@ const NAMES: [&str; 17] = [
     "retile",
     "mode",
     "shortcuts",
+    "settings",
 ];
 
 fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, ParseError> {
@@ -339,6 +360,7 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "split" => Command::Split(arguments.direction()?),
         "workspace" => arguments.workspace()?,
         "move-to-workspace" => arguments.move_to_workspace()?,
+        "move-app" => arguments.move_app()?,
         "focus-monitor" => Command::FocusMonitor(arguments.monitor()?),
         "move-to-monitor" => Command::MoveToMonitor(arguments.monitor()?),
         "move-workspace-to-monitor" => Command::MoveWorkspaceToMonitor(arguments.monitor()?),
@@ -347,6 +369,7 @@ fn parse(command: &'static str, words: SplitWhitespace<'_>) -> Result<Command, P
         "retile" => Command::Retile,
         "mode" => Command::Mode(arguments.name()?),
         "shortcuts" => Command::Shortcuts,
+        "settings" => Command::Settings,
         other => return Err(ParseError::UnknownCommand(other.to_owned())),
     };
     match arguments.words.next() {

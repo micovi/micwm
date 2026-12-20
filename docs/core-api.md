@@ -344,14 +344,15 @@ while parked is kept and computed the same way.
 ```rust
 struct Config { settings, bindings: BTreeMap<String, BTreeMap<KeyChord, Command>>, rules }
 enum UpdateCheck { Daily, Manual }
-struct Settings { gaps: u32, default_layout: LayoutKind, update_check: UpdateCheck }
+struct Settings { gaps: u32, default_layout: LayoutKind, update_check: UpdateCheck,
+                  border: Option<BorderStyle>, hud: bool }
 struct Rule { app: String, float: Option<bool>, workspace: Option<String> }
 const DEFAULT_MODE: &str = "default";
 impl Config { fn bind(&mut self, mode, chord, command); fn has_mode(&self, mode) -> bool;
               fn modes(&self) -> Vec<&str>; fn binding(&self, mode, chord) -> Option<&Command>; }
 ```
 
-The defaults are 8, `Bsp` and `Daily`. The daemon handles update scheduling.
+The defaults are 8, `Bsp`, `Daily`, no border and `hud` on. The daemon handles update scheduling.
 `default` exists even without an entry. Rules match the bundle ID without case.
 
 ## Layout engines
@@ -388,9 +389,10 @@ command   = "focus" (direction | "next" | "prev" | target)
           | "zoom" | "float" | "close" | "split" direction
           | "workspace" (name | "back")
           | "move-to-workspace" ("--follow" name | name ["--follow"])
+          | "move-app" bundle-id name
           | "focus-monitor" monitor | "move-to-monitor" monitor
           | "move-workspace-to-monitor" monitor
-          | "layout" ("bsp" | "niri") | "mode" name | "retile" | "shortcuts"
+          | "layout" ("bsp" | "niri") | "mode" name | "retile" | "shortcuts" | "settings"
           | "exec" shell-line
 direction = "left" | "right" | "up" | "down"
 monitor   = direction | "next" | "prev"
@@ -415,6 +417,10 @@ its windows shows it, and `move-to-workspace back` still sends windows to it.
 keeps the window focused (`Focus` effect); without the flag the user stays, and a window
 sent to a workspace shown on another monitor is on screen there at once. Other words
 starting with `--` are rejected there.
+
+`move-app <bundle-id> <name>` sends every tiled, floating and minimized window of an
+app to a workspace. The bundle ID is compared without case. Ignored windows and windows
+in native fullscreen stay where they are.
 
 The monitor commands take a direction, `next`, or `prev`, seen from the focused monitor.
 A direction means the nearest monitor whose frame lies wholly beyond that edge and

@@ -56,7 +56,8 @@
 //! `apply` returns effects in this order: [`Effect::SetFrame`] for windows of the
 //! workspaces that are shown, `SetFrame` for windows being parked, at most one
 //! [`Effect::Focus`], at most one [`Effect::Close`], at most one [`Effect::Exec`], at
-//! most one [`Effect::ToggleShortcuts`], then [`Effect::Publish`] events.
+//! most one [`Effect::ToggleShortcuts`], at most one [`Effect::OpenSettings`], then
+//! [`Effect::Publish`] events.
 //! A `SetFrame` is emitted only when the frame differs from the last one requested for
 //! that window.
 //!
@@ -191,18 +192,21 @@
 //!           | "split" direction
 //!           | "workspace" (name | "back")
 //!           | "move-to-workspace" ("--follow" name | name ["--follow"])
+//!           | "move-app" bundle-id name
 //!           | "focus-monitor" monitor
 //!           | "move-to-monitor" monitor
 //!           | "move-workspace-to-monitor" monitor
 //!           | "layout" ("bsp" | "niri")
 //!           | "mode" name
 //!           | "shortcuts"
+//!           | "settings"
 //!           | "exec" shell-line
 //! direction = "left" | "right" | "up" | "down"
 //! monitor   = direction | "next" | "prev"
 //! percent   = whole number, -100..100, not 0
 //! target    = "focused" | "window:" id | "workspace:" id | "#" position | name
 //! name      = one word without ":", not starting with "#", not "focused"
+//! bundle-id = one word, compared without case
 //! shell-line = the rest of the text, trimmed; never empty
 //! ```
 //!
@@ -221,6 +225,7 @@
 //! | `workspace back` | Shows the workspace that had the focus before the current one, on its monitor; repeated, it toggles between the two. Without one it does nothing. `back` is reserved here: a workspace named `back` (a rule can create one) is not shown by `workspace back`; focusing one of its windows shows it, and `move-to-workspace back` still sends windows there. |
 //! | `move-to-workspace <name>` | Sends the focused window there without following it. On a workspace shown on another monitor the window is on screen at once. |
 //! | `move-to-workspace <name> --follow` | Sends the focused window there, shows that workspace, and keeps the window focused. The flag may come before the name. |
+//! | `move-app <bundle-id> <name>` | Sends every tiled, floating and minimized window of the app there, creating the workspace when a window moves. Ignored windows and windows in native fullscreen stay. An app without windows is not an error. |
 //! | `focus-monitor <direction>` / `next` / `prev` | Focuses a monitor and the focused window of the workspace it shows; an empty one is focused too. A direction means the nearest monitor that lies wholly on that side and shares some stretch of that edge; of two equally near, the one that shares more of it. `next` and `prev` go through the monitors from left to right, then top to bottom, and wrap around. Without a monitor there, and with one monitor, nothing happens. |
 //! | `move-to-monitor <direction>` / `next` / `prev` | Sends the focused window to the workspace shown on that monitor; the focus goes with it. Without a monitor there nothing happens, with or without a focused window; with one, it fails with [`Error::NoFocusedWindow`] when no window has the focus. |
 //! | `move-workspace-to-monitor <direction>` / `next` / `prev` | Shows the focused workspace on that monitor, which becomes its home and gets the focus. The workspace that monitor showed is hidden there. The monitor left behind shows the previous workspace when it hosts it, else the oldest workspace it hosts, else a new empty one named with the lowest unused number. Without a monitor there nothing happens. |
@@ -229,6 +234,7 @@
 //! | `retile` | Requests the layout frame of every tiled window of the focused workspace again and forgets their learned minimum sizes, so windows moved or resized with the mouse go back. Floating windows and hidden workspaces are left alone. |
 //! | `mode <name>` | Switches the binding mode; unknown names fail with [`Error::UnknownMode`]. |
 //! | `shortcuts` | Emits [`Effect::ToggleShortcuts`]; the world does not change. |
+//! | `settings` | Emits [`Effect::OpenSettings`]; the world does not change. |
 //! | `exec <shell command>` | Emits [`Effect::Exec`] with the rest of the line; the world does not change. |
 //!
 //! Targets are described at [`Target`]. Queries (`ls`, `inspect`, `whoami`) are not

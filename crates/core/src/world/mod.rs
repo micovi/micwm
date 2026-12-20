@@ -145,6 +145,7 @@ struct Out {
     close: Option<WindowId>,
     exec: Option<String>,
     shortcuts: bool,
+    settings: bool,
     events: Vec<EventKind>,
 }
 
@@ -289,9 +290,8 @@ impl World {
         }
         effects.extend(out.close.map(Effect::Close));
         effects.extend(out.exec.map(Effect::Exec));
-        if out.shortcuts {
-            effects.push(Effect::ToggleShortcuts);
-        }
+        effects.extend(out.shortcuts.then_some(Effect::ToggleShortcuts));
+        effects.extend(out.settings.then_some(Effect::OpenSettings));
         for kind in out.events {
             effects.push(Effect::Publish(Event {
                 revision: self.revision,
@@ -394,12 +394,20 @@ impl World {
         })
     }
 
-    /// The ID of the workspace with this name, created when missing.
-    fn ensure_workspace(&mut self, name: &str, out: &mut Out) -> WorkspaceId {
+    /// The ID of the workspace with this name.
+    fn workspace_named(&self, name: &str) -> Option<WorkspaceId> {
         for workspace in self.workspaces.values() {
             if workspace.name == name {
-                return workspace.id;
+                return Some(workspace.id);
             }
+        }
+        None
+    }
+
+    /// The ID of the workspace with this name, created when missing.
+    fn ensure_workspace(&mut self, name: &str, out: &mut Out) -> WorkspaceId {
+        if let Some(id) = self.workspace_named(name) {
+            return id;
         }
         let id = WorkspaceId(self.next_workspace);
         self.next_workspace = self.next_workspace.saturating_add(1);

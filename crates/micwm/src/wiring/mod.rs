@@ -26,13 +26,17 @@
 //! # Threads
 //!
 //! - **Main:** the `AppKit` run loop. Hotkey presses, menu bar clicks, and workspace
-//!   notifications arrive here. Each wake runs the closure, which pumps the server
+//!   notifications arrive here, and so does what the keyboard monitor sees in other
+//!   apps ([`MacDesktop`] owns that monitor). Each wake runs the closure, which pumps the server
 //!   until the queue is empty, so coalesced wakes lose nothing. The model is only
 //!   ever touched here.
 //! - **`micwm-socket`, `micwm-client`:** turn request lines into queue inputs.
 //! - **`micwm-signals`:** turns SIGINT and SIGTERM into a shutdown input.
 //! - **`micwm-inputs`:** forwards the backend's [`micwm_core::Input`]s into the queue.
 //! - **One per app** (inside the backend): all Accessibility calls for that app.
+//! - **`hud delay`:** one per hold of the workspace modifier, then one after another
+//!   while the workspace strip shows; sleeps 200 ms and then tells the daemon, which
+//!   shows the strip or checks that the modifier is still held.
 //! - **`micwm-grant`:** only while the permission is missing; looks once a second
 //!   whether it was granted and then wakes the main thread.
 //! - **`micwm-telemetry`:** sends anonymous usage and, with consent, crash reports
@@ -54,7 +58,7 @@ pub(crate) mod config;
 mod debug;
 mod desktop;
 mod hotkeys;
-mod menu;
+pub(crate) mod menu;
 mod open;
 pub(crate) mod restart;
 mod service;
@@ -62,7 +66,7 @@ mod start;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -72,7 +76,7 @@ use micwm_macos::{Backend, MainLoop, MenuBarItem, ReopenWatch, Waker};
 use self::config::FileConfig;
 use self::desktop::{MacDesktop, StatusMenu};
 use self::hotkeys::{CarbonSink, Disabled};
-use self::menu::MenuContext;
+use self::menu::{MenuContext, MenuRefresh};
 use self::restart::AfterStop;
 use crate::cli::Seams;
 use crate::cli::args::{HotkeyMode, RunOptions, Verbosity, Writes};
@@ -81,6 +85,7 @@ use crate::dry_run::DryRun;
 use crate::queue::{DaemonSender, queue_with_waker};
 use crate::seams::{Desktop, HotkeySink};
 use crate::server::{Bound, Server, ServerPaths, ServerSetup};
+use crate::settings::{Files, Opener};
 use crate::{log, signals};
 
 /// The seams of this build: the macOS backend, `init.lua`, and Carbon hotkeys.
@@ -209,6 +214,7 @@ fn menu_context(
     daemon: DaemonSender,
     (config, state): (&Path, &Path),
     after_stop: Rc<Cell<AfterStop>>,
+    open_settings: Rc<dyn Fn()>,
 ) -> MenuContext {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     MenuContext {
@@ -222,7 +228,59 @@ fn menu_context(
         set_login: Box::new(service::set_login),
         telemetry: crate::telemetry::settings::path(state),
         telemetry_env: crate::telemetry::settings::environment(|name| std::env::var_os(name)),
+        open_settings,
+        refresh_menu: MenuRefresh::default(),
     }
+}
+
+/// Opens the settings window on the daemon's two files, for the `settings` command
+/// and the menu's item alike. Both call it on the main thread.
+fn settings_opener(files: Files, daemon: DaemonSender, menu: Weak<MenuContext>) -> Rc<dyn Fn()> {
+    Rc::new(move || {
+        // The context outlives the menu and the daemon that call this.
+        let Some(menu) = menu.upgrade() else {
+            return;
+        };
+        crate::settings::open(&Opener {
+            files: files.clone(),
+            daemon: daemon.clone(),
+            menu,
+        });
+    })
+}
+
+/// The menu's context, which also opens the settings window. The menu opens the
+/// window and the window uses the menu's context, so the opener holds the context
+/// weakly: the caller keeps the context alive.
+fn shared_context(
+    sender: &DaemonSender,
+    config: &FileConfig,
+    state: &Path,
+    after_stop: &Rc<Cell<AfterStop>>,
+) -> Rc<MenuContext> {
+    Rc::new_cyclic(|menu| {
+        menu_context(
+            sender.clone(),
+            (config.path(), state),
+            Rc::clone(after_stop),
+            settings_opener(Files::of(config), sender.clone(), Weak::clone(menu)),
+        )
+    })
+}
+
+/// Logs the version, whether this is a dry run, and the files in use.
+fn announce_start(writes: Writes, paths: &ServerPaths, config: &FileConfig) {
+    log::info(&format!(
+        "micwm {} starting{}: socket {}, state {}, config {}",
+        env!("CARGO_PKG_VERSION"),
+        match writes {
+            Writes::Real => "",
+            Writes::DryRun => " as a DRY RUN (no window is moved, focused, or closed)",
+        },
+        paths.socket.display(),
+        paths.state.display(),
+        config.path().display(),
+    ));
 }
 
 fn prepare_start(writes: Writes) -> anyhow::Result<Option<u64>> {
@@ -261,17 +319,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     signals::forward_shutdown(&sender).context("installing the signal handler")?;
 
     let config = FileConfig::from_env();
-    log::info(&format!(
-        "micwm {} starting{}: socket {}, state {}, config {}",
-        env!("CARGO_PKG_VERSION"),
-        match options.writes {
-            Writes::Real => "",
-            Writes::DryRun => " as a DRY RUN (no window is moved, focused, or closed)",
-        },
-        paths.socket.display(),
-        paths.state.display(),
-        config.path().display(),
-    ));
+    announce_start(options.writes, &paths, &config);
     // Inert in a dry run and in builds without an app key.
     crate::telemetry::start(&paths.state, options.writes);
     let platform_inputs = sender
@@ -287,15 +335,11 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
     }
     let hotkeys = hotkey_sink(options, &sender);
     let after_stop = Rc::new(Cell::new(AfterStop::Exit));
+    // Lives until this function ends.
+    let context = shared_context(&sender, &config, &paths.state, &after_stop);
+    let open_settings = Rc::clone(&context.open_settings);
     let menu_bar = match MenuBarItem::new() {
-        Ok(item) => Some(StatusMenu::new(
-            item,
-            menu_context(
-                sender.clone(),
-                (config.path(), &paths.state),
-                Rc::clone(&after_stop),
-            ),
-        )),
+        Ok(item) => Some(StatusMenu::new(item, Rc::clone(&context))),
         Err(error) => {
             log::warn(&format!("no menu bar item: {error}"));
             None
@@ -313,7 +357,7 @@ fn run_server(options: RunOptions) -> anyhow::Result<()> {
         writes: options.writes,
     };
 
-    let desktop = MacDesktop::new(backend, menu_bar, overlay_sender);
+    let desktop = MacDesktop::new(backend, menu_bar, overlay_sender, open_settings);
     let config = Box::new(config);
     match options.writes {
         Writes::Real => drive(

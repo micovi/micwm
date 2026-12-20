@@ -7,7 +7,7 @@
 
 pub(super) mod updates;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -34,6 +34,8 @@ pub enum MenuAction {
     Workspace(String),
     Check,
     Review(crate::seams::UpdateDisplay),
+    /// Opens the settings window.
+    Settings,
     /// Opens the config file in the default editor, after writing the default config
     /// to it when it does not exist.
     OpenConfig,
@@ -61,6 +63,7 @@ impl MenuAction {
             Self::Workspace(_)
             | Self::Check
             | Self::Review(_)
+            | Self::Settings
             | Self::OpenConfig
             | Self::ReloadConfig
             | Self::ShowLogs
@@ -123,7 +126,7 @@ pub struct Menu {
 impl Menu {
     /// The menu for an indicator: the version; the workspaces in the indicator's
     /// order, the visible ones checked, with a separator between those of two
-    /// monitors; the config items, with the error of the last
+    /// monitors; the settings window; the config items, with the error of the last
     /// load below them; the logs; starting at login, the two telemetry choices,
     /// restart, and quit.
     #[must_use]
@@ -137,6 +140,7 @@ impl Menu {
         menu.separator();
         menu.workspaces(indicator, names);
         menu.separator();
+        menu.push("Settings…", MenuAction::Settings, false, true);
         menu.push("Open Config", MenuAction::OpenConfig, false, true);
         menu.push("Reload Config", MenuAction::ReloadConfig, false, true);
         if let Some(error) = &indicator.config_error {
@@ -282,6 +286,28 @@ pub fn error_label(error: &str) -> String {
 /// says why it could not.
 pub type SetLogin = Box<dyn Fn(Login) -> Result<(), String>>;
 
+/// Builds the menu bar item's menu again from the files, so its checkmarks follow a
+/// change made elsewhere: the settings window's login and telemetry switches. Empty
+/// until the menu bar item sets it, and for good without one.
+#[derive(Default)]
+pub struct MenuRefresh(RefCell<Option<Rc<dyn Fn()>>>);
+
+impl MenuRefresh {
+    /// Sets what builds the menu again.
+    pub fn set(&self, rebuild: Rc<dyn Fn()>) {
+        *self.0.borrow_mut() = Some(rebuild);
+    }
+
+    /// Builds the menu again, when there is one.
+    pub fn call(&self) {
+        // The borrow ends before the call.
+        let rebuild = self.0.borrow().clone();
+        if let Some(rebuild) = rebuild {
+            rebuild();
+        }
+    }
+}
+
 /// What the menu items act on.
 pub struct MenuContext {
     /// Where workspace switches, reloads, and stops go.
@@ -300,6 +326,10 @@ pub struct MenuContext {
     pub telemetry: PathBuf,
     /// Whether the daemon's environment refuses telemetry.
     pub telemetry_env: Env,
+    /// Opens the settings window on the main thread.
+    pub open_settings: Rc<dyn Fn()>,
+    /// Builds the menu again after a checkmark's file changed.
+    pub refresh_menu: MenuRefresh,
 }
 
 impl MenuContext {
@@ -351,6 +381,10 @@ impl MenuContext {
                 self.daemon.shutdown()
             }
             MenuAction::Quit => self.daemon.shutdown(),
+            MenuAction::Settings => {
+                (self.open_settings)();
+                Ok(())
+            }
             MenuAction::OpenConfig => {
                 self.open_config();
                 Ok(())
@@ -654,6 +688,7 @@ mod tests {
             "*2",
             "C",
             "-",
+            "Settings…",
             "Open Config",
             "Reload Config",
             "Show Logs",
@@ -673,7 +708,7 @@ mod tests {
         let menu = Menu::build(&Indicator::default(), PRESENT, &by_id);
         assert_eq!(
             text(&menu)[..3],
-            [version(), "-".to_owned(), "Open Config".to_owned()]
+            [version(), "-".to_owned(), "Settings…".to_owned()]
         );
     }
 
@@ -721,6 +756,7 @@ mod tests {
                 MenuAction::Workspace("1".to_owned()),
                 // A workspace named `back` is that workspace, not the previous one.
                 MenuAction::Workspace("back".to_owned()),
+                MenuAction::Settings,
                 MenuAction::OpenConfig,
                 MenuAction::ReloadConfig,
                 MenuAction::ShowLogs,
@@ -807,6 +843,8 @@ mod tests {
             set_login: Box::new(|_| Ok(())),
             telemetry: PathBuf::from("/none/telemetry.json"),
             telemetry_env: Env::Allowed,
+            open_settings: Rc::new(|| {}),
+            refresh_menu: MenuRefresh::default(),
         };
         assert_eq!(
             context.files(),
@@ -849,6 +887,8 @@ mod tests {
             set_login: Box::new(|_| Ok(())),
             telemetry: PathBuf::from("/none/telemetry.json"),
             telemetry_env: Env::Allowed,
+            open_settings: Rc::new(|| {}),
+            refresh_menu: MenuRefresh::default(),
         };
         context.perform(MenuAction::Quit);
     }
@@ -880,8 +920,24 @@ mod tests {
             set_login,
             telemetry: dir.path().join("telemetry.json"),
             telemetry_env: Env::Allowed,
+            open_settings: Rc::new(|| {}),
+            refresh_menu: MenuRefresh::default(),
         };
         (context, calls)
+    }
+
+    #[test]
+    fn settings_calls_the_opener() {
+        let dir = TempDir::new();
+        let (context, _logins) = login_context(&dir, false);
+        let opened = Rc::new(Cell::new(0));
+        let count = Rc::clone(&opened);
+        let context = MenuContext {
+            open_settings: Rc::new(move || count.set(count.get() + 1)),
+            ..context
+        };
+        context.perform(MenuAction::Settings);
+        assert_eq!(opened.get(), 1);
     }
 
     #[test]
@@ -936,6 +992,7 @@ mod tests {
         }
         let kept = [
             MenuAction::Check,
+            MenuAction::Settings,
             MenuAction::OpenConfig,
             MenuAction::ReloadConfig,
             MenuAction::ShowLogs,

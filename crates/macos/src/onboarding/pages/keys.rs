@@ -2,6 +2,7 @@
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2_app_kit::NSView;
 
 use super::draw::{card, line_height, scene, scene_text};
 use super::{count, page_frame, rect};
@@ -26,12 +27,13 @@ pub fn parts_width(parts: &[KeyPart], measure: impl Fn(&KeyPart) -> f64, gap: f6
     widths + gap * count(parts.len().saturating_sub(1))
 }
 
-/// The height of the visible list: every row when they fit, otherwise half a row less
-/// than fits, so the cut row shows that the list scrolls.
+/// The height of the visible list that shows at most `max_rows` rows: every row when
+/// they fit, otherwise half a row less than fits, so the cut row shows that the list
+/// scrolls.
 #[must_use]
-pub fn list_height(rows: usize) -> f64 {
-    if rows > style::MAX_ROWS {
-        (count(style::MAX_ROWS) - 0.5) * style::ROW_HEIGHT
+pub fn list_height(rows: usize, max_rows: usize) -> f64 {
+    if rows > max_rows {
+        (count(max_rows) - 0.5) * style::ROW_HEIGHT
     } else {
         count(rows.max(1)) * style::ROW_HEIGHT
     }
@@ -53,13 +55,19 @@ pub fn page(mtm: MainThreadMarker, rows: &[KeyRow], note: &str) -> Retained<Canv
         style::INSET,
         style::KEYS_TOP,
         width,
-        list_height(rows.len()),
+        list_height(rows.len(), style::MAX_ROWS),
     );
     let note = note.to_owned();
     page.on_draw(move |p| {
         scene(p, Scene::LakeStrip, style::KEYS_SCENE);
         let title_at = (style::WIDTH / 2.0, style::KEYS_TITLE_TOP);
-        scene_text(p, "Your keys", title_at, style::TITLE_ON_SCENE);
+        scene_text(
+            p,
+            "Your keys",
+            title_at,
+            style::TITLE_ON_SCENE,
+            Align::Center,
+        );
         card(p, frame);
         let note_at = (style::INSET, frame.y + frame.h + style::NOTE_GAP);
         p.text(
@@ -69,15 +77,27 @@ pub fn page(mtm: MainThreadMarker, rows: &[KeyRow], note: &str) -> Retained<Canv
             Align::Left,
         );
     });
+    page.addSubview(&list(mtm, rows, frame, style::MAX_ROWS));
+    page
+}
+
+/// The key list at `frame`, which is as wide as the list's card and [`list_height`]
+/// tall; it scrolls when it has more than `max_rows` rows. The card is the caller's
+/// to draw.
+pub(crate) fn list(
+    mtm: MainThreadMarker,
+    rows: &[KeyRow],
+    frame: Box2,
+    max_rows: usize,
+) -> Retained<NSView> {
     let table_height = count(rows.len()) * style::ROW_HEIGHT;
-    let table = table(mtm, rows, rect(0.0, 0.0, width, table_height));
-    if rows.len() > style::MAX_ROWS {
-        page.addSubview(&scroll_view(mtm, frame, &table));
+    let table = table(mtm, rows, rect(0.0, 0.0, frame.w, table_height));
+    if rows.len() > max_rows {
+        scroll_view(mtm, frame, &table)
     } else {
         table.place(frame);
-        page.addSubview(&table);
+        Retained::into_super(table)
     }
-    page
 }
 
 fn table(mtm: MainThreadMarker, rows: &[KeyRow], frame: Box2) -> Retained<Canvas> {
@@ -163,9 +183,12 @@ mod tests {
     fn a_list_that_scrolls_shows_half_a_row_less() {
         let full = count(style::MAX_ROWS) * style::ROW_HEIGHT;
         let cut = full - style::ROW_HEIGHT / 2.0;
-        assert!((list_height(style::MAX_ROWS) - full).abs() < 1e-9);
-        assert!((list_height(style::MAX_ROWS + 1) - cut).abs() < 1e-9);
-        assert!((list_height(0) - style::ROW_HEIGHT).abs() < 1e-9);
+        let max = style::MAX_ROWS;
+        assert!((list_height(max, max) - full).abs() < 1e-9);
+        assert!((list_height(max + 1, max) - cut).abs() < 1e-9);
+        assert!((list_height(0, max) - style::ROW_HEIGHT).abs() < 1e-9);
+        assert!((list_height(9, 9) - 9.0 * style::ROW_HEIGHT).abs() < 1e-9);
+        assert!((list_height(30, 9) - 8.5 * style::ROW_HEIGHT).abs() < 1e-9);
     }
 
     #[test]

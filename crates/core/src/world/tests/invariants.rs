@@ -200,6 +200,8 @@ fn command_text() -> impl Strategy<Value = String> {
     let mode = prop::sample::select(vec!["default", "resize", "nope"]);
     let monitor = prop::sample::select(vec!["left", "right", "up", "down", "next", "prev"]);
     prop_oneof![
+        2 => (0u32..3, name.clone())
+            .prop_map(|(app, name)| format!("move-app com.example.app{app} {name}")),
         3 => direction.clone().prop_map(|d| format!("focus {d}")),
         1 => Just("focus next".to_owned()),
         1 => Just("focus prev".to_owned()),
@@ -359,7 +361,7 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
                 world.focused_window() == Some(*window)
             }
             Effect::Exec(line) => !line.is_empty(),
-            Effect::ToggleShortcuts => true,
+            Effect::ToggleShortcuts | Effect::OpenSettings => true,
         };
         if !fine {
             return Err(format!("unexpected effect {effect:?}"));

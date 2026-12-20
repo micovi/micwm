@@ -6,3 +6,4 @@
 *.p8
 .impeccable/
 .playwright-mcp/
+.superpowers/

@@ -9,6 +9,7 @@ pub mod convert;
 mod describe;
 mod effects;
 mod hotkeys;
+mod hud;
 mod indicator;
 mod layout;
 mod persist;
@@ -126,6 +127,16 @@ pub struct Daemon<P: Desktop> {
     shortcuts: Option<u64>,
     /// The generation the next overlay gets.
     next_shortcuts: u64,
+    /// Whether the workspace strip belongs on screen.
+    hud: crate::hud::Machine,
+    /// What the strip's trigger was last worked out to be; `None` before the first
+    /// time.
+    hud_wanted: Option<hud::Wanted>,
+    /// Whether the platform was last asked to watch the keyboard for the strip.
+    hud_watching: bool,
+    /// The strip last given to [`Desktop::show_hud`] and its area, while it is on
+    /// screen.
+    hud_shown: Option<(micwm_macos::hud::Strip, micwm_core::Rect)>,
     /// Where the arrangement is kept, and whether it is restored or saved now.
     layout: LayoutFile,
     arrangement: Arrangement,
@@ -171,6 +182,10 @@ impl<P: Desktop> Daemon<P> {
             border: None,
             shortcuts: None,
             next_shortcuts: 1,
+            hud: crate::hud::Machine::default(),
+            hud_wanted: None,
+            hud_watching: false,
+            hud_shown: None,
             layout: LayoutFile::new(options.layout_path),
             arrangement: Arrangement::Waiting(None),
             failures_logged: BTreeSet::new(),
@@ -191,6 +206,7 @@ impl<P: Desktop> Daemon<P> {
         }
         self.refresh_indicator();
         self.refresh_border();
+        self.refresh_hud();
     }
 
     /// Handles one input. After [`Flow::Stop`] every further input is dropped.
@@ -203,6 +219,7 @@ impl<P: Desktop> Daemon<P> {
         if flow == Flow::Continue {
             self.refresh_indicator();
             self.refresh_border();
+            self.refresh_hud();
         }
         flow
     }
@@ -279,6 +296,14 @@ impl<P: Desktop> Daemon<P> {
                 if self.shortcuts == Some(generation) {
                     self.hide_shortcuts();
                 }
+                Flow::Continue
+            }
+            DaemonInput::Watched(watched) => {
+                self.watched(watched);
+                Flow::Continue
+            }
+            DaemonInput::HudExpired(generation) => {
+                self.hud_expired(generation);
                 Flow::Continue
             }
             DaemonInput::Shutdown => {
@@ -370,6 +395,10 @@ impl<P: Desktop> Daemon<P> {
         if self.shortcuts.take().is_some() {
             self.platform.show_shortcuts(None, 0);
         }
+        if self.hud_shown.take().is_some() {
+            self.platform.show_hud(None);
+        }
+        self.watch_keyboard(false);
     }
 
     /// Shows the shortcuts overlay, or hides it when it is shown.

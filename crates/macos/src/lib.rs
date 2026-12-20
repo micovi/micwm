@@ -72,8 +72,10 @@
 //! # What is pure
 //!
 //! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
-//! [`failures`], [`apps`], and `onboarding::art` contain no system calls and are unit tested. All `unsafe` code is in
-//! the private `ffi` module.
+//! [`failures`], [`apps`], `onboarding::art`, [`hud::layout`], and of the settings window
+//! [`settings::board`], [`settings::layout`], [`settings::drag`] and `settings::state`
+//! contain no system calls and are unit tested. All `unsafe` code is in the private
+//! `ffi` module.
 
 pub mod alert;
 pub mod apps;
@@ -89,6 +91,8 @@ mod ffi;
 mod gate;
 pub mod geometry;
 mod hotkeys;
+pub mod hud;
+mod input;
 pub mod keycode;
 mod main_loop;
 pub mod menu_bar;
@@ -97,6 +101,7 @@ pub mod onboarding;
 pub mod probe;
 pub mod registry;
 mod reopen;
+pub mod settings;
 mod shared;
 pub mod shortcuts;
 mod window;
@@ -110,6 +115,7 @@ pub use crate::classify::{
 pub use crate::error::{Error, HotkeyError, RejectedChord};
 pub use crate::failures::{AxCall, FailureRecord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
+pub use crate::input::{InputMonitor, Watched, modifiers_held, watch_input};
 pub use crate::main_loop::{MainLoop, Waker};
 pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem, Segment};
 pub use crate::reopen::ReopenWatch;

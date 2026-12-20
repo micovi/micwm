@@ -4,6 +4,7 @@ mod defaults;
 mod errors;
 mod example;
 mod sandbox;
+mod settings;
 
 use micwm_core::Config;
 
