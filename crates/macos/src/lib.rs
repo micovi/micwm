@@ -71,7 +71,7 @@
 //! # What is pure
 //!
 //! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
-//! [`failures`], [`apps`], `onboarding::art`, and of the settings window
+//! [`failures`], [`apps`], `onboarding::art`, [`hud::layout`], and of the settings window
 //! [`settings::board`], [`settings::layout`], [`settings::drag`] and `settings::state`
 //! contain no system calls and are unit tested. All `unsafe` code is in the private
 //! `ffi` module.
@@ -90,6 +90,7 @@ mod ffi;
 mod gate;
 pub mod geometry;
 mod hotkeys;
+pub mod hud;
 mod input;
 pub mod keycode;
 mod main_loop;
