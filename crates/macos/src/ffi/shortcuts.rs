@@ -1,7 +1,9 @@
 //! The window of an overlay, the shortcuts and the workspace strip: borderless, above
 //! normal windows, never key, and click-through. And a blurred background for one.
 
+use std::cell::Cell;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -38,9 +40,41 @@ fn origin(area: (f64, f64, f64, f64), size: (f64, f64), place: Place) -> (f64, f
     }
 }
 
+/// Which way a window fades.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fade {
+    /// To fully visible.
+    In,
+    /// To nothing, and then off the screen.
+    Out,
+}
+
+impl Fade {
+    /// The alpha the window ends at.
+    const fn alpha(self) -> f64 {
+        match self {
+            Self::In => 1.0,
+            Self::Out => 0.0,
+        }
+    }
+}
+
+/// Whether the end of a fade takes the window off the screen: only a fade out, and
+/// only when no fade started after it. `ended` is the number of the fade that ended
+/// and `latest` the number of the last one started, so a show during a fade out
+/// wins, whatever order the ends arrive in.
+const fn leaves_the_screen(fade: Fade, ended: u64, latest: u64) -> bool {
+    match fade {
+        Fade::In => false,
+        Fade::Out => ended == latest,
+    }
+}
+
 /// The overlay window.
 pub struct OverlayWindow {
     window: Retained<NSWindow>,
+    /// The number of the fade started last; the end of each fade reads it.
+    fades: Rc<Cell<u64>>,
 }
 
 impl OverlayWindow {
@@ -71,7 +105,10 @@ impl OverlayWindow {
                 | NSWindowCollectionBehavior::IgnoresCycle
                 | NSWindowCollectionBehavior::FullScreenAuxiliary,
         );
-        Self { window }
+        Self {
+            window,
+            fades: Rc::new(Cell::new(0)),
+        }
     }
 
     /// Shows `content`, `size` points large, at `place` in the primary screen's usable
@@ -125,19 +162,22 @@ impl OverlayWindow {
         self.window.invalidateShadow();
     }
 
-    /// Fades the window to `alpha` over `seconds`; with `alpha` 0 it is taken off the
-    /// screen when the fade ends.
-    pub fn fade(&self, alpha: f64, seconds: f64) {
+    /// Fades the window in or out over `seconds`. A fade out takes it off the screen
+    /// when it ends, unless another fade started in the meantime.
+    pub fn fade(&self, fade: Fade, seconds: f64) {
         let window = &self.window;
+        let alpha = fade.alpha();
+        let number = self.fades.get().wrapping_add(1);
+        self.fades.set(number);
         let changes = RcBlock::new(|context: NonNull<NSAnimationContext>| {
             // SAFETY: AppKit passes the current, live animation context.
             unsafe { context.as_ref() }.setDuration(seconds);
             window.animator().setAlphaValue(alpha);
         });
         let faded = self.window.clone();
-        // A show that started during a fade out has set the alpha again: it wins.
+        let fades = Rc::clone(&self.fades);
         let done = RcBlock::new(move || {
-            if faded.alphaValue() <= 0.0 {
+            if leaves_the_screen(fade, number, fades.get()) {
                 faded.orderOut(None);
             }
         });
@@ -247,6 +287,33 @@ mod tests {
     fn an_overlay_at_the_bottom_is_centered_horizontally_above_the_dock() {
         let at = origin(AREA, (512.0, 64.0), Place::Bottom(24.0));
         assert_eq!(at, (500.0, 94.0));
+    }
+
+    #[test]
+    fn only_the_latest_fade_out_takes_the_window_off_the_screen() {
+        let cases = [
+            (Fade::Out, 1, 1, true),
+            // A show started during the fade out.
+            (Fade::Out, 1, 2, false),
+            (Fade::In, 2, 2, false),
+            // A hide started during the fade in; the fade in ends first.
+            (Fade::In, 1, 2, false),
+            (Fade::Out, 2, 2, true),
+            (Fade::Out, 2, 5, false),
+        ];
+        for (fade, ended, latest, expected) in cases {
+            assert_eq!(
+                leaves_the_screen(fade, ended, latest),
+                expected,
+                "{fade:?} {ended} of {latest}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fade_ends_fully_visible_or_at_nothing() {
+        assert!((Fade::In.alpha() - 1.0).abs() < f64::EPSILON);
+        assert!(Fade::Out.alpha().abs() < f64::EPSILON);
     }
 
     #[test]

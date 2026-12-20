@@ -47,7 +47,7 @@ use crate::error::Error;
 use crate::ffi::appkit::main_thread;
 use crate::ffi::onboarding::Canvas;
 use crate::ffi::settings::app_face;
-use crate::ffi::shortcuts::{Backdrop, OverlayWindow, Place};
+use crate::ffi::shortcuts::{Backdrop, Fade, OverlayWindow, Place};
 use crate::onboarding::pages::rect;
 
 /// Seconds the strip takes to appear.
@@ -139,14 +139,14 @@ impl Hud {
         self.window.show(mtm, self.backdrop.view(), size, place);
         self.window.refresh_shadow();
         if appearing {
-            self.window.fade(1.0, FADE_IN);
+            self.window.fade(Fade::In, FADE_IN);
         }
     }
 
     /// Fades the strip out and takes it off the screen.
     pub fn hide(&self) {
         if self.shown.replace(false) {
-            self.window.fade(0.0, FADE_OUT);
+            self.window.fade(Fade::Out, FADE_OUT);
         }
     }
 
