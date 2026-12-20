@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_macos::hud::Strip;
 
 use crate::log;
 use crate::seams::{
@@ -90,6 +91,16 @@ impl<P: Desktop> Desktop for DryRun<P> {
     fn show_settings(&mut self) {
         self.inner.show_settings();
     }
+
+    /// Shown for real: the strip moves no window.
+    fn show_hud(&mut self, strip: Option<&Strip>) {
+        self.inner.show_hud(strip);
+    }
+
+    /// Started for real, so the strip of a dry run shows like any other.
+    fn hud_timer(&mut self, generation: u64) {
+        self.inner.hud_timer(generation);
+    }
 }
 
 #[cfg(test)]
@@ -120,6 +131,18 @@ mod tests {
         let fake = FakePlatform::new();
         DryRun::new(fake.clone()).show_settings();
         assert_eq!(fake.take_settings(), 1);
+    }
+
+    #[test]
+    fn the_workspace_strip_and_its_timer_are_real() {
+        let fake = FakePlatform::new();
+        let mut dry = DryRun::new(fake.clone());
+        let strip = Strip::default();
+        dry.hud_timer(4);
+        dry.show_hud(Some(&strip));
+        dry.show_hud(None);
+        assert_eq!(fake.take_hud_timers(), vec![4]);
+        assert_eq!(fake.take_huds(), vec![Some(strip), None]);
     }
 
     #[test]

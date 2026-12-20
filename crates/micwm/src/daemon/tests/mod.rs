@@ -1,5 +1,6 @@
 //! The daemon against the fake platform.
 
+mod hud;
 mod layout;
 
 use std::fs;

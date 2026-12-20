@@ -11,6 +11,7 @@ use micwm_core::{
     Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
 };
 
+use micwm_macos::hud::Strip;
 use micwm_macos::shortcuts::Cheatsheet;
 
 use crate::seams::{
@@ -91,6 +92,10 @@ pub struct FakeState {
     pub shortcuts: Vec<Option<(Vec<String>, u64)>>,
     /// How often `show_settings` was called.
     pub settings: usize,
+    /// Every strip given to `show_hud`, oldest first.
+    pub huds: Vec<Option<Strip>>,
+    /// Every generation given to `hud_timer`, oldest first.
+    pub hud_timers: Vec<u64>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -136,6 +141,8 @@ impl FakePlatform {
             borders: Vec::new(),
             shortcuts: Vec::new(),
             settings: 0,
+            huds: Vec::new(),
+            hud_timers: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
@@ -171,6 +178,16 @@ impl FakePlatform {
     /// How often `show_settings` was called since the last call.
     pub fn take_settings(&self) -> usize {
         std::mem::take(&mut self.state().settings)
+    }
+
+    /// The strips given to `show_hud` since the last call.
+    pub fn take_huds(&self) -> Vec<Option<Strip>> {
+        std::mem::take(&mut self.state().huds)
+    }
+
+    /// The generations given to `hud_timer` since the last call.
+    pub fn take_hud_timers(&self) -> Vec<u64> {
+        std::mem::take(&mut self.state().hud_timers)
     }
 
     /// The borders given to `show_border` since the last call.
@@ -275,6 +292,14 @@ impl Desktop for FakePlatform {
 
     fn show_settings(&mut self) {
         self.state().settings += 1;
+    }
+
+    fn show_hud(&mut self, strip: Option<&Strip>) {
+        self.state().huds.push(strip.cloned());
+    }
+
+    fn hud_timer(&mut self, generation: u64) {
+        self.state().hud_timers.push(generation);
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

@@ -7,6 +7,7 @@ use std::time::Duration;
 use micwm_core::{
     BorderStyle, Config, KeyChord, Platform, PlatformError, Rect, WindowId, WindowInfo,
 };
+use micwm_macos::hud::Strip;
 use micwm_macos::shortcuts::Cheatsheet;
 
 /// How the window system is doing, for `server status`.
@@ -215,6 +216,19 @@ pub trait Desktop: Platform {
     /// Opens the settings window, or brings the open one to the front. The default
     /// opens nothing.
     fn show_settings(&mut self) {}
+
+    /// Shows the workspace strip, or redraws it; hides it with `None`. The default
+    /// shows nothing.
+    fn show_hud(&mut self, strip: Option<&Strip>) {
+        let _ = strip;
+    }
+
+    /// Starts the wait before the strip shows: after it, the platform sends
+    /// [`DaemonInput::HudExpired`](crate::queue::DaemonInput::HudExpired) with
+    /// `generation`. The default never does.
+    fn hud_timer(&mut self, generation: u64) {
+        let _ = generation;
+    }
 }
 
 /// The ring around the focused window.

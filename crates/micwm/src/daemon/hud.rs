@@ -1,0 +1,162 @@
+//! The workspace strip: the daemon's side of [`crate::hud`].
+
+use micwm_core::{Config, Modifiers, WorkspaceView, World};
+use micwm_macos::Watched;
+use micwm_macos::hud::{Pill, PillApp, Strip};
+
+use super::{Daemon, indicator};
+use crate::hud::{self, Event};
+use crate::log;
+use crate::seams::Desktop;
+
+/// What the config says about the strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wanted {
+    /// The `hud` setting is off.
+    Off,
+    /// The setting is on, and the workspace bindings share no modifier or there are
+    /// none.
+    Unshared,
+    /// Holding these modifiers calls the strip up.
+    On(Modifiers),
+}
+
+/// What `config` says about the strip.
+pub(super) fn wanted(config: &Config) -> Wanted {
+    if !config.settings.hud {
+        return Wanted::Off;
+    }
+    match hud::trigger(config) {
+        Some(held) => Wanted::On(held),
+        None => Wanted::Unshared,
+    }
+}
+
+impl<P: Desktop> Daemon<P> {
+    /// Takes in what the monitor saw.
+    pub(super) fn watched(&mut self, watched: Watched) {
+        let event = match watched {
+            Watched::Modifiers(held) => Event::Modifiers(held),
+            Watched::Key => Event::Key,
+            Watched::Pointer => Event::Pointer,
+        };
+        self.feed_hud(event);
+    }
+
+    /// Takes in the end of a timer.
+    pub(super) fn hud_expired(&mut self, generation: u64) {
+        self.feed_hud(Event::Expired(generation));
+    }
+
+    fn feed_hud(&mut self, event: Event) {
+        if let Some(generation) = self.hud.feed(event) {
+            self.platform.hud_timer(generation);
+        }
+    }
+
+    /// Brings the trigger in line with the config, then the screen in line with the
+    /// machine. Called after every input.
+    pub(super) fn refresh_hud(&mut self) {
+        self.refresh_hud_trigger();
+        let strip = (self.hud.is_shown() && self.shortcuts.is_none()).then(|| strip(&self.world));
+        if strip != self.hud_shown {
+            self.platform.show_hud(strip.as_ref());
+            self.hud_shown = strip;
+        }
+    }
+
+    /// Gives the machine the trigger the config asks for when that changed, and says
+    /// in the log when the strip is on and no modifier can call it up. The first call
+    /// counts as a change, so a config that starts that way is reported too.
+    fn refresh_hud_trigger(&mut self) {
+        let wanted = wanted(self.world.config());
+        if self.hud_wanted == Some(wanted) {
+            return;
+        }
+        self.hud_wanted = Some(wanted);
+        let trigger = match wanted {
+            Wanted::Off => None,
+            Wanted::Unshared => {
+                log::info("the workspace strip is off: the workspace bindings share no modifier");
+                None
+            }
+            Wanted::On(held) => Some(held),
+        };
+        // Setting a trigger takes the strip down, so the same one is left alone.
+        if trigger != self.hud.trigger() {
+            self.hud.set_trigger(trigger);
+        }
+    }
+}
+
+/// The strip for a world: the workspaces the menu bar item lists, in its order.
+fn strip(world: &World) -> Strip {
+    let mut pills = Vec::new();
+    for workspace in indicator::listed(world) {
+        let apps = apps_of(world, &workspace);
+        pills.push(Pill {
+            name: workspace.name,
+            visible: workspace.visible,
+            apps,
+        });
+    }
+    Strip { pills }
+}
+
+/// The apps of a workspace, each once, tiled windows first, with the number of their
+/// windows; the app of the workspace's focused window is marked.
+fn apps_of(world: &World, workspace: &WorkspaceView) -> Vec<PillApp> {
+    let mut apps: Vec<PillApp> = Vec::new();
+    for id in workspace.tiled.iter().chain(&workspace.floating) {
+        let Some(window) = world.window(*id) else {
+            continue;
+        };
+        let focused = workspace.focused == Some(*id);
+        if let Some(app) = apps.iter_mut().find(|app| app.app_id == window.app_id) {
+            app.windows += 1;
+            app.focused |= focused;
+            continue;
+        }
+        apps.push(PillApp {
+            app_id: window.app_id,
+            windows: 1,
+            focused,
+        });
+    }
+    apps
+}
+
+#[cfg(test)]
+mod tests {
+    use micwm_core::Modifier;
+
+    use super::*;
+    use crate::testing::config;
+
+    #[test]
+    fn the_shared_modifiers_of_the_workspace_bindings_call_the_strip_up() {
+        let both = config(&[
+            ("default", "ctrl-alt-1", "workspace 1"),
+            ("default", "ctrl-alt-shift-2", "workspace 2"),
+        ]);
+        let held = Modifiers::NONE.with(Modifier::Ctrl).with(Modifier::Alt);
+        assert_eq!(wanted(&both), Wanted::On(held));
+    }
+
+    #[test]
+    fn workspace_bindings_that_share_nothing_are_told_apart_from_the_setting() {
+        let unshared = config(&[
+            ("default", "alt-1", "workspace 1"),
+            ("default", "cmd-2", "workspace 2"),
+        ]);
+        assert_eq!(wanted(&unshared), Wanted::Unshared);
+        assert_eq!(wanted(&Config::default()), Wanted::Unshared);
+
+        let mut off = unshared;
+        off.settings.hud = false;
+        assert_eq!(wanted(&off), Wanted::Off);
+        let mut off = config(&[("default", "alt-1", "workspace 1")]);
+        off.settings.hud = false;
+        assert_eq!(wanted(&off), Wanted::Off);
+    }
+}

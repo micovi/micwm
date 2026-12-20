@@ -12,15 +12,8 @@ use crate::seams::{Indicator, IndicatorApp, IndicatorWorkspace};
 /// Numbered workspaces come first in numeric order, then the named ones in
 /// alphabetical order. The mode is given when it is not the default one.
 pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
-    let mut shown = Vec::new();
-    for workspace in world.workspaces() {
-        if workspace.visible || !workspace.tiled.is_empty() || !workspace.floating.is_empty() {
-            shown.push(workspace);
-        }
-    }
-    shown.sort_by(by_name);
     let mut workspaces = Vec::new();
-    for workspace in shown {
+    for workspace in listed(world) {
         let apps = apps_of(world, &workspace);
         workspaces.push(IndicatorWorkspace {
             name: workspace.name,
@@ -35,6 +28,19 @@ pub(super) fn of(world: &World, config_error: Option<&str>) -> Indicator {
         mode,
         config_error: config_error.map(str::to_owned),
     }
+}
+
+/// The workspaces the menu bar item lists, in its order: the visible one and every
+/// other one that holds a tiled or floating window, numbered ones first.
+pub(super) fn listed(world: &World) -> Vec<WorkspaceView> {
+    let mut shown = Vec::new();
+    for workspace in world.workspaces() {
+        if workspace.visible || !workspace.tiled.is_empty() || !workspace.floating.is_empty() {
+            shown.push(workspace);
+        }
+    }
+    shown.sort_by(by_name);
+    shown
 }
 
 /// The apps with windows on a workspace, each once, tiled windows first.
