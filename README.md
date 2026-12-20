@@ -300,11 +300,11 @@ you are.
   an assignment, of an `m.rule`, and of a key binding such as
   `m.bind("alt-c", "workspace C")`. Scroll to see them. Numbers come first, then
   names in alphabetical order.
-- The last card, "New workspace", asks for a name and adds a card for it. A name is
-  one word without `:`, not starting with `#`, and not `focused`; `c` and `C` are two
-  workspaces. The new card is saved when you drop an app on it. A card without an app
-  is gone when the window closes, unless a key binding names the workspace. The keys
-  1 to 9 do not reach a named workspace: drag the app there.
+- "New workspace", under the tray at the right, asks for a name and adds a card for
+  it. A name is one word without `:`, not starting with `#`, and not `focused`; `c`
+  and `C` are two workspaces. The new card is saved when you drop an app on it. A card
+  without an app is gone when the window closes, unless a key binding names the
+  workspace. The keys 1 to 9 do not reach a named workspace: drag the app there.
 
 To look at the window without a daemon: `cargo run -p micwm-macos --example settings`
 opens it on sample data and prints each change instead of writing it (stop it with

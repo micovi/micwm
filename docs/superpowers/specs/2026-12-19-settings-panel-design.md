@@ -173,9 +173,9 @@ The advanced page.
   that cannot be used they are the names of the built-in keys.
 - The order after 9 is the menu bar's: names that are numbers by value, then the
   other names without regard to case, and what is still equal by the exact text.
-- After the last workspace comes one more card with a dashed outline, a "+" and "New
-  workspace". It counts as a card for the rows and the scrolling, so with exactly
-  nine workspaces it is alone on a fourth row. A click opens a sheet on the window
+- A "+ New workspace" button sits at the right of the hint line under the tray,
+  always in view whatever the grid's scroll; the hint text ends before it. It is no
+  card: nine workspaces fit without scrolling. A click opens a sheet on the window
   with a text field, "Add" and "Cancel". The typed text, without the spaces around
   it, is taken when the configuration would take it as a workspace name
   (`micwm_core::target::is_name`) and no card has exactly that name; names differ by
@@ -186,12 +186,14 @@ The advanced page.
 - An added workspace has no app, so nothing is written to `settings.json`. Its card
   lives in the window's state: it stays through page rebuilds and through the
   re-read when the window comes to the front, and goes when the window closes. Once
-  an app is dropped on it the assignment is saved as usual and names the workspace.
+  an app is dropped on it the assignment is saved as usual, names the workspace, and
+  the window forgets that it was added: if the app is unassigned later, the card
+  goes like that of any other named workspace, unless a binding or a rule names it.
   While the last added card has no app and no binding names it, the hint line says
   "Drop an app on <name> to keep it." when nothing is selected or dragged. The grid
   scrolls to show a card that was just added.
-- The card that adds a workspace is not a drop target, and it does not react while
-  the toggle is off or `settings.json` cannot be read.
+- The button is not a drop target, and it is dimmed and does not react while the
+  toggle is off or `settings.json` cannot be read.
 - A tray under the grid with the running apps that have no assignment, at most 11 of
   them, and a "+" that opens a file panel at `/Applications` to pick any app.
 - An app in `Locked.apps` is shown on the workspace its rule names, with a lock, and
@@ -273,9 +275,9 @@ No new dependencies.
 - A missing `settings.json` loads the defaults.
 - `move-app` in `world/tests`: tiled and floating windows, an app with no windows, the
   target being the shown workspace, and the existing invariants.
-- `layout.rs`: which card or icon a point hits, with and without scrolling; the card
-  that adds a workspace after nine and after ten cards, scrolled, and that it takes
-  no drop.
+- `layout.rs`: which card or icon a point hits, with and without scrolling; the button
+  that adds a workspace at any scroll offset, that it takes no drop, and that it is
+  no card.
 - `board.rs`: the order of the cards; every refused name, and a property test that a
   name is taken exactly when `is_name` takes it and no card has it.
 - `crates/micwm/src/settings`: the workspaces the bindings name, in every mode, with
