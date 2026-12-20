@@ -296,6 +296,15 @@ you are.
   see the next three; after the last ones the first come back.
 - An assigned app that is not installed is shown as a tile with a letter; select it
   and the line under the cards shows its name.
+- After the cards 1 to 9 come the other workspaces your configuration names: those of
+  an assignment, of an `m.rule`, and of a key binding such as
+  `m.bind("alt-c", "workspace C")`. Scroll to see them. Numbers come first, then
+  names in alphabetical order.
+- The last card, "New workspace", asks for a name and adds a card for it. A name is
+  one word without `:`, not starting with `#`, and not `focused`; `c` and `C` are two
+  workspaces. The new card is saved when you drop an app on it. A card without an app
+  is gone when the window closes, unless a key binding names the workspace. The keys
+  1 to 9 do not reach a named workspace: drag the app there.
 
 To look at the window without a daemon: `cargo run -p micwm-macos --example settings`
 opens it on sample data and prints each change instead of writing it (stop it with
