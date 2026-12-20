@@ -16,7 +16,7 @@ use crate::ffi::appkit::main_thread;
 use crate::ffi::glass::{Frame, Glass, Tinted};
 use crate::ffi::onboarding::Canvas;
 use crate::ffi::settings::app_face;
-use crate::ffi::shortcuts::{Backdrop, Fade, OverlayWindow, Place};
+use crate::ffi::shortcuts::{Backdrop, Fade, Motion, OverlayWindow, Place};
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::rect;
 
@@ -51,10 +51,16 @@ pub struct PillApp {
     pub focused: bool,
 }
 
-/// Seconds the strip takes to appear.
-const FADE_IN: f64 = 0.12;
-/// Seconds the strip takes to go.
-const FADE_OUT: f64 = 0.08;
+/// How the strip appears: it rises into place as it fades in.
+const APPEAR: Motion = Motion {
+    seconds: 0.18,
+    travel: 10.0,
+};
+/// How the strip goes: it sinks a little as it fades out.
+const VANISH: Motion = Motion {
+    seconds: 0.10,
+    travel: 6.0,
+};
 /// The room around the glass in its window: the glass draws its own shadow, and a
 /// window as large as the glass would cut it off. No more than [`layout::MARGIN`].
 const BLEED: f64 = 20.0;
@@ -238,8 +244,8 @@ impl Hud {
         }
     }
 
-    /// Shows `strip` at the bottom of the screen, centered. A hidden strip fades in;
-    /// one that is shown is drawn again at once.
+    /// Shows `strip` at the bottom of the screen, centered. A hidden strip fades in
+    /// while it rises into place; one that is shown is drawn again at once.
     pub fn show(&self, strip: &Strip) {
         let Some(mtm) = main_thread() else {
             return;
@@ -254,14 +260,17 @@ impl Hud {
         }
         self.stage(mtm, strip, &placed);
         if appearing {
-            self.window.fade(Fade::In, FADE_IN);
+            self.window.fade(Fade::In, APPEAR);
+        } else {
+            // A strip drawn again while it rises may have a new size.
+            self.window.settle();
         }
     }
 
-    /// Fades the strip out and takes it off the screen.
+    /// Fades the strip out while it sinks a little, and takes it off the screen.
     pub fn hide(&self) {
         if self.shown.replace(false) {
-            self.window.fade(Fade::Out, FADE_OUT);
+            self.window.fade(Fade::Out, VANISH);
         }
     }
 
