@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use micwm_core::{Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{Modifiers, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::hud::Strip;
 
 use crate::log;
@@ -101,6 +101,11 @@ impl<P: Desktop> Desktop for DryRun<P> {
     fn hud_timer(&mut self, generation: u64) {
         self.inner.hud_timer(generation);
     }
+
+    /// Read for real: looking at the keyboard changes nothing.
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        self.inner.modifiers_held()
+    }
 }
 
 #[cfg(test)]
@@ -138,6 +143,9 @@ mod tests {
         let fake = FakePlatform::new();
         let mut dry = DryRun::new(fake.clone());
         let strip = Strip::default();
+        assert_eq!(dry.modifiers_held(), None);
+        fake.state().modifiers_held = Some(Modifiers::NONE);
+        assert_eq!(dry.modifiers_held(), Some(Modifiers::NONE));
         dry.hud_timer(4);
         dry.show_hud(Some(&strip));
         dry.show_hud(None);

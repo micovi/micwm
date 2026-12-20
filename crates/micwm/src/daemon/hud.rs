@@ -43,8 +43,20 @@ impl<P: Desktop> Daemon<P> {
         self.feed_hud(event);
     }
 
-    /// Takes in the end of a timer.
+    /// Takes in the end of a timer: the wait before the strip shows, or a check of
+    /// the strip on screen.
+    ///
+    /// The monitor reports nothing while a micwm window has the keyboard, so a
+    /// release can go unseen. Before the timer counts, the keyboard is asked what is
+    /// held now and the answer goes to the machine like a report of the monitor: with
+    /// the trigger no longer held, the strip does not show, or goes away. A stale
+    /// timer asks nothing, so it can never start a hold the monitor did not see.
     pub(super) fn hud_expired(&mut self, generation: u64) {
+        if self.hud.awaits(generation)
+            && let Some(held) = self.platform.modifiers_held()
+        {
+            self.feed_hud(Event::Modifiers(held));
+        }
         self.feed_hud(Event::Expired(generation));
     }
 

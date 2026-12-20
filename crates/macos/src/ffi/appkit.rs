@@ -328,6 +328,11 @@ fn watched(event: &NSEvent) -> Watched {
     Watched::Pointer
 }
 
+/// The modifiers held right now, from the state of the keyboard.
+pub fn modifiers_held() -> Modifiers {
+    modifiers(NSEvent::modifierFlags_class())
+}
+
 /// The four modifiers micwm knows. Caps lock, fn and the keypad flag are left out.
 fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
     let pairs = [

@@ -114,7 +114,7 @@ pub use crate::classify::{
 pub use crate::error::{Error, HotkeyError, RejectedChord};
 pub use crate::failures::{AxCall, FailureRecord};
 pub use crate::hotkeys::{HotkeySet, Hotkeys, Registrar};
-pub use crate::input::{InputMonitor, Watched, watch_input};
+pub use crate::input::{InputMonitor, Watched, modifiers_held, watch_input};
 pub use crate::main_loop::{MainLoop, Waker};
 pub use crate::menu_bar::{Chip, ChipStyle, MenuBarItem, MenuEntry, MenuId, MenuItem};
 pub use crate::reopen::ReopenWatch;

@@ -34,8 +34,9 @@
 //! - **`micwm-signals`:** turns SIGINT and SIGTERM into a shutdown input.
 //! - **`micwm-inputs`:** forwards the backend's [`micwm_core::Input`]s into the queue.
 //! - **One per app** (inside the backend): all Accessibility calls for that app.
-//! - **`hud delay`:** one per hold of the workspace modifier; sleeps 200 ms and then
-//!   tells the daemon that the workspace strip may show.
+//! - **`hud delay`:** one per hold of the workspace modifier, then one after another
+//!   while the workspace strip shows; sleeps 200 ms and then tells the daemon, which
+//!   shows the strip or checks that the modifier is still held.
 //! - **`micwm-grant`:** only while the permission is missing; looks once a second
 //!   whether it was granted and then wakes the main thread.
 //! - **`micwm-telemetry`:** sends anonymous usage and, with consent, crash reports

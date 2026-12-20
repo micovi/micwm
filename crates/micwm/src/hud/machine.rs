@@ -18,8 +18,10 @@ pub enum Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Idle,
+    /// Waiting for the timer of this generation before showing.
     Armed(u64),
-    Shown,
+    /// On screen; the timer of this generation asks whether it still belongs there.
+    Shown(u64),
     Suppressed,
 }
 
@@ -56,12 +58,32 @@ impl Machine {
 
     /// Whether the strip belongs on screen.
     #[must_use]
-    pub fn is_shown(&self) -> bool {
-        self.state == State::Shown
+    pub const fn is_shown(&self) -> bool {
+        match self.state {
+            State::Shown(_) => true,
+            State::Idle | State::Armed(_) | State::Suppressed => false,
+        }
+    }
+
+    /// Whether the end of the timer of `generation` still means something: it is the
+    /// wait before the strip shows, or the check of a strip on screen. The end of any
+    /// other timer changes nothing.
+    #[must_use]
+    pub const fn awaits(&self, generation: u64) -> bool {
+        match self.state {
+            State::Armed(current) | State::Shown(current) => current == generation,
+            State::Idle | State::Suppressed => false,
+        }
     }
 
     /// Takes an event in. Returns a generation when a timer has to start; its end
     /// comes back as [`Event::Expired`] with that generation.
+    ///
+    /// Two kinds of timer share the generations, so one can never pass for the other:
+    /// the wait before the strip shows, and, while it shows, one check after another.
+    /// The end of a check leaves the strip up and starts the next check; what the
+    /// check is for (asking the keyboard what is really held, and feeding that in
+    /// first) is the caller's part.
     pub fn feed(&mut self, event: Event) -> Option<u64> {
         let trigger = self.trigger?;
         match event {
@@ -70,13 +92,26 @@ impl Machine {
                 self.interrupt();
                 None
             }
-            Event::Expired(generation) => {
-                if self.state == State::Armed(generation) {
-                    self.state = State::Shown;
-                }
-                None
-            }
+            Event::Expired(generation) => self.expired(generation),
         }
+    }
+
+    /// A timer ended. The current one shows the strip, or keeps it, and starts a
+    /// check; any other is stale.
+    fn expired(&mut self, generation: u64) -> Option<u64> {
+        if !self.awaits(generation) {
+            return None;
+        }
+        let check = self.generation();
+        self.state = State::Shown(check);
+        Some(check)
+    }
+
+    /// A generation no timer still running has.
+    fn generation(&mut self) -> u64 {
+        let generation = self.next;
+        self.next = generation.wrapping_add(1).max(1);
+        generation
     }
 
     /// The modifiers held changed: release goes idle, exactly the trigger arms.
@@ -88,8 +123,7 @@ impl Machine {
         if self.state != State::Idle || held != trigger {
             return None;
         }
-        let generation = self.next;
-        self.next = generation.wrapping_add(1).max(1);
+        let generation = self.generation();
         self.state = State::Armed(generation);
         Some(generation)
     }
@@ -97,7 +131,7 @@ impl Machine {
     /// A key or the pointer: the strip stays away until the modifiers are released.
     fn interrupt(&mut self) {
         match self.state {
-            State::Armed(_) | State::Shown => self.state = State::Suppressed,
+            State::Armed(_) | State::Shown(_) => self.state = State::Suppressed,
             State::Idle | State::Suppressed => {}
         }
     }
@@ -129,12 +163,17 @@ mod tests {
         (machine, generation)
     }
 
+    /// A machine showing the strip, and the generation of its check.
+    fn checked() -> (Machine, u64) {
+        let (mut machine, generation) = armed();
+        let check = machine.feed(Event::Expired(generation)).expect("a check");
+        assert!(machine.is_shown());
+        (machine, check)
+    }
+
     /// A machine showing the strip.
     fn shown() -> Machine {
-        let (mut machine, generation) = armed();
-        assert_eq!(machine.feed(Event::Expired(generation)), None);
-        assert!(machine.is_shown());
-        machine
+        checked().0
     }
 
     #[test]
@@ -155,19 +194,59 @@ mod tests {
         assert_eq!(machine.trigger(), Some(ALT));
         let generation = machine.feed(Event::Modifiers(ALT)).expect("a timer");
         assert!(!machine.is_shown());
-        assert_eq!(machine.feed(Event::Expired(generation)), None);
+        assert!(machine.awaits(generation));
+        let check = machine.feed(Event::Expired(generation)).expect("a check");
+        assert_ne!(check, generation);
         assert!(machine.is_shown());
+        assert!(machine.awaits(check));
+        assert!(!machine.awaits(generation));
     }
 
     #[test]
     fn holding_on_starts_no_second_timer() {
         let (mut machine, generation) = armed();
         assert_eq!(machine.feed(Event::Modifiers(ALT)), None);
-        assert_eq!(machine.feed(Event::Expired(generation)), None);
+        assert!(machine.feed(Event::Expired(generation)).is_some());
         assert!(machine.is_shown());
         assert_eq!(machine.feed(Event::Modifiers(ALT)), None);
         assert_eq!(machine.feed(Event::Expired(generation)), None);
         assert!(machine.is_shown());
+    }
+
+    #[test]
+    fn each_check_of_a_shown_strip_starts_the_next() {
+        let (mut machine, first) = checked();
+        let second = machine.feed(Event::Expired(first)).expect("a check");
+        assert_ne!(first, second);
+        assert!(machine.is_shown());
+        assert_eq!(machine.feed(Event::Expired(first)), None, "stale");
+        let third = machine.feed(Event::Expired(second)).expect("a check");
+        assert_ne!(second, third);
+        assert!(machine.is_shown());
+    }
+
+    #[test]
+    fn a_check_of_a_strip_that_is_gone_does_nothing() {
+        let (mut machine, check) = checked();
+        machine.feed(Event::Modifiers(Modifiers::NONE));
+        assert!(!machine.awaits(check));
+        assert_eq!(machine.feed(Event::Expired(check)), None);
+        assert!(!machine.is_shown());
+
+        // Held again: the old check is not the new hold's timer.
+        let generation = machine.feed(Event::Modifiers(ALT)).expect("a timer");
+        assert_ne!(generation, check);
+        assert_eq!(machine.feed(Event::Expired(check)), None);
+        assert!(!machine.is_shown());
+    }
+
+    #[test]
+    fn a_key_ends_the_checks() {
+        let (mut machine, check) = checked();
+        machine.feed(Event::Key);
+        assert!(!machine.awaits(check));
+        assert_eq!(machine.feed(Event::Expired(check)), None);
+        assert!(!machine.is_shown());
     }
 
     #[test]
@@ -178,7 +257,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(machine.feed(Event::Expired(first)), None);
         assert!(!machine.is_shown());
-        assert_eq!(machine.feed(Event::Expired(second)), None);
+        assert!(machine.feed(Event::Expired(second)).is_some());
         assert!(machine.is_shown());
     }
 
@@ -250,7 +329,7 @@ mod tests {
     fn an_extra_modifier_while_armed_keeps_the_timer() {
         let (mut machine, generation) = armed();
         assert_eq!(machine.feed(Event::Modifiers(ALT_SHIFT)), None);
-        assert_eq!(machine.feed(Event::Expired(generation)), None);
+        assert!(machine.feed(Event::Expired(generation)).is_some());
         assert!(machine.is_shown());
     }
 

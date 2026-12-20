@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use micwm_core::{
-    BorderStyle, Config, KeyChord, Platform, PlatformError, Rect, WindowId, WindowInfo,
+    BorderStyle, Config, KeyChord, Modifiers, Platform, PlatformError, Rect, WindowId, WindowInfo,
 };
 use micwm_macos::hud::Strip;
 use micwm_macos::shortcuts::Cheatsheet;
@@ -223,11 +223,19 @@ pub trait Desktop: Platform {
         let _ = strip;
     }
 
-    /// Starts the wait before the strip shows: after it, the platform sends
+    /// Starts the wait before the strip shows, or before a strip on screen is checked
+    /// again: after it, the platform sends
     /// [`DaemonInput::HudExpired`](crate::queue::DaemonInput::HudExpired) with
     /// `generation`. The default never does.
     fn hud_timer(&mut self, generation: u64) {
         let _ = generation;
+    }
+
+    /// The modifiers held right now, read from the keyboard's state and not from the
+    /// reports of the monitor, which misses what happens while a micwm window is the
+    /// active one. `None` when the platform cannot tell, which is the default.
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        None
     }
 }
 

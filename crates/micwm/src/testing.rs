@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use micwm_core::{
-    Command, Config, KeyChord, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo, WindowKind,
+    Command, Config, KeyChord, Modifiers, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo,
+    WindowKind,
 };
 
 use micwm_macos::hud::Strip;
@@ -96,6 +97,8 @@ pub struct FakeState {
     pub huds: Vec<Option<Strip>>,
     /// Every generation given to `hud_timer`, oldest first.
     pub hud_timers: Vec<u64>,
+    /// What `Desktop::modifiers_held` answers.
+    pub modifiers_held: Option<Modifiers>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
@@ -143,6 +146,7 @@ impl FakePlatform {
             settings: 0,
             huds: Vec::new(),
             hud_timers: Vec::new(),
+            modifiers_held: None,
             windows: Vec::new(),
             sweep_error: None,
             screen_error: None,
@@ -300,6 +304,10 @@ impl Desktop for FakePlatform {
 
     fn hud_timer(&mut self, generation: u64) {
         self.state().hud_timers.push(generation);
+    }
+
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        self.state().modifiers_held
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {

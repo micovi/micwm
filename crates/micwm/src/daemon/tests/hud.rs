@@ -73,13 +73,33 @@ impl Rig {
         );
     }
 
-    /// A daemon with [`keys`] whose strip is on screen; the record of strips is empty.
+    /// A daemon with [`keys`] whose strip is on screen; the records of strips and of
+    /// timers are empty.
     fn showing() -> Self {
+        let (rig, _) = Self::watched();
+        rig
+    }
+
+    /// As [`Rig::showing`], with the generation of the timer that checks the strip.
+    fn watched() -> (Self, u64) {
         let mut rig = Self::started(keys());
         let generation = rig.hold();
         rig.expire(generation);
         assert_eq!(rig.platform.take_huds().len(), 1);
-        rig
+        let check = rig.check_timer();
+        (rig, check)
+    }
+
+    /// The one timer started since the last look.
+    fn check_timer(&mut self) -> u64 {
+        let timers = self.platform.take_hud_timers();
+        assert_eq!(timers.len(), 1, "one timer: {timers:?}");
+        timers[0]
+    }
+
+    /// What the keyboard says is held when the daemon asks.
+    fn keyboard(&mut self, held: Modifiers) {
+        self.platform.state().modifiers_held = Some(held);
     }
 }
 
@@ -359,4 +379,107 @@ fn the_visible_pill_has_the_colour_of_the_focus_border() {
         vec![Some(expected)],
         "redrawn in the new colour"
     );
+}
+
+#[test]
+fn a_release_the_monitor_missed_keeps_the_strip_away() {
+    // A hotkey opened a micwm window during the wait; the monitor saw no release.
+    let mut rig = Rig::started(keys());
+    let generation = rig.hold();
+    rig.keyboard(Modifiers::NONE);
+    rig.expire(generation);
+    assert_eq!(rig.platform.take_huds(), vec![]);
+    assert_eq!(rig.platform.take_hud_timers(), Vec::<u64>::new());
+    assert_eq!(rig.hold(), generation + 1, "idle again: a new hold arms");
+}
+
+#[test]
+fn a_release_the_monitor_missed_hides_the_strip_at_the_next_check() {
+    let (mut rig, check) = Rig::watched();
+    rig.keyboard(Modifiers::NONE);
+    rig.expire(check);
+    assert_eq!(rig.platform.take_huds(), vec![None]);
+    assert_eq!(
+        rig.platform.take_hud_timers(),
+        Vec::<u64>::new(),
+        "nothing left to check"
+    );
+}
+
+#[test]
+fn a_strip_still_held_stays_and_is_checked_again() {
+    let (mut rig, mut check) = Rig::watched();
+    rig.keyboard(ALT);
+    for _ in 0..3 {
+        rig.expire(check);
+        let next = rig.check_timer();
+        assert_ne!(next, check);
+        check = next;
+    }
+    rig.keyboard(ALT.with(Modifier::Shift));
+    rig.expire(check);
+    rig.check_timer();
+    assert_eq!(rig.platform.take_huds(), vec![], "never hidden or redrawn");
+}
+
+#[test]
+fn a_keyboard_that_cannot_be_read_changes_nothing() {
+    let (mut rig, check) = Rig::watched();
+    rig.expire(check);
+    rig.check_timer();
+    assert_eq!(rig.platform.take_huds(), vec![]);
+}
+
+#[test]
+fn a_check_of_an_earlier_hold_does_nothing() {
+    let (mut rig, stale) = Rig::watched();
+    rig.watch(Watched::Modifiers(Modifiers::NONE));
+    assert_eq!(rig.platform.take_huds(), vec![None]);
+    let generation = rig.hold();
+    assert_ne!(generation, stale);
+
+    // Armed again: the old check neither shows the strip nor asks the keyboard.
+    rig.keyboard(Modifiers::NONE);
+    rig.expire(stale);
+    assert_eq!(rig.platform.take_huds(), vec![]);
+    assert_eq!(rig.platform.take_hud_timers(), Vec::<u64>::new());
+
+    rig.keyboard(ALT);
+    rig.expire(generation);
+    assert_eq!(
+        rig.platform.take_huds().len(),
+        1,
+        "the new hold still shows"
+    );
+    let check = rig.check_timer();
+    rig.expire(stale);
+    rig.expire(generation);
+    assert_eq!(
+        rig.platform.take_hud_timers(),
+        Vec::<u64>::new(),
+        "one check outstanding"
+    );
+    rig.expire(check);
+    rig.check_timer();
+}
+
+#[test]
+fn a_stale_timer_does_not_arm_from_the_keyboard() {
+    // Idle, and the keyboard says alt is held (a micwm window has the keyboard).
+    let mut rig = Rig::started(keys());
+    rig.keyboard(ALT);
+    rig.expire(7);
+    assert_eq!(rig.platform.take_hud_timers(), Vec::<u64>::new());
+    assert_eq!(rig.platform.take_huds(), vec![]);
+}
+
+#[test]
+fn a_key_ends_the_checks() {
+    let (mut rig, check) = Rig::watched();
+    rig.keyboard(ALT);
+    rig.watch(Watched::Key);
+    assert_eq!(rig.platform.take_huds(), vec![None]);
+    rig.expire(check);
+    assert_eq!(rig.platform.take_hud_timers(), Vec::<u64>::new());
+    assert_eq!(rig.platform.take_huds(), vec![]);
 }

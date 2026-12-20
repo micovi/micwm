@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use micwm_core::{Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{Modifiers, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::hud::{Hud, Strip};
 use micwm_macos::shortcuts::Cheatsheet;
 use micwm_macos::{
@@ -135,7 +135,8 @@ fn platform_failure(record: &FailureRecord) -> PlatformFailure {
 /// How long the shortcuts overlay stays without a key press.
 const SHORTCUTS_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long the workspace modifier is held before the strip shows.
+/// How long the workspace modifier is held before the strip shows, and how long
+/// until a strip on screen is checked again.
 const HUD_DELAY: Duration = Duration::from_millis(200);
 
 /// Owns the [`Backend`]. The daemon owns this in turn, so the backend has exactly one
@@ -340,6 +341,10 @@ impl Desktop for MacDesktop {
         if let Err(error) = timer {
             log::warn(&format!("the workspace strip will not show: {error}"));
         }
+    }
+
+    fn modifiers_held(&self) -> Option<Modifiers> {
+        Some(micwm_macos::modifiers_held())
     }
 
     fn show_indicator(&mut self, indicator: &Indicator) {
