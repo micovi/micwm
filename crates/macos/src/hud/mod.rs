@@ -1,6 +1,22 @@
 //! The workspace strip: one pill per workspace at the bottom of the screen.
 
+mod draw;
 pub mod layout;
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use micwm_core::BorderColor;
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+
+use crate::error::Error;
+use crate::ffi::appkit::main_thread;
+use crate::ffi::onboarding::Canvas;
+use crate::ffi::settings::app_face;
+use crate::ffi::shortcuts::{Backdrop, Fade, OverlayWindow, Place};
+use crate::onboarding::pages::rect;
 
 /// What the strip shows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -32,23 +48,6 @@ pub struct PillApp {
     /// Whether the workspace's focused window is one of them.
     pub focused: bool,
 }
-
-mod draw;
-
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
-use micwm_core::BorderColor;
-use objc2::MainThreadMarker;
-use objc2::rc::Retained;
-
-use crate::error::Error;
-use crate::ffi::appkit::main_thread;
-use crate::ffi::onboarding::Canvas;
-use crate::ffi::settings::app_face;
-use crate::ffi::shortcuts::{Backdrop, Fade, OverlayWindow, Place};
-use crate::onboarding::pages::rect;
 
 /// Seconds the strip takes to appear.
 const FADE_IN: f64 = 0.12;

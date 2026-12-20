@@ -289,6 +289,15 @@ mod tests {
         assert_eq!(at, (500.0, 94.0));
     }
 
+    /// The binding has `Stretch` and `Tile` the wrong way round, which is why
+    /// [`STRETCH`] exists. When this fails the binding was fixed: remove `STRETCH`
+    /// and this test, and use `NSImageResizingMode::Stretch`.
+    #[test]
+    fn the_binding_s_stretch_is_still_the_wrong_one() {
+        assert_ne!(STRETCH, NSImageResizingMode::Stretch);
+        assert_eq!(STRETCH, NSImageResizingMode::Tile);
+    }
+
     #[test]
     fn only_the_latest_fade_out_takes_the_window_off_the_screen() {
         let cases = [

@@ -110,7 +110,7 @@ struct Shape {
 }
 
 /// A count as a float; counts here are small.
-fn float(n: usize) -> f64 {
+pub(super) fn float(n: usize) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 

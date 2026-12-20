@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::ffi::border::{Paint, srgb};
 use crate::ffi::onboarding::{Align, Family, Font, Painter, Role, Weight};
-use crate::hud::layout::{HEIGHT, NAME_CHAR, Placed, PlacedPill};
+use crate::hud::layout::{HEIGHT, NAME_CHAR, Placed, PlacedPill, float};
 use crate::hud::{Pill, PillApp, Strip};
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::draw::line_height;
@@ -74,7 +74,7 @@ pub fn badge(windows: usize) -> Option<String> {
     match windows {
         0 | 1 => None,
         2..=9 => Some(windows.to_string()),
-        _ => Some("9+".to_owned()),
+        10.. => Some("9+".to_owned()),
     }
 }
 
@@ -223,7 +223,7 @@ fn app(p: &Painter, app: &PillApp, at: Box2, ink: Ink, icon: &dyn Fn(&str) -> Op
 /// read as part of the name. The chip is `COUNT_PAD` wider than the text on each side.
 fn app_count(p: &Painter, apps: usize, at: (f64, f64)) {
     let text = apps.to_string();
-    let width = count(text.chars().count()) * NAME_CHAR;
+    let width = float(text.chars().count()) * NAME_CHAR;
     let chip = rect(
         at.0 - COUNT_PAD,
         at.1 - COUNT_H / 2.0,
@@ -236,11 +236,6 @@ fn app_count(p: &Painter, apps: usize, at: (f64, f64)) {
     let top = at.1 - line_height(CHIP) / 2.0;
     let middle = chip.x + chip.w / 2.0;
     p.text(&text, (middle, top), (CHIP, Role::Secondary), Align::Center);
-}
-
-/// A count as a float; counts here are small.
-fn count(n: usize) -> f64 {
-    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 /// What the pill of the visible workspace is filled with.

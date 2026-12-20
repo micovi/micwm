@@ -309,23 +309,49 @@ pub fn observe_input(
     let block = RcBlock::new(move |event: NonNull<NSEvent>| {
         // SAFETY: AppKit passes a valid event that lives for the call.
         let event = unsafe { event.as_ref() };
-        handler(watched(event));
+        if let Some(watched) = watched(event) {
+            handler(watched);
+        }
     });
     // The monitor is installed on the main thread (`_mtm`) and its block runs there,
     // so the non-`Send` handler never leaves its thread.
     NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block).map(InputMonitor)
 }
 
-/// What `event` is, for an event the mask of [`observe_input`] lets through.
-fn watched(event: &NSEvent) -> Watched {
-    let kind = event.r#type();
+/// The kinds of event [`observe_input`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Modifiers,
+    Key,
+    Pointer,
+}
+
+/// What an event of `kind` is reported as. Each kind the mask of [`observe_input`]
+/// asks for is named; any other is `None`, so a mask that grows reports nothing new
+/// until its kinds are named here.
+fn seen(kind: NSEventType) -> Option<Seen> {
     if kind == NSEventType::FlagsChanged {
-        return Watched::Modifiers(modifiers(event.modifierFlags()));
+        return Some(Seen::Modifiers);
     }
     if kind == NSEventType::KeyDown {
-        return Watched::Key;
+        return Some(Seen::Key);
     }
-    Watched::Pointer
+    let pointer = [
+        NSEventType::LeftMouseDown,
+        NSEventType::RightMouseDown,
+        NSEventType::OtherMouseDown,
+        NSEventType::LeftMouseDragged,
+    ];
+    pointer.contains(&kind).then_some(Seen::Pointer)
+}
+
+/// What `event` is; `None` for an event [`observe_input`] does not report.
+fn watched(event: &NSEvent) -> Option<Watched> {
+    Some(match seen(event.r#type())? {
+        Seen::Modifiers => Watched::Modifiers(modifiers(event.modifierFlags())),
+        Seen::Key => Watched::Key,
+        Seen::Pointer => Watched::Pointer,
+    })
 }
 
 /// The modifiers held right now, from the state of the keyboard.
@@ -675,6 +701,26 @@ impl Drop for StatusItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_kinds_the_monitor_asks_for_are_reported() {
+        let cases = [
+            (NSEventType::FlagsChanged, Some(Seen::Modifiers)),
+            (NSEventType::KeyDown, Some(Seen::Key)),
+            (NSEventType::LeftMouseDown, Some(Seen::Pointer)),
+            (NSEventType::RightMouseDown, Some(Seen::Pointer)),
+            (NSEventType::OtherMouseDown, Some(Seen::Pointer)),
+            (NSEventType::LeftMouseDragged, Some(Seen::Pointer)),
+            (NSEventType::KeyUp, None),
+            (NSEventType::MouseMoved, None),
+            (NSEventType::LeftMouseUp, None),
+            (NSEventType::RightMouseDragged, None),
+            (NSEventType::ScrollWheel, None),
+        ];
+        for (kind, expected) in cases {
+            assert_eq!(seen(kind), expected, "{kind:?}");
+        }
+    }
 
     #[test]
     fn caps_lock_and_fn_are_not_modifiers() {

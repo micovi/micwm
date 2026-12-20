@@ -239,8 +239,11 @@ fn snapshot(dir: &Path) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [flag, dir] if flag == "--snapshot" => snapshot(Path::new(dir)),
-        _ => fail(&USAGE, 2),
+    let [flag, dir] = args.as_slice() else {
+        return fail(&USAGE, 2);
+    };
+    if flag != "--snapshot" {
+        return fail(&USAGE, 2);
     }
+    snapshot(Path::new(dir))
 }
