@@ -29,8 +29,9 @@ Inside, one pill per workspace, in workspace order:
 - An app with more than one window on that workspace carries a small count on the
   corner of its icon.
 - The app of the workspace's focused window has a dot under its icon.
-- The visible workspace's pill is filled with the accent colour, the one the focus
-  border uses. The other pills are dimmed.
+- The visible workspace's pill is filled with the colour of the focus border: the
+  `color` of the `border` setting, and the system's accent colour when no border is
+  set. The other pills are dimmed.
 - An app whose icon cannot be found is drawn as a letter tile, as in the settings
   window.
 
@@ -44,11 +45,12 @@ When there is too much to fit:
 1. A pill shows at most 6 icons, then a `+N` chip.
 2. If the strip is still wider than the screen minus 48 pt, icons shrink to 22 pt.
 3. If it is still too wide, pills other than the visible one show only the name and the
-   number of apps.
+   number of apps, the number on a small chip so that it does not read as part of the
+   name. An empty workspace shows only its name.
 4. If it is still too wide, pills are left out from the end, never the visible one, and
    a last `+N` chip says how many.
 
-Names longer than 8 characters are cut with an ellipsis.
+A name longer than 8 characters is cut: its first 8 characters, then an ellipsis.
 
 ## When it shows
 
@@ -59,12 +61,12 @@ modifier, or there are none, the HUD is off and one line in the log says why.
 
 - Held: when exactly the trigger modifiers are down (no extra modifier), a 200 ms timer
   starts. When it ends with the modifiers still held, the strip fades in over 120 ms.
-- Released: the strip fades out over 80 ms.
+- Released: the strip fades out over 80 ms. Every hide fades out this way.
 - While shown, the strip is redrawn after every change to the world: a workspace
   switch, a window moved, opened or closed, a focus change.
 - A key that is not a micwm binding, a mouse button press or a drag, while the
-  modifiers are held: the strip disappears at once, without a fade, and does not come
-  back until the modifiers are released. The same applies during the 200 ms wait, so
+  modifiers are held: the strip fades out over the same 80 ms and does not come back
+  until the modifiers are released. The same applies during the 200 ms wait, so
   typing `alt-t` or starting an `alt` drag never shows it.
 - A micwm binding (`alt-3`, `alt-h`) leaves the strip up.
 - An extra modifier added to the trigger (`alt` then `shift`) leaves the strip up, so
@@ -81,8 +83,8 @@ all windows, including native fullscreen ones.
 - `settings.json`: `"hud": false`.
 - `init.lua`: `m.set { hud = false }`, which locks the switch in the window like the
   other settings.
-- Settings window: a switch on the General page, "Show workspaces while the modifier is
-  held".
+- Settings window: a switch on the General page, "Workspace strip", with the hint
+  "Shows workspaces while the modifier is held".
 
 ## How it works
 
@@ -91,7 +93,9 @@ all windows, including native fullscreen ones.
 micwm's hotkeys go through Carbon `RegisterEventHotKey`, which does not report a
 modifier held alone. A global `NSEvent` monitor, next to the existing `observe_clicks`,
 watches `flagsChanged`, `keyDown`, mouse-down and mouse-dragged events in other apps
-and reports each as plain data:
+and reports each as plain data. The public entry point is
+`micwm_macos::watch_input(handler) -> Option<InputMonitor>`; it watches until the
+monitor it returns is dropped, and returns `None` when no monitor can be installed.
 
 ```rust
 pub enum Watched {
@@ -130,25 +134,33 @@ machine to idle.
   passes each `Modifiers` report on, and only the first `Key` or `Pointer` after one,
   and only while a modifier is held. The machine cannot tell the difference, and the
   daemon's queue stays quiet while typing.
-- `view`: `fn strip(world: &World) -> Strip`, where `Strip` holds one `Pill` per
-  workspace: name, whether it is the visible one, and its apps (bundle ID, window
-  count, whether it has the focus).
+
+### The daemon's side, in `crates/micwm/src/daemon/hud.rs`
+
+- `fn strip(world: &World) -> Strip`. `Strip` holds one `Pill` per workspace (name,
+  whether it is the visible one, and its apps: bundle ID, window count, whether it
+  has the focus) and `accent`, the colour of the visible pill, taken from the `border`
+  setting.
+- `Wanted`, what the config says about the strip: `Off` (the `hud` setting is off),
+  `Unshared` (the setting is on and the workspace bindings share no modifier, or there
+  are none) or `On(Modifiers)`. The daemon remembers the last one, so the log line for
+  `Unshared` is written once per change and not for a strip the user turned off.
 
 ### Drawing, in `crates/macos/src/hud/`
 
 - `layout`: pure. Given a `Strip` and the screen width it returns the size of the strip
-  and the rectangle of every pill, icon, count and `+N` chip, applying the three
-  fitting steps.
+  and the place of every pill, name, icon and `+N` chip, and of the number of apps of a
+  compact pill, applying the fitting steps.
 - The window: borderless, non-activating, mouse-transparent, drawn with the existing
   `Canvas` and `Painter`. It knows only `Strip`.
 - `examples/hud.rs --snapshot <dir>` renders the strip to PNG files off screen, light
   and dark: a usual strip, many workspaces, a crowded pill with `+N`, each fitting
-  step, an empty visible workspace.
+  step, an empty visible workspace, a long name, a border colour of the user's own.
 
 ### Wiring
 
 - `Desktop::show_hud(&mut self, strip: Option<&Strip>)`, empty by default; `Some`
-  shows or redraws, `None` hides. `Desktop::hud_timer(&mut self, generation: u64)`
+  fades a hidden strip in and redraws a shown one at once, `None` fades it out. `Desktop::hud_timer(&mut self, generation: u64)`
   starts a thread that sleeps 200 ms and sends `DaemonInput::HudExpired(generation)`,
   as the shortcuts overlay does. `FakePlatform` records both.
 - `DaemonInput::Watched(Watched)` from the monitor, through the gate.
@@ -157,8 +169,10 @@ machine to idle.
   out what should be on screen: the `Strip` when the machine is in `Shown` and the
   shortcuts overlay is closed, nothing otherwise. When that differs from what is on
   screen it calls `show_hud`. This also redraws the strip after any change.
-- After every input it also compares the trigger and the `hud` setting with what the
-  machine has, so a reload takes effect at once.
+- After every input it also works out `Wanted` from the config and, when it changed,
+  gives the machine the new trigger (`None` for `Off` and `Unshared`), so a reload
+  takes effect at once. A trigger that stayed the same is not set again, because
+  setting one takes the strip down.
 
 ## Failures
 
@@ -183,7 +197,7 @@ watching the mouse, and the rule about other keys is dropped from this version.
 - `machine`: every row of the table, a stale `Expired`, and a property test: whatever
   the inputs, after `Modifiers` without the trigger the state is `Idle`.
 - `gate`: one `Key` per `Modifiers` report, nothing without a modifier.
-- `view`: empty workspaces left out, the visible empty one kept, an app with several
+- `strip`: empty workspaces left out, the visible empty one kept, an app with several
   windows counted once, the focused app marked.
 - `layout`: each fitting step, `+N`, nothing outside the strip, and a property test
   that the strip never exceeds the width it was given.
@@ -196,4 +210,4 @@ watching the mouse, and the rule about other keys is dropped from this version.
 ## Documentation
 
 README and `site/docs.html`: a short section on the HUD and the `hud` setting;
-`default_init.lua`: a commented `m.set { hud = false }` line.
+`examples/init.lua`: a commented `m.set { hud = false }` line.
