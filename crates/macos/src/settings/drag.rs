@@ -384,7 +384,7 @@ mod tests {
         for app in running {
             ids.push((*app).to_owned());
         }
-        Board::new(&seats[0], &seats[1], &ids)
+        Board::new(&seats[0], &seats[1], &[], &ids)
     }
 
     /// A press, a drag and a selection of `a.one`, which came from `origin`.

@@ -284,7 +284,7 @@ mod tests {
         assigned.insert("a.one".to_owned(), "1".to_owned());
         assigned.insert("a.two".to_owned(), "1".to_owned());
         assigned.insert("a.web".to_owned(), "web".to_owned());
-        Board::new(&assigned, &BTreeMap::new(), &["a.run".to_owned()])
+        Board::new(&assigned, &BTreeMap::new(), &[], &["a.run".to_owned()])
     }
 
     fn center(rect: Box2) -> (f64, f64) {
@@ -435,7 +435,7 @@ mod tests {
         for number in 0..apps {
             assigned.insert(format!("a.{number}"), "5".to_owned());
         }
-        Board::new(&assigned, &BTreeMap::new(), &[])
+        Board::new(&assigned, &BTreeMap::new(), &[], &[])
     }
 
     fn seat(app: &str) -> Hit {

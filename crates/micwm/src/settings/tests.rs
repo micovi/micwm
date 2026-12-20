@@ -81,9 +81,96 @@ fn a_snapshot_has_the_values_in_effect_and_what_init_lua_locks() {
             apps: BTreeMap::from([("a.two".to_owned(), "web".to_owned())]),
             ..Locks::default()
         },
+        workspaces: Vec::new(),
         file_error: None,
     };
     assert_eq!(snapshot(&files), expected);
+}
+
+#[test]
+fn a_snapshot_has_the_workspaces_the_bindings_name_in_every_mode() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    fs::write(
+        &files.init_lua,
+        "local m = require('micwm')\n\
+         m.bind('alt-c', 'workspace C')\n\
+         m.bind('alt-2', 'workspace 2')\n\
+         m.bind('alt-shift-w', 'move-to-workspace web')\n\
+         m.bind('alt-shift-m', 'move-to-workspace mail --follow')\n\
+         m.bind('alt-n', 'move-app com.apple.notes notes')\n\
+         m.bind('alt-tab', 'workspace back')\n\
+         m.bind('alt-r', 'mode resize')\n\
+         m.bind('alt-f', 'zoom')\n\
+         m.mode('resize', function()\n\
+           m.bind('c', 'workspace C')\n\
+           m.bind('t', 'workspace term')\n\
+         end)\n",
+    )
+    .unwrap();
+    let wanted = ["2", "C", "mail", "notes", "term", "web"];
+    assert_eq!(snapshot(&files).workspaces, wanted);
+}
+
+#[test]
+fn only_the_commands_that_name_a_workspace_give_one() {
+    let texts = [
+        "focus left",
+        "focus next",
+        "move left",
+        "swap focused",
+        "resize left 10",
+        "zoom",
+        "float",
+        "split right",
+        "workspace back",
+        "layout niri",
+        "close",
+        "retile",
+        "mode resize",
+        "shortcuts",
+        "settings",
+        "exec open -a Notes",
+    ];
+    for text in texts {
+        let command: Command = text.parse().unwrap();
+        assert_eq!(workspace_of(&command), None, "{text}");
+    }
+    let naming = [
+        "workspace C",
+        "move-to-workspace C",
+        "move-to-workspace C --follow",
+        "move-app a.one C",
+    ];
+    for text in naming {
+        let command: Command = text.parse().unwrap();
+        assert_eq!(workspace_of(&command), Some("C"), "{text}");
+    }
+}
+
+#[test]
+fn a_broken_init_lua_gives_the_workspaces_of_the_built_in_keys() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    fs::write(&files.init_lua, "this is not lua").unwrap();
+    let fallback = bound_workspaces(&micwm_config::default_config());
+    assert!(fallback.contains(&"1".to_owned()));
+    assert_eq!(snapshot(&files).workspaces, fallback);
+}
+
+#[test]
+fn a_broken_settings_file_still_gives_the_workspaces_of_init_lua() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    fs::write(&files.settings, "{").unwrap();
+    fs::write(
+        &files.init_lua,
+        "local m = require('micwm')\nm.bind('alt-c', 'workspace C')\n",
+    )
+    .unwrap();
+    let snapshot = snapshot(&files);
+    assert!(snapshot.file_error.is_some());
+    assert_eq!(snapshot.workspaces, ["C"]);
 }
 
 #[test]

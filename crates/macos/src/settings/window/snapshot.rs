@@ -42,6 +42,10 @@ const CROWDED: &str = "5";
 /// How many apps it has there.
 const CROWD: usize = 6;
 
+/// The workspaces the key bindings name in the picture of named workspaces; the
+/// first has an app.
+const NAMED: [&str; 2] = ["C", "web"];
+
 /// What the file error says in its picture.
 const SAMPLE_ERROR: &str = "/Users/someone/.config/micwm/settings.json: unknown key \
                             `gap` at line 3 column 8\nexpected one of `version`, `gaps`";
@@ -149,7 +153,12 @@ fn board(content: &Content, running: &[AppFace]) -> Board {
         ids.push(face.id.clone());
     }
     let snapshot = &content.snapshot;
-    Board::new(&snapshot.values.assignments, &snapshot.locks.apps, &ids)
+    Board::new(
+        &snapshot.values.assignments,
+        &snapshot.locks.apps,
+        &snapshot.workspaces,
+        &ids,
+    )
 }
 
 /// The first app of the tray lifted over the target card; nothing lifted when the
@@ -184,7 +193,7 @@ fn selected(board: &Board) -> Drag {
 
 /// The Workspaces page with an icon lifted, an icon selected, assignments off, the
 /// grid scrolled to its end, a card with more apps than it shows on its first and on
-/// its second page, and nothing at all.
+/// its second page, nothing at all, and the workspaces the key bindings name.
 fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
     let page = Page::Workspaces;
     let board = board(content, running);
@@ -203,6 +212,7 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
     let mut empty = content.clone();
     empty.snapshot.values.assignments.clear();
     empty.snapshot.locks.apps.clear();
+    let named = named(content, &board);
     vec![
         Shot {
             drag: lifted(&board),
@@ -226,7 +236,25 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
             running: false,
             ..shot("workspaces-empty", page, empty)
         },
+        Shot {
+            scroll: layout::max_scroll(self::board(&named, running).columns.len()),
+            ..shot("workspaces-named", page, named)
+        },
     ]
+}
+
+/// `content` with key bindings that name the workspaces of [`NAMED`], and the first
+/// app of the tray of `board` on the first of them.
+fn named(content: &Content, board: &Board) -> Content {
+    let mut named = content.clone();
+    for name in NAMED {
+        named.snapshot.workspaces.push(name.to_owned());
+    }
+    if let Some(app) = board.tray.first() {
+        let assignments = &mut named.snapshot.values.assignments;
+        assignments.insert(app.clone(), NAMED[0].to_owned());
+    }
+    named
 }
 
 /// Each page of the content as given, then the variants.

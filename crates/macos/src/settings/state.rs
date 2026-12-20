@@ -144,13 +144,19 @@ impl State {
         }
     }
 
-    /// The board of the Workspaces page: the assignments, the locked apps, and in the
+    /// The board of the Workspaces page: the assignments, the locked apps, the
+    /// workspaces the key bindings name, and in the
     /// tray the apps that run or were added, as many as fit.
     #[must_use]
     pub fn board(&self) -> Board {
         let offered = self.faces.offered();
         let snapshot = self.snapshot.borrow();
-        let mut board = Board::new(&snapshot.values.assignments, &snapshot.locks.apps, &offered);
+        let mut board = Board::new(
+            &snapshot.values.assignments,
+            &snapshot.locks.apps,
+            &snapshot.workspaces,
+            &offered,
+        );
         board.tray.truncate(layout::TRAY_APPS);
         board
     }
@@ -304,6 +310,7 @@ mod tests {
                 assignments: BTreeMap::new(),
             },
             locks: Locks::default(),
+            workspaces: Vec::new(),
             file_error: None,
         }
     }

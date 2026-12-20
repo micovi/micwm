@@ -2,14 +2,14 @@
 //! reload, and move an app's windows. The window itself is
 //! [`micwm_macos::settings`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 
 use micwm_config::{Loaded, Locked, SettingKey, SettingsFile};
-use micwm_core::Command;
+use micwm_core::{Command, Config};
 use micwm_ipc::Request;
 use micwm_macos::settings::{Actions, Change, Content, Locks, Snapshot, Telemetry, Values};
 
@@ -78,6 +78,7 @@ fn snapshot_of(files: &Files, read: Result<SettingsFile, String>) -> Snapshot {
             hud: loaded.locked.settings.contains(&SettingKey::Hud),
             apps: locked_apps(&loaded),
         },
+        workspaces: bound_workspaces(&loaded.config),
         file_error,
     }
 }
@@ -118,6 +119,47 @@ fn locked_apps(loaded: &Loaded) -> BTreeMap<String, String> {
         }
     }
     apps
+}
+
+/// The workspaces the key bindings of `config` name, in every mode, each once and
+/// sorted: the ones a key shows, and the ones a key sends a window or an app to.
+fn bound_workspaces(config: &Config) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for commands in config.bindings.values() {
+        for command in commands.values() {
+            if let Some(name) = workspace_of(command) {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// The workspace a command names.
+fn workspace_of(command: &Command) -> Option<&str> {
+    match command {
+        Command::Workspace(name)
+        | Command::MoveToWorkspace(name)
+        | Command::MoveToWorkspaceFollow(name)
+        | Command::MoveApp {
+            workspace: name, ..
+        } => Some(name),
+        Command::Focus(_)
+        | Command::Move(_)
+        | Command::Swap(_)
+        | Command::Resize { .. }
+        | Command::Zoom
+        | Command::Float
+        | Command::Split(_)
+        | Command::WorkspaceBack
+        | Command::Layout(_)
+        | Command::Close
+        | Command::Retile
+        | Command::Mode(_)
+        | Command::Shortcuts
+        | Command::Settings
+        | Command::Exec(_) => None,
+    }
 }
 
 /// Writes one change to `settings.json`, asks the daemon to reload, and for an

@@ -381,6 +381,7 @@ mod tests {
                 assignments,
             },
             locks: Locks::default(),
+            workspaces: Vec::new(),
             file_error: error.map(str::to_owned),
         }
     }

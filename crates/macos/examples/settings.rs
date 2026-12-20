@@ -99,6 +99,7 @@ fn sample() -> Content {
                 apps,
                 ..Locks::default()
             },
+            workspaces: Vec::new(),
             file_error: None,
         },
         keys: sample_keys(),

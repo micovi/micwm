@@ -94,6 +94,9 @@ pub struct Snapshot {
     pub values: Values,
     /// What `init.lua` locks.
     pub locks: Locks,
+    /// The workspaces the key bindings of the loaded config name, in any mode: each
+    /// has a card on the Workspaces page, with or without apps.
+    pub workspaces: Vec<String>,
     /// Why `settings.json` could not be read; the window then offers a reset and
     /// changes nothing else.
     pub file_error: Option<String>,
@@ -192,6 +195,8 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 /// - `workspaces-crowded-*.png`: six apps on workspace 5.
 /// - `workspaces-paged-*.png`: the same after a click on the card's "+3".
 /// - `workspaces-empty-*.png`: no assignments, no rules, nothing running.
+/// - `workspaces-named-*.png`: the key bindings name `C` and `web`, `C` has an app;
+///   scrolled to the end.
 /// - `general-locked-*.png`: all four settings locked.
 /// - `general-custom-*.png`: values written by hand: gaps beyond the slider, a colour
 ///   that is no swatch; telemetry refused by the environment.
@@ -229,6 +234,7 @@ mod tests {
                     assignments: BTreeMap::new(),
                 },
                 locks: Locks::default(),
+                workspaces: Vec::new(),
                 file_error: None,
             },
             keys: Vec::new(),
