@@ -1,20 +1,30 @@
 //! What the settings window asks the system: which apps run, where an app is
-//! installed and what it is called, and the panel to choose an app with.
+//! installed and what it is called, the panel to choose an app with, and the sheet
+//! to type a name in.
 
 use std::path::{Path, PathBuf};
 
 use block2::RcBlock;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplicationActivationPolicy, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSRunningApplication, NSWindow, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSApplicationActivationPolicy, NSModalResponse,
+    NSModalResponseOK, NSOpenPanel, NSRunningApplication, NSTextField, NSWindow, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSBundle, NSFileManager, NSString, NSURL};
+use objc2_foundation::{
+    NSArray, NSBundle, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
 
 /// Where the panel to choose an app opens.
 const APPLICATIONS: &str = "/Applications";
 /// The file extension of an app bundle.
 const APP_EXTENSION: &str = "app";
+
+/// The button of the name sheet that takes the name; Return presses it.
+const ADD: &str = "Add";
+/// The button that closes the name sheet; Escape presses it.
+const CANCEL: &str = "Cancel";
+/// The size of the name sheet's text field.
+const NAME_FIELD: (f64, f64) = (228.0, 24.0);
 
 /// An app as the board shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +159,44 @@ pub fn pick_app(window: &NSWindow, picked: impl Fn(AppFace) + 'static) {
         }
     });
     panel.beginSheetModalForWindow_completionHandler(window, &done);
+}
+
+/// What the sheet that asks for a name shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NameSheet<'a> {
+    /// The line in bold.
+    pub title: &'a str,
+    /// The line under it: what is asked, or why the last name was refused.
+    pub detail: &'a str,
+    /// What the text field starts with, selected.
+    pub typed: &'a str,
+}
+
+/// Shows a sheet on `window` with a text field, "Add" and "Cancel", and calls `added`
+/// with the field's text when "Add" ends it. Does not block.
+pub fn ask_name(window: &NSWindow, sheet: &NameSheet, added: impl Fn(String) + 'static) {
+    let mtm = window.mtm();
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(sheet.title));
+    alert.setInformativeText(&NSString::from_str(sheet.detail));
+    alert.addButtonWithTitle(&NSString::from_str(ADD));
+    alert.addButtonWithTitle(&NSString::from_str(CANCEL));
+    let field = NSTextField::textFieldWithString(&NSString::from_str(sheet.typed), mtm);
+    let size = NSSize::new(NAME_FIELD.0, NAME_FIELD.1);
+    field.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), size));
+    alert.setAccessoryView(Some(&field));
+    // The field takes the keys when the sheet opens, with its text selected.
+    alert.window().setInitialFirstResponder(Some(&field));
+    let (shown, typed) = (alert.clone(), field);
+    // The alert keeps the block and the block keeps the alert until the sheet ends,
+    // when AppKit lets go of the block.
+    let done = RcBlock::new(move |response: NSModalResponse| {
+        let _alive = &shown;
+        if response == NSAlertFirstButtonReturn {
+            added(typed.stringValue().to_string());
+        }
+    });
+    alert.beginSheetModalForWindow_completionHandler(window, Some(&done));
 }
 
 #[cfg(test)]

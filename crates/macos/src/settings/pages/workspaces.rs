@@ -1,11 +1,11 @@
 //! The Workspaces page: a card per workspace with the icons of its apps, and under
 //! them the tray of running apps. An icon is dragged onto a card, or clicked and sent
-//! with a digit.
+//! with a digit. The card after the last workspace asks for the name of a new one.
 //!
 //! The page keeps nothing of its own: the board is made from the state each time it
 //! is drawn or a pointer event arrives, and the drag, the scroll offset, the page each
-//! crowded card shows and the apps' faces live in [`State`], because the page is built
-//! again after every change.
+//! crowded card shows, the added workspaces and the apps' faces live in [`State`],
+//! because the page is built again after every change.
 
 mod draw;
 
@@ -13,13 +13,14 @@ use std::rc::Rc;
 
 use objc2::MainThreadMarker;
 use objc2::rc::{Retained, Weak};
+use objc2_app_kit::NSWindow;
 
 use super::frame;
 use crate::ffi::onboarding::{self as native, Canvas, KeyPress, Pointer};
-use crate::ffi::settings::pick_app;
+use crate::ffi::settings::{NameSheet, ask_name, pick_app};
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::rect;
-use crate::settings::board::Board;
+use crate::settings::board::{self, Board};
 use crate::settings::controls::{self, Switch};
 use crate::settings::drag::{Drag, Key, Origin, Outcome};
 use crate::settings::layout::{self, Hit};
@@ -34,6 +35,12 @@ const KEYPAD: [u16; 9] = [83, 84, 85, 86, 87, 88, 89, 91, 92];
 const DELETES: [u16; 2] = [51, 117];
 /// The key code of Escape.
 const ESCAPE: u16 = 53;
+
+/// The title of the sheet that asks for a new workspace's name.
+const NEW_TITLE: &str = "New workspace";
+/// What the sheet says under its title until a name was refused.
+const NEW_DETAIL: &str = "A name is one word, such as “web”. The workspace is kept \
+                          once an app sits on it.";
 
 /// What the page lets the user do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +58,9 @@ pub enum Mode {
 pub enum Hint {
     /// How to assign an app; nothing is selected or held.
     Idle,
+    /// How to keep the workspace that was added and has no app yet; nothing is
+    /// selected or held.
+    Keep,
     /// What the keys do with the selected app, which is on a card.
     Seated,
     /// What the keys do with the selected app, which is in the tray.
@@ -93,15 +103,16 @@ pub const fn mode_of(snapshot: &Snapshot) -> Mode {
 }
 
 /// The app the line under the tray is about, and what the line says; `None` when it
-/// says nothing.
+/// says nothing. `unkept` is whether an added workspace has no app yet.
 #[must_use]
-pub fn hint_of(drag: &Drag, mode: Mode) -> Option<(Option<&str>, Hint)> {
+pub fn hint_of(drag: &Drag, mode: Mode, unkept: bool) -> Option<(Option<&str>, Hint)> {
     match mode {
         Mode::Frozen => return None,
         Mode::Off => return Some((None, Hint::Off)),
         Mode::Live => {}
     }
     let hint = match drag {
+        Drag::Idle if unkept => (None, Hint::Keep),
         Drag::Idle => (None, Hint::Idle),
         Drag::Pressed { app, from, .. } | Drag::Selected { app, from } => {
             let hint = match from {
@@ -130,11 +141,11 @@ pub fn ringed(drag: &Drag) -> Option<&str> {
     }
 }
 
-/// The scroll indicator beside the grid with `workspaces` cards scrolled down by
+/// The scroll indicator beside the grid with `cards` cards scrolled down by
 /// `scroll`; `None` while every card fits.
 #[must_use]
-pub fn thumb(workspaces: usize, scroll: f64) -> Option<Box2> {
-    let most = layout::max_scroll(workspaces);
+pub fn thumb(cards: usize, scroll: f64) -> Option<Box2> {
+    let most = layout::max_scroll(cards);
     if most <= 0.0 {
         return None;
     }
@@ -151,7 +162,7 @@ pub fn thumb(workspaces: usize, scroll: f64) -> Option<Box2> {
 
 /// How far the grid is scrolled, never past the end of `board`.
 fn scroll_of(state: &State, board: &Board) -> f64 {
-    let most = layout::max_scroll(board.columns.len());
+    let most = layout::max_scroll(layout::cards(board));
     state.scroll.get().clamp(0.0, most)
 }
 
@@ -227,6 +238,8 @@ enum Reaction {
     Changed,
     /// The same, and the add button was pressed.
     Add,
+    /// The same, and the card that adds a workspace was pressed.
+    NewWorkspace,
 }
 
 /// A pointer event on the page: it moves the drag along, then the page is drawn again.
@@ -235,6 +248,7 @@ fn pointer(view: &View, event: Pointer) {
         Reaction::Ignored => return,
         Reaction::Changed => {}
         Reaction::Add => add(view),
+        Reaction::NewWorkspace => new_workspace(view),
     }
     view.redraw();
 }
@@ -248,7 +262,7 @@ fn react(state: &State, event: Pointer) -> Reaction {
     let scroll = scroll_of(state, &board);
     match (event, mode_of(&snapshot)) {
         (Pointer::Scrolled(by), Mode::Live | Mode::Off | Mode::Frozen) => {
-            let most = layout::max_scroll(board.columns.len());
+            let most = layout::max_scroll(layout::cards(&board));
             let scroll = (scroll + by).clamp(0.0, most);
             state.scroll.set(scroll);
             // The cards moved under a pointer that did not.
@@ -280,8 +294,9 @@ fn hit_at(state: &State, board: &Board, at: (f64, f64)) -> Hit {
 }
 
 /// The mouse went down at `at`: on an icon it starts a press, anywhere else it ends
-/// the selection; on the add button it also asks for the panel, and on the "+N" chip
-/// of a crowded card it shows the card's next apps.
+/// the selection; on the add button it also asks for the panel, on the card that adds
+/// a workspace for the sheet, and on the "+N" chip of a crowded card it shows the
+/// card's next apps.
 fn down(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
     let (icon, reaction) = match hit_at(state, board, at) {
         Hit::Seat { app } => {
@@ -289,6 +304,7 @@ fn down(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
             (icon, Reaction::Changed)
         }
         Hit::Add => (None, Reaction::Add),
+        Hit::NewWorkspace => (None, Reaction::NewWorkspace),
         Hit::More { workspace } => {
             state.turn(&workspace);
             (None, Reaction::Changed)
@@ -300,14 +316,17 @@ fn down(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
 }
 
 /// The mouse went down at `at` while the board does not react: the "+N" chip of a
-/// crowded card still shows the card's next apps, as the grid still scrolls.
+/// crowded card still shows the card's next apps, as the grid still scrolls. The card
+/// that adds a workspace does nothing, like the rest of the board.
 fn peek(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
     match hit_at(state, board, at) {
         Hit::More { workspace } => {
             state.turn(&workspace);
             Reaction::Changed
         }
-        Hit::Seat { .. } | Hit::Card { .. } | Hit::Add | Hit::Nothing => Reaction::Ignored,
+        Hit::Seat { .. } | Hit::Card { .. } | Hit::Add | Hit::NewWorkspace | Hit::Nothing => {
+            Reaction::Ignored
+        }
     }
 }
 
@@ -322,6 +341,57 @@ fn add(view: &View) {
         state.faces.add(face);
         state.redraw();
     });
+}
+
+/// Opens the sheet that asks for the name of a new workspace.
+fn new_workspace(view: &View) {
+    let Some(window) = view.page.load().and_then(|page| page.window()) else {
+        return;
+    };
+    ask_new(view.mtm, &view.state, &window, &NameAsk::default());
+}
+
+/// What the sheet opens with: nothing, or the name that was refused and why.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct NameAsk {
+    typed: String,
+    refused: Option<String>,
+}
+
+/// Shows the sheet on `window`. A name that is taken adds its card; a name that is
+/// refused opens the sheet again with what was typed and the reason, until the name
+/// is taken or the sheet is cancelled.
+fn ask_new(mtm: MainThreadMarker, state: &Rc<State>, window: &Retained<NSWindow>, ask: &NameAsk) {
+    let sheet = NameSheet {
+        title: NEW_TITLE,
+        detail: ask.refused.as_deref().unwrap_or(NEW_DETAIL),
+        typed: &ask.typed,
+    };
+    let (state, on) = (Rc::clone(state), window.clone());
+    ask_name(window, &sheet, move |typed| {
+        let Err(refused) = answer(&state, &typed) else {
+            return;
+        };
+        let again = NameAsk {
+            typed,
+            refused: Some(refused),
+        };
+        let (state, on) = (Rc::clone(&state), on.clone());
+        // The sheet that was answered is still up: the next one opens after it.
+        native::soon(mtm, move || ask_new(mtm, &state, &on, &again));
+    });
+}
+
+/// What the sheet's answer does: `typed` becomes a new card, or is refused with the
+/// reason the sheet then shows. Nothing is added while the board does not react.
+fn answer(state: &State, typed: &str) -> Result<(), String> {
+    match mode_of(&state.snapshot()) {
+        Mode::Live => {}
+        Mode::Off | Mode::Frozen => return Ok(()),
+    }
+    let name = board::new_name(typed, &state.board()).map_err(|refused| refused.to_string())?;
+    state.add_workspace(&name);
+    Ok(())
 }
 
 /// A key went down while the page is shown. Says whether the page used it: a key it
@@ -482,7 +552,7 @@ mod tests {
 
     #[test]
     fn the_hint_says_what_can_be_done_next() {
-        let live = |drag: &Drag| hint_of(drag, Mode::Live).map(|(_, hint)| hint);
+        let live = |drag: &Drag| hint_of(drag, Mode::Live, false).map(|(_, hint)| hint);
         assert_eq!(live(&Drag::Idle), Some(Hint::Idle));
         assert_eq!(live(&selected(seated())), Some(Hint::Seated));
         assert_eq!(live(&selected(Origin::Tray)), Some(Hint::Waiting));
@@ -490,16 +560,29 @@ mod tests {
         assert_eq!(live(&dragging(Origin::Tray)), Some(Hint::Placing));
         let pressed = Drag::Idle.press(Some((NOTES.to_owned(), seated(), false)), (1.0, 1.0));
         assert_eq!(
-            hint_of(&pressed, Mode::Live),
+            hint_of(&pressed, Mode::Live, false),
             Some((Some(NOTES), Hint::Seated))
         );
     }
 
     #[test]
+    fn the_hint_says_how_to_keep_an_added_workspace_while_nothing_is_held() {
+        let unkept = |drag: &Drag, mode| hint_of(drag, mode, true).map(|(_, hint)| hint);
+        assert_eq!(unkept(&Drag::Idle, Mode::Live), Some(Hint::Keep));
+        assert_eq!(unkept(&selected(seated()), Mode::Live), Some(Hint::Seated));
+        assert_eq!(
+            unkept(&dragging(Origin::Tray), Mode::Live),
+            Some(Hint::Placing)
+        );
+        assert_eq!(unkept(&Drag::Idle, Mode::Off), Some(Hint::Off));
+        assert_eq!(unkept(&Drag::Idle, Mode::Frozen), None);
+    }
+
+    #[test]
     fn the_hint_is_about_the_switch_while_off_and_silent_while_frozen() {
         let drag = selected(seated());
-        assert_eq!(hint_of(&drag, Mode::Off), Some((None, Hint::Off)));
-        assert_eq!(hint_of(&drag, Mode::Frozen), None);
+        assert_eq!(hint_of(&drag, Mode::Off, false), Some((None, Hint::Off)));
+        assert_eq!(hint_of(&drag, Mode::Frozen, false), None);
     }
 
     #[test]
@@ -512,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn nine_workspaces_have_no_scroll_indicator() {
+    fn nine_cards_have_no_scroll_indicator() {
         assert_eq!(thumb(9, 0.0), None);
     }
 
@@ -767,22 +850,125 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_scrolls_only_with_more_than_nine_workspaces() {
+    fn the_grid_scrolls_to_the_card_that_adds_a_workspace_and_no_further() {
+        // Nine workspaces and the card that adds one: a fourth row.
         let (nine, _) = state(snapshot(true, None));
         let _ = react(&nine, Pointer::Scrolled(40.0));
+        assert!((nine.scroll.get() - 40.0).abs() < 1e-9);
+        let _ = react(&nine, Pointer::Scrolled(4000.0));
+        assert!((nine.scroll.get() - layout::max_scroll(10)).abs() < 1e-9);
+        let _ = react(&nine, Pointer::Scrolled(-9000.0));
         assert!(nine.scroll.get().abs() < 1e-9);
+        // Twelve workspaces fill four rows; the card that adds one makes a fifth.
         let mut start = snapshot(true, None);
-        start
-            .values
-            .assignments
-            .insert("a.browser".to_owned(), "web".to_owned());
-        let (ten, _) = state(start);
-        let _ = react(&ten, Pointer::Scrolled(40.0));
-        assert!((ten.scroll.get() - 40.0).abs() < 1e-9);
-        let _ = react(&ten, Pointer::Scrolled(4000.0));
-        assert!((ten.scroll.get() - layout::max_scroll(10)).abs() < 1e-9);
-        let _ = react(&ten, Pointer::Scrolled(-9000.0));
-        assert!(ten.scroll.get().abs() < 1e-9);
+        for name in ["a", "b", "c"] {
+            start.workspaces.push(name.to_owned());
+        }
+        let (twelve, _) = state(start);
+        let _ = react(&twelve, Pointer::Scrolled(4000.0));
+        assert!((twelve.scroll.get() - layout::max_scroll(13)).abs() < 1e-9);
+    }
+
+    /// The middle of the card that adds a workspace, after scrolling to the end.
+    fn add_card(state: &State) -> (f64, f64) {
+        let _ = react(state, Pointer::Scrolled(9000.0));
+        center(layout::add_card(&state.board(), state.scroll.get()))
+    }
+
+    #[test]
+    fn the_card_that_adds_a_workspace_asks_for_the_sheet_and_ends_the_selection() {
+        let (state, log) = state(snapshot(true, None));
+        *state.drag.borrow_mut() = selected(seated());
+        let at = add_card(&state);
+        assert_eq!(react(&state, Pointer::Down(at)), Reaction::NewWorkspace);
+        assert_eq!(*state.drag.borrow(), Drag::Idle);
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_card_that_adds_a_workspace_does_nothing_while_off_or_frozen() {
+        for start in [snapshot(false, None), snapshot(true, Some("bad"))] {
+            let (state, _) = state(start);
+            let at = add_card(&state);
+            assert_eq!(react(&state, Pointer::Down(at)), Reaction::Ignored);
+        }
+    }
+
+    #[test]
+    fn a_drop_on_the_card_that_adds_a_workspace_is_a_drop_off_the_cards() {
+        let (state, log) = state(snapshot(true, None));
+        state.faces.add(face("a.waiting"));
+        let over = add_card(&state);
+        let _ = react(&state, Pointer::Down(center(layout::tray_icon(0))));
+        let _ = react(&state, Pointer::Dragged(over));
+        assert_eq!(state.drag.borrow().target(), None);
+        let _ = react(&state, Pointer::Up(over));
+        assert!(log.borrow().is_empty(), "an app from the tray stays there");
+        assert_eq!(*state.drag.borrow(), Drag::Idle);
+    }
+
+    fn cards(state: &State) -> Vec<String> {
+        let mut names = Vec::new();
+        for column in state.board().columns {
+            names.push(column.name);
+        }
+        names
+    }
+
+    #[test]
+    fn a_name_the_sheet_answers_becomes_a_card_and_nothing_is_written() {
+        let (state, log) = state(snapshot(true, None));
+        assert_eq!(answer(&state, " music "), Ok(()));
+        assert_eq!(cards(&state)[9..], ["music".to_owned()]);
+        assert_eq!(state.unkept(), Some("music".to_owned()));
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_refused_name_adds_no_card_and_says_why() {
+        let (state, log) = state(snapshot(true, None));
+        assert_eq!(answer(&state, "music"), Ok(()));
+        let refusals = [
+            ("", board::Refused::Empty),
+            ("my music", board::Refused::Spaces),
+            ("#1", board::Refused::Hash),
+            ("1:music", board::Refused::Colon),
+            ("focused", board::Refused::Focused),
+            ("music", board::Refused::Taken("music".to_owned())),
+            ("2", board::Refused::Taken("2".to_owned())),
+        ];
+        for (typed, refused) in refusals {
+            assert_eq!(answer(&state, typed), Err(refused.to_string()), "{typed:?}");
+        }
+        assert_eq!(cards(&state).len(), 10);
+        assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_comes_while_the_board_does_not_react_adds_nothing() {
+        for start in [snapshot(false, None), snapshot(true, Some("bad"))] {
+            let (state, _) = state(start);
+            assert_eq!(answer(&state, "music"), Ok(()));
+            assert_eq!(cards(&state).len(), 9);
+        }
+    }
+
+    #[test]
+    fn an_app_dropped_on_an_added_workspace_is_assigned_to_it() {
+        let (state, log) = state(snapshot(true, None));
+        state.faces.add(face("a.waiting"));
+        assert_eq!(answer(&state, "music"), Ok(()));
+        let board = state.board();
+        let over = center(layout::card(9, state.scroll.get()));
+        assert_eq!(board.columns[9].name, "music");
+        let _ = react(&state, Pointer::Down(center(layout::tray_icon(0))));
+        let _ = react(&state, Pointer::Dragged(over));
+        let _ = react(&state, Pointer::Up(over));
+        let sent = Change::Assign {
+            app: "a.waiting".to_owned(),
+            workspace: "music".to_owned(),
+        };
+        assert_eq!(*log.borrow(), vec![sent]);
     }
 
     #[test]
@@ -813,6 +999,9 @@ mod tests {
         let (state, _) = state(snapshot(true, None));
         state.scroll.set(500.0);
         let board = state.board();
+        let most = layout::max_scroll(layout::cards(&board));
+        assert!((scroll_of(&state, &board) - most).abs() < 1e-9);
+        state.scroll.set(-500.0);
         assert!(scroll_of(&state, &board).abs() < 1e-9);
     }
 }

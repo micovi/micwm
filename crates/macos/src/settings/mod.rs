@@ -197,6 +197,7 @@ pub fn show(content: Content, actions: Actions) -> Result<(), Error> {
 /// - `workspaces-empty-*.png`: no assignments, no rules, nothing running.
 /// - `workspaces-named-*.png`: the key bindings name `C` and `web`, `C` has an app;
 ///   scrolled to the end.
+/// - `workspaces-added-*.png`: the workspace `music` was just added and has no app.
 /// - `general-locked-*.png`: all four settings locked.
 /// - `general-custom-*.png`: values written by hand: gaps beyond the slider, a colour
 ///   that is no swatch; telemetry refused by the environment.

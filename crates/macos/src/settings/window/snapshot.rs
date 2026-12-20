@@ -33,6 +33,8 @@ struct Shot {
     running: bool,
     /// How many clicks the "+N" chip of the crowded card has had.
     turns: u8,
+    /// The workspace added in the window, after everything else is set.
+    added: Option<&'static str>,
 }
 
 /// The card the lifted icon is over: the third, workspace `3`.
@@ -45,6 +47,9 @@ const CROWD: usize = 6;
 /// The workspaces the key bindings name in the picture of named workspaces; the
 /// first has an app.
 const NAMED: [&str; 2] = ["C", "web"];
+
+/// The workspace added in the window in its picture: it has no app yet.
+const ADDED: &str = "music";
 
 /// What the file error says in its picture.
 const SAMPLE_ERROR: &str = "/Users/someone/.config/micwm/settings.json: unknown key \
@@ -91,6 +96,9 @@ pub fn snapshot(content: Content, running: &[PathBuf], dir: &Path) -> std::io::R
         this.state.scroll.set(shot.scroll);
         for _ in 0..shot.turns {
             this.state.turn(CROWDED);
+        }
+        if let Some(name) = shot.added {
+            this.state.add_workspace(name);
         }
         write(&this.window, name, dir, || this.rebuild())?;
     }
@@ -143,6 +151,7 @@ const fn shot(name: &'static str, page: Page, content: Content) -> Shot {
         scroll: 0.0,
         running: true,
         turns: 0,
+        added: None,
     }
 }
 
@@ -193,7 +202,8 @@ fn selected(board: &Board) -> Drag {
 
 /// The Workspaces page with an icon lifted, an icon selected, assignments off, the
 /// grid scrolled to its end, a card with more apps than it shows on its first and on
-/// its second page, nothing at all, and the workspaces the key bindings name.
+/// its second page, nothing at all, the workspaces the key bindings name, and a
+/// workspace that was just added.
 fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
     let page = Page::Workspaces;
     let board = board(content, running);
@@ -224,7 +234,7 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
         },
         shot("workspaces-off", page, off),
         Shot {
-            scroll: layout::max_scroll(board.columns.len()),
+            scroll: layout::max_scroll(layout::cards(&board)),
             ..shot("workspaces-scrolled", page, content.clone())
         },
         shot("workspaces-crowded", page, crowded.clone()),
@@ -237,8 +247,12 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
             ..shot("workspaces-empty", page, empty)
         },
         Shot {
-            scroll: layout::max_scroll(self::board(&named, running).columns.len()),
+            scroll: layout::max_scroll(layout::cards(&self::board(&named, running))),
             ..shot("workspaces-named", page, named)
+        },
+        Shot {
+            added: Some(ADDED),
+            ..shot("workspaces-added", page, content.clone())
         },
     ]
 }

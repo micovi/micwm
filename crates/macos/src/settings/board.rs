@@ -2,6 +2,9 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt;
+
+use micwm_core::target::is_name;
 
 /// The workspaces that are always shown.
 pub const NUMBERED: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -97,6 +100,68 @@ impl Board {
     }
 }
 
+/// Why a typed name cannot be a new workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// Nothing was typed, or only spaces.
+    Empty,
+    /// `focused`, which names the focused window wherever a name is read.
+    Focused,
+    /// It starts with `#`, which starts a window ID.
+    Hash,
+    /// It has a `:`, which parts a display from a workspace.
+    Colon,
+    /// It has a space, a tab or a line break inside.
+    Spaces,
+    /// The board has a card with exactly this name.
+    Taken(String),
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("Type a name for the workspace."),
+            Self::Focused => f.write_str("“focused” always means the focused window."),
+            Self::Hash => f.write_str("A name cannot start with “#”."),
+            Self::Colon => f.write_str("A name cannot have a “:” in it."),
+            Self::Spaces => f.write_str("A name is one word, without spaces."),
+            Self::Taken(name) => write!(f, "There is a workspace “{name}” already."),
+        }
+    }
+}
+
+/// The name of a new workspace from what was `typed`: the text without the spaces
+/// around it, when the config would take it as a workspace name and `board` has no
+/// card of that name. Names differ by case, as workspaces do: `c` can be added
+/// beside `C`.
+///
+/// # Errors
+///
+/// Why the name is refused.
+pub fn new_name(typed: &str, board: &Board) -> Result<String, Refused> {
+    let name = typed.trim();
+    if name.is_empty() {
+        return Err(Refused::Empty);
+    }
+    if name.contains(char::is_whitespace) {
+        return Err(Refused::Spaces);
+    }
+    if name.starts_with('#') {
+        return Err(Refused::Hash);
+    }
+    if name.contains(':') {
+        return Err(Refused::Colon);
+    }
+    if !is_name(name) {
+        // What is left of the config's rule.
+        return Err(Refused::Focused);
+    }
+    if board.columns.iter().any(|column| column.name == name) {
+        return Err(Refused::Taken(name.to_owned()));
+    }
+    Ok(name.to_owned())
+}
+
 /// The order of the cards after `9`, which is the order of the menu bar: numbers by
 /// value before names, names without regard to case; what is still equal (`07` and
 /// `7`, `Web` and `web`) by the exact text.
@@ -142,7 +207,104 @@ fn column(
 mod tests {
     use std::collections::BTreeMap;
 
+    use proptest::prelude::*;
+
     use super::*;
+
+    /// A board with the nine numbered workspaces and `web`.
+    fn with_web() -> Board {
+        Board::new(&map(&[]), &map(&[]), &["web".to_owned()], &[])
+    }
+
+    #[test]
+    fn a_word_that_is_no_card_yet_is_a_new_name() {
+        let board = with_web();
+        assert_eq!(new_name("C", &board), Ok("C".to_owned()));
+        assert_eq!(new_name("10", &board), Ok("10".to_owned()));
+        assert_eq!(new_name("müsic-2", &board), Ok("müsic-2".to_owned()));
+    }
+
+    #[test]
+    fn the_spaces_around_a_name_are_not_part_of_it() {
+        assert_eq!(new_name("  mail\t\n", &with_web()), Ok("mail".to_owned()));
+    }
+
+    #[test]
+    fn nothing_typed_is_refused() {
+        assert_eq!(new_name("", &with_web()), Err(Refused::Empty));
+        assert_eq!(new_name(" \t ", &with_web()), Err(Refused::Empty));
+    }
+
+    #[test]
+    fn a_name_with_a_colon_is_refused() {
+        assert_eq!(new_name("2:web", &with_web()), Err(Refused::Colon));
+        assert_eq!(new_name("web:", &with_web()), Err(Refused::Colon));
+    }
+
+    #[test]
+    fn focused_is_refused_but_only_in_that_case() {
+        assert_eq!(new_name("focused", &with_web()), Err(Refused::Focused));
+        assert_eq!(new_name("Focused", &with_web()), Ok("Focused".to_owned()));
+    }
+
+    #[test]
+    fn a_name_that_starts_with_a_hash_is_refused() {
+        assert_eq!(new_name("#3", &with_web()), Err(Refused::Hash));
+        assert_eq!(new_name("c#", &with_web()), Ok("c#".to_owned()));
+    }
+
+    #[test]
+    fn a_name_with_a_space_inside_is_refused() {
+        assert_eq!(new_name("my web", &with_web()), Err(Refused::Spaces));
+        assert_eq!(new_name("my\tweb", &with_web()), Err(Refused::Spaces));
+        assert_eq!(new_name("my\u{a0}web", &with_web()), Err(Refused::Spaces));
+    }
+
+    #[test]
+    fn a_name_the_board_has_is_refused_and_case_counts() {
+        let board = with_web();
+        let taken = |name: &str| Err(Refused::Taken(name.to_owned()));
+        assert_eq!(new_name("web", &board), taken("web"));
+        assert_eq!(new_name(" 3 ", &board), taken("3"));
+        assert_eq!(new_name("Web", &board), Ok("Web".to_owned()));
+    }
+
+    #[test]
+    fn every_refusal_says_why_in_a_sentence() {
+        let refusals = [
+            Refused::Empty,
+            Refused::Focused,
+            Refused::Hash,
+            Refused::Colon,
+            Refused::Spaces,
+            Refused::Taken("web".to_owned()),
+        ];
+        let mut said = Vec::new();
+        for refused in refusals {
+            let text = refused.to_string();
+            assert!(text.ends_with('.'), "{text}");
+            assert!(!said.contains(&text), "{text}");
+            said.push(text);
+        }
+        assert!(said[5].contains("“web”"));
+    }
+
+    proptest! {
+        /// The window takes a name exactly when the config would and no card has it.
+        #[test]
+        fn a_name_is_taken_exactly_when_the_config_takes_it(
+            typed in "[ \t]{0,2}[a-zA-Z0-9#: \té]{0,6}[ ]{0,2}|focused|web|[1-9]",
+        ) {
+            let board = with_web();
+            let name = typed.trim();
+            let free = !board.columns.iter().any(|column| column.name == name);
+            let taken = new_name(&typed, &board);
+            prop_assert_eq!(taken.is_ok(), is_name(name) && free);
+            if let Ok(taken) = taken {
+                prop_assert_eq!(taken, name);
+            }
+        }
+    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         let mut map = BTreeMap::new();

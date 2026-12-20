@@ -182,11 +182,33 @@ pub fn forget_uncrowded(pages: &mut Pages, board: &Board) {
     pages.retain(|workspace, _| crowded.contains(&workspace.as_str()));
 }
 
-/// How far the grid can scroll with `workspaces` cards.
+/// How many cards the grid has: one per workspace, and after them the card that adds
+/// a workspace.
 #[must_use]
-pub fn max_scroll(workspaces: usize) -> f64 {
-    let rows = workspaces.div_ceil(COLUMNS);
+pub const fn cards(board: &Board) -> usize {
+    board.columns.len() + 1
+}
+
+/// The card that adds a workspace, after the last workspace of `board`, with the grid
+/// scrolled down by `scroll`.
+#[must_use]
+pub fn add_card(board: &Board, scroll: f64) -> Box2 {
+    card(board.columns.len(), scroll)
+}
+
+/// How far the grid can scroll with `cards` cards.
+#[must_use]
+pub fn max_scroll(cards: usize) -> f64 {
+    let rows = cards.div_ceil(COLUMNS);
     count(rows.saturating_sub(ROWS)) * (CARD_H + GAP)
+}
+
+/// How far the grid is scrolled once the `index`-th card shows whole: `scroll` when
+/// it does already, otherwise the nearest offset that shows it.
+#[must_use]
+pub fn reveal(index: usize, scroll: f64) -> f64 {
+    let top = count(index / COLUMNS) * (CARD_H + GAP);
+    scroll.clamp(top + CARD_H - GRID_H, top).max(0.0)
 }
 
 /// What a point is on.
@@ -209,6 +231,8 @@ pub enum Hit {
     },
     /// The add button of the tray.
     Add,
+    /// The card after the last workspace: a click asks for a new workspace's name.
+    NewWorkspace,
     /// Nothing that reacts.
     Nothing,
 }
@@ -254,11 +278,14 @@ fn hit_grid(point: (f64, f64), board: &Board, scroll: f64, pages: &Pages) -> Hit
             workspace: column.name.clone(),
         };
     }
+    if contains(add_card(board, scroll), point) {
+        return Hit::NewWorkspace;
+    }
     Hit::Nothing
 }
 
 /// The workspace a drop at `point` goes to: the card under it, its icons and its
-/// "+N" chip included.
+/// "+N" chip included. The card that adds a workspace takes no drop.
 #[must_use]
 pub fn target(point: (f64, f64), board: &Board, scroll: f64) -> Option<String> {
     if !contains(grid(), point) {
@@ -389,6 +416,97 @@ mod tests {
             ),
             Hit::Nothing
         );
+    }
+
+    /// A board with `names` after the nine numbered workspaces, and no apps.
+    fn named(names: &[&str]) -> Board {
+        let mut owned = Vec::new();
+        for name in names {
+            owned.push((*name).to_owned());
+        }
+        Board::new(&BTreeMap::new(), &BTreeMap::new(), &owned, &[])
+    }
+
+    #[test]
+    fn the_card_that_adds_a_workspace_comes_after_the_last_card() {
+        let nine = named(&[]);
+        assert_eq!(cards(&nine), 10);
+        // The tenth card starts a fourth row: out of sight until the grid scrolls.
+        let most = max_scroll(cards(&nine));
+        assert!((most - (CARD_H + GAP)).abs() < 1e-9);
+        // Where it would be is under the grid, and the grid's cards end with the grid.
+        let hidden = center(add_card(&nine, 0.0));
+        assert!(!contains(grid(), hidden));
+        assert_ne!(hit(hidden, &nine, 0.0, &Pages::new()), Hit::NewWorkspace);
+        let shown = center(add_card(&nine, most));
+        assert_eq!(hit(shown, &nine, most, &Pages::new()), Hit::NewWorkspace);
+        assert_eq!(add_card(&nine, most), card(9, most));
+    }
+
+    #[test]
+    fn with_ten_workspaces_the_card_that_adds_one_is_the_eleventh() {
+        let ten = named(&["web"]);
+        assert_eq!(cards(&ten), 11);
+        let most = max_scroll(cards(&ten));
+        let tenth = center(card(9, most));
+        let web = Hit::Card {
+            workspace: "web".to_owned(),
+        };
+        assert_eq!(hit(tenth, &ten, most, &Pages::new()), web);
+        let eleventh = center(card(10, most));
+        assert_eq!(hit(eleventh, &ten, most, &Pages::new()), Hit::NewWorkspace);
+        // Scrolled a little less, the same card is that much lower.
+        let less = most - 20.0;
+        let lower = center(add_card(&ten, less));
+        assert!((lower.1 - eleventh.1 - 20.0).abs() < 1e-9);
+        assert_eq!(hit(lower, &ten, less, &Pages::new()), Hit::NewWorkspace);
+        // After it there is nothing.
+        let twelfth = center(card(11, most));
+        assert_eq!(hit(twelfth, &ten, most, &Pages::new()), Hit::Nothing);
+    }
+
+    #[test]
+    fn the_card_that_adds_a_workspace_takes_no_drop() {
+        for board in [named(&[]), named(&["web"]), named(&["a", "b", "c"])] {
+            let most = max_scroll(cards(&board));
+            let add = center(add_card(&board, most));
+            assert_eq!(hit(add, &board, most, &Pages::new()), Hit::NewWorkspace);
+            assert_eq!(target(add, &board, most), None);
+        }
+    }
+
+    #[test]
+    fn a_full_last_row_gives_the_card_that_adds_a_workspace_a_row_of_its_own() {
+        // Twelve workspaces fill four rows; the thirteenth card starts the fifth.
+        let twelve = named(&["a", "b", "c"]);
+        assert!((max_scroll(cards(&twelve)) - 2.0 * (CARD_H + GAP)).abs() < 1e-9);
+        assert!((add_card(&twelve, 0.0).x - CONTENT_X).abs() < 1e-9);
+    }
+
+    #[test]
+    fn revealing_a_card_scrolls_no_further_than_it_takes() {
+        let row = CARD_H + GAP;
+        // The first three rows show without scrolling.
+        assert!(reveal(0, 0.0).abs() < 1e-9);
+        assert!(reveal(8, 0.0).abs() < 1e-9);
+        // The fourth row shows after one row's scroll, from above and from below.
+        assert!((reveal(9, 0.0) - row).abs() < 1e-9);
+        assert!((reveal(11, 3.0 * row) - 3.0 * row).abs() < 1e-9);
+        assert!((reveal(9, 5.0 * row) - 3.0 * row).abs() < 1e-9);
+        // A card that shows whole stays where it is.
+        assert!((reveal(9, 1.5 * row) - 1.5 * row).abs() < 1e-9);
+        // A card of the first row, scrolled half out, comes back.
+        assert!(reveal(1, row / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_revealed_card_is_whole_inside_the_grid() {
+        for index in 0..30 {
+            let frame = card(index, reveal(index, 40.0));
+            let above = frame.y < GRID_TOP - 1e-9;
+            let below = frame.y + frame.h > GRID_TOP + GRID_H + 1e-9;
+            assert!(!above && !below, "card {index}");
+        }
     }
 
     #[test]

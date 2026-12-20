@@ -3,6 +3,8 @@
 
 use objc2::MainThreadMarker;
 
+use std::borrow::Cow;
+
 use super::{Hint, Mode, hint_of, mode_of, ringed, scroll_of, thumb};
 use crate::ffi::onboarding::{Align, Family, Font, Painter, Role, Weight, text_size};
 use crate::ffi::settings::AppFace;
@@ -90,16 +92,28 @@ const HINT_NAME: Font = Font {
     tracking: 0.0,
 };
 
+/// Under the plus of the card that adds a workspace.
+const NEW: &str = "New workspace";
+/// The arm of that plus, and between the plus and the text under it.
+const NEW_PLUS: (f64, f64) = (6.0, 7.0);
+
 /// What the line under the tray says, after the app's name when it is about an app.
-const fn hint_text(hint: Hint) -> &'static str {
-    match hint {
+/// `kept` is the added workspace that has no app yet.
+fn hint_text(hint: Hint, kept: Option<&str>) -> Cow<'static, str> {
+    let text = match hint {
+        Hint::Keep => {
+            let name = kept.unwrap_or_default();
+            let name = ellipsize(name, NAME_ROOM, |text| text_size(text, style::CAPTION).0);
+            return Cow::Owned(format!("Drop an app on {name} to keep it."));
+        }
         Hint::Idle => "Drag an app onto a workspace, or click it and press 1–9.",
         Hint::Seated => "  —  press 1–9 to assign, ⌫ to remove, esc to cancel",
         Hint::Waiting => "  —  press 1–9 to assign, esc to cancel",
         Hint::Moving => "  —  drop it on a workspace to move it, anywhere else to remove it",
         Hint::Placing => "  —  drop it on a workspace to assign it",
         Hint::Off => "Turned off: apps open where you are. Your assignments are kept.",
-    }
+    };
+    Cow::Borrowed(text)
 }
 
 /// Everything a drawing of the page is made from.
@@ -112,6 +126,8 @@ struct Scene<'a> {
     drag: Drag,
     scroll: f64,
     mode: Mode,
+    /// The added workspace that has no app yet.
+    unkept: Option<String>,
 }
 
 impl Scene<'_> {
@@ -163,6 +179,7 @@ pub fn page(p: &Painter, state: &State, mtm: MainThreadMarker) {
         pages: state.pages.borrow().clone(),
         drag: state.drag.borrow().clone(),
         mode: mode_of(&snapshot),
+        unkept: state.unkept(),
     };
     match scene.mode {
         Mode::Live => {}
@@ -175,20 +192,41 @@ pub fn page(p: &Painter, state: &State, mtm: MainThreadMarker) {
     lifted(p, &scene);
 }
 
-/// The cards that show in the grid's viewport, and the scroll indicator beside it.
+/// The cards that show in the grid's viewport, the card that adds a workspace after
+/// them, and the scroll indicator beside the grid.
 fn grid(p: &Painter, scene: &Scene) {
     let view = layout::grid();
+    let shows = |frame: Box2| frame.y < view.y + view.h && frame.y + frame.h > view.y;
     p.clipped(view, 0.0, || {
         for (index, column) in scene.board.columns.iter().enumerate() {
             let frame = layout::card(index, scene.scroll);
-            if frame.y < view.y + view.h && frame.y + frame.h > view.y {
+            if shows(frame) {
                 workspace(p, scene, frame, column);
             }
         }
+        let add = layout::add_card(&scene.board, scene.scroll);
+        if shows(add) {
+            new_workspace(p, add);
+        }
     });
-    if let Some(thumb) = thumb(scene.board.columns.len(), scene.scroll) {
+    if let Some(thumb) = thumb(layout::cards(&scene.board), scene.scroll) {
         p.fill(thumb, thumb.w / 2.0, Role::Quaternary);
     }
+}
+
+/// The card that adds a workspace: a dashed outline in place of a card, a plus and
+/// what it does under it, centered.
+fn new_workspace(p: &Painter, frame: Box2) {
+    p.dashed(frame, style::CARD_RADIUS, Role::Tertiary, 1.0);
+    let (arm, gap) = NEW_PLUS;
+    let text = line_height(style::CAPTION);
+    let x = frame.x + frame.w / 2.0;
+    let top = (frame.y + (frame.h - 2.0 * arm - gap - text) / 2.0).round();
+    let y = top + arm;
+    p.line(&[(x - arm, y), (x + arm, y)], 1.6, Role::Secondary);
+    p.line(&[(x, y - arm), (x, y + arm)], 1.6, Role::Secondary);
+    let ink = (style::CAPTION, Role::Secondary);
+    p.text(NEW, (x, y + arm + gap), ink, Align::Center);
 }
 
 /// A workspace's card: its name at the top right, its apps along the bottom.
@@ -304,7 +342,8 @@ fn plus(p: &Painter, at: Box2) {
 /// The line under the tray: how to assign an app, or what can be done with the one
 /// that is selected or held.
 fn hint(p: &Painter, scene: &Scene) {
-    let Some((app, hint)) = hint_of(&scene.drag, scene.mode) else {
+    let unkept = scene.unkept.is_some();
+    let Some((app, hint)) = hint_of(&scene.drag, scene.mode, unkept) else {
         return;
     };
     let top = layout::TRAY_TOP + layout::TRAY_H + HINT_GAP;
@@ -319,7 +358,8 @@ fn hint(p: &Painter, scene: &Scene) {
         None => Role::Tertiary,
     };
     let ink = (style::CAPTION, role);
-    p.text(hint_text(hint), (left, top), ink, Align::Left);
+    let text = hint_text(hint, scene.unkept.as_deref());
+    p.text(&text, (left, top), ink, Align::Left);
 }
 
 /// The icon that is being dragged, on top of everything: under the pointer, larger

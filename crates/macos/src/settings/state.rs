@@ -57,6 +57,10 @@ pub struct State {
     pub scroll: Cell<f64>,
     /// Which page of its apps each crowded card of the Workspaces page shows.
     pub pages: RefCell<Pages>,
+    /// The workspaces added on the Workspaces page, in the order they were added.
+    /// Nothing of them is written: one that gets an app is kept by that assignment,
+    /// the others go with the window.
+    added: RefCell<Vec<String>>,
     /// The names and icons of the apps on the Workspaces page.
     pub faces: Faces,
     /// What the window calls. Use [`State::apply`] and [`State::reset`] instead of
@@ -83,6 +87,7 @@ impl State {
             drag: RefCell::new(Drag::Idle),
             scroll: Cell::new(0.0),
             pages: RefCell::new(Pages::new()),
+            added: RefCell::new(Vec::new()),
             faces,
             actions,
         })
@@ -145,20 +150,62 @@ impl State {
     }
 
     /// The board of the Workspaces page: the assignments, the locked apps, the
-    /// workspaces the key bindings name, and in the
+    /// workspaces the key bindings name and those added in the window, and in the
     /// tray the apps that run or were added, as many as fit.
     #[must_use]
     pub fn board(&self) -> Board {
         let offered = self.faces.offered();
         let snapshot = self.snapshot.borrow();
+        let mut named = snapshot.workspaces.clone();
+        named.extend(self.added.borrow().iter().cloned());
         let mut board = Board::new(
             &snapshot.values.assignments,
             &snapshot.locks.apps,
-            &snapshot.workspaces,
+            &named,
             &offered,
         );
         board.tray.truncate(layout::TRAY_APPS);
         board
+    }
+
+    /// Adds a card for the workspace `name`, scrolls the grid so that it shows, and
+    /// redraws. The card stays until the window closes, whatever is read again.
+    /// Does nothing when the board has a card of that name.
+    pub fn add_workspace(&self, name: &str) {
+        if self
+            .board()
+            .columns
+            .iter()
+            .any(|column| column.name == name)
+        {
+            return;
+        }
+        self.added.borrow_mut().push(name.to_owned());
+        let board = self.board();
+        if let Some(index) = board.columns.iter().position(|column| column.name == name) {
+            let most = layout::max_scroll(layout::cards(&board));
+            let scroll = self.scroll.get().clamp(0.0, most);
+            self.scroll.set(layout::reveal(index, scroll));
+        }
+        self.ask(Refresh::Redraw);
+    }
+
+    /// The workspace added last that nothing keeps yet: it has no app, and no key
+    /// binding names it. The Workspaces page says how to keep it.
+    #[must_use]
+    pub fn unkept(&self) -> Option<String> {
+        let board = self.board();
+        let snapshot = self.snapshot.borrow();
+        for name in self.added.borrow().iter().rev() {
+            let empty = board
+                .columns
+                .iter()
+                .any(|column| column.name == *name && column.apps.is_empty());
+            if empty && !snapshot.workspaces.contains(name) {
+                return Some(name.clone());
+            }
+        }
+        None
     }
 
     /// Lets go of a pressed, dragged or selected app that is no longer where it was
@@ -616,6 +663,78 @@ mod tests {
         assert_eq!(state.pages.borrow().get("5"), Some(&2), "still crowded");
         state.load(content(crowd(4)));
         assert!(state.pages.borrow().is_empty());
+    }
+
+    fn names(state: &State) -> Vec<String> {
+        let mut names = Vec::new();
+        for column in state.board().columns {
+            names.push(column.name);
+        }
+        names
+    }
+
+    #[test]
+    fn an_added_workspace_has_a_card_and_the_grid_shows_it() {
+        let state = state(snapshot(8), Err(String::new()));
+        let asked = watch(&state);
+        state.add_workspace("music");
+        assert_eq!(names(&state)[9..], ["music".to_owned()]);
+        assert_eq!(state.unkept(), Some("music".to_owned()));
+        // The tenth card is on the fourth row.
+        let row = layout::CARD_H + layout::GAP;
+        assert!((state.scroll.get() - row).abs() < 1e-9);
+        assert_eq!(*asked.borrow(), vec![Refresh::Redraw]);
+    }
+
+    #[test]
+    fn adding_a_workspace_twice_or_one_the_board_has_adds_nothing() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.add_workspace("music");
+        let asked = watch(&state);
+        state.add_workspace("music");
+        state.add_workspace("3");
+        assert_eq!(names(&state).len(), 10);
+        assert!(asked.borrow().is_empty());
+        assert_eq!(state.unkept(), Some("music".to_owned()));
+    }
+
+    #[test]
+    fn an_added_workspace_stays_when_the_files_are_read_again() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.add_workspace("music");
+        state.reload();
+        assert_eq!(names(&state)[9..], ["music".to_owned()]);
+        state.load(content(snapshot(8)));
+        state.load(content(broken()));
+        assert_eq!(names(&state)[9..], ["music".to_owned()]);
+        state.apply(Change::Gaps(12));
+        state.reset();
+        assert_eq!(names(&state)[9..], ["music".to_owned()]);
+    }
+
+    #[test]
+    fn the_workspace_to_keep_is_the_last_added_one_that_nothing_keeps() {
+        let state = state(snapshot(8), Err(String::new()));
+        assert_eq!(state.unkept(), None);
+        state.add_workspace("music");
+        state.add_workspace("chat");
+        assert_eq!(state.unkept(), Some("chat".to_owned()));
+        // An app on `chat` keeps it.
+        let mut seated = snapshot(8);
+        let assignments = &mut seated.values.assignments;
+        assignments.insert("a.one".to_owned(), "chat".to_owned());
+        state.load(content(seated.clone()));
+        assert_eq!(state.unkept(), Some("music".to_owned()));
+        // A key binding that names `music` keeps it.
+        seated.workspaces.push("music".to_owned());
+        state.load(content(seated));
+        assert_eq!(state.unkept(), None);
+        assert_eq!(names(&state)[9..], ["chat".to_owned(), "music".to_owned()]);
+        // Without the app, `chat` is to be kept again.
+        let mut bound = snapshot(8);
+        bound.workspaces.push("music".to_owned());
+        state.load(content(bound));
+        assert_eq!(state.unkept(), Some("chat".to_owned()));
     }
 
     #[test]
