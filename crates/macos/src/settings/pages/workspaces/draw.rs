@@ -1,5 +1,5 @@
 //! Drawing the Workspaces page: the line under the title, the grid of cards, the
-//! tray, the line under the tray, and last the icon that is being dragged.
+//! tray, the line under the tray with the button that adds a workspace, and last the icon that is being dragged.
 
 use objc2::MainThreadMarker;
 
@@ -82,8 +82,6 @@ const CAPTION_PAD: (f64, f64) = (7.0, 2.0);
 const CAPTION_EDGE: f64 = 6.0;
 /// The widest app name in the pill and in the line under the tray.
 const NAME_ROOM: f64 = 170.0;
-/// Between the tray and the line under it.
-const HINT_GAP: f64 = 9.0;
 /// The app's name in the line under the tray.
 const HINT_NAME: Font = Font {
     size: 12.0,
@@ -92,10 +90,13 @@ const HINT_NAME: Font = Font {
     tracking: 0.0,
 };
 
-/// Under the plus of the card that adds a workspace.
+/// The label of the button that adds a workspace.
 const NEW: &str = "New workspace";
-/// The arm of that plus, and between the plus and the text under it.
-const NEW_PLUS: (f64, f64) = (6.0, 7.0);
+/// The plus of that button: its arm, its distance from the button's left edge, and
+/// between it and the label.
+const NEW_PLUS: (f64, f64, f64) = (4.0, 11.0, 6.0);
+/// Between the line under the tray and that button.
+const NEW_GAP: f64 = 10.0;
 
 /// What the line under the tray says, after the app's name when it is about an app.
 /// `kept` is the added workspace that has no app yet.
@@ -109,9 +110,9 @@ fn hint_text(hint: Hint, kept: Option<&str>) -> Cow<'static, str> {
         Hint::Idle => "Drag an app onto a workspace, or click it and press 1–9.",
         Hint::Seated => "  —  press 1–9 to assign, ⌫ to remove, esc to cancel",
         Hint::Waiting => "  —  press 1–9 to assign, esc to cancel",
-        Hint::Moving => "  —  drop it on a workspace to move it, anywhere else to remove it",
+        Hint::Moving => "  —  drop on a workspace to move, elsewhere to remove",
         Hint::Placing => "  —  drop it on a workspace to assign it",
-        Hint::Off => "Turned off: apps open where you are. Your assignments are kept.",
+        Hint::Off => "Turned off: apps open where you are. Assignments are kept.",
     };
     Cow::Borrowed(text)
 }
@@ -187,46 +188,39 @@ pub fn page(p: &Painter, state: &State, mtm: MainThreadMarker) {
     }
     grid(p, &scene);
     tray(p, &scene);
+    new_workspace(p);
     p.set_alpha(1.0);
     hint(p, &scene);
     lifted(p, &scene);
 }
 
-/// The cards that show in the grid's viewport, the card that adds a workspace after
-/// them, and the scroll indicator beside the grid.
+/// The cards that show in the grid's viewport, and the scroll indicator beside it.
 fn grid(p: &Painter, scene: &Scene) {
     let view = layout::grid();
-    let shows = |frame: Box2| frame.y < view.y + view.h && frame.y + frame.h > view.y;
     p.clipped(view, 0.0, || {
         for (index, column) in scene.board.columns.iter().enumerate() {
             let frame = layout::card(index, scene.scroll);
-            if shows(frame) {
+            if frame.y < view.y + view.h && frame.y + frame.h > view.y {
                 workspace(p, scene, frame, column);
             }
         }
-        let add = layout::add_card(&scene.board, scene.scroll);
-        if shows(add) {
-            new_workspace(p, add);
-        }
     });
-    if let Some(thumb) = thumb(layout::cards(&scene.board), scene.scroll) {
+    if let Some(thumb) = thumb(scene.board.columns.len(), scene.scroll) {
         p.fill(thumb, thumb.w / 2.0, Role::Quaternary);
     }
 }
 
-/// The card that adds a workspace: a dashed outline in place of a card, a plus and
-/// what it does under it, centered.
-fn new_workspace(p: &Painter, frame: Box2) {
-    p.dashed(frame, style::CARD_RADIUS, Role::Tertiary, 1.0);
-    let (arm, gap) = NEW_PLUS;
-    let text = line_height(style::CAPTION);
-    let x = frame.x + frame.w / 2.0;
-    let top = (frame.y + (frame.h - 2.0 * arm - gap - text) / 2.0).round();
-    let y = top + arm;
-    p.line(&[(x - arm, y), (x + arm, y)], 1.6, Role::Secondary);
-    p.line(&[(x, y - arm), (x, y + arm)], 1.6, Role::Secondary);
-    let ink = (style::CAPTION, Role::Secondary);
-    p.text(NEW, (x, y + arm + gap), ink, Align::Center);
+/// The button that adds a workspace: a pill like the tile of the tray's add button,
+/// with a plus and what it does.
+fn new_workspace(p: &Painter) {
+    let frame = layout::new_button();
+    p.fill(frame, frame.h / 2.0, Role::Quaternary);
+    let (arm, left, gap) = NEW_PLUS;
+    let (x, y) = (frame.x + left + arm, frame.y + frame.h / 2.0);
+    p.line(&[(x - arm, y), (x + arm, y)], 1.4, Role::Secondary);
+    p.line(&[(x, y - arm), (x, y + arm)], 1.4, Role::Secondary);
+    let at = (x + arm + gap, centered(frame, style::CAPTION));
+    p.text(NEW, at, (style::CAPTION, Role::Secondary), Align::Left);
 }
 
 /// A workspace's card: its name at the top right, its apps along the bottom.
@@ -346,7 +340,7 @@ fn hint(p: &Painter, scene: &Scene) {
     let Some((app, hint)) = hint_of(&scene.drag, scene.mode, unkept) else {
         return;
     };
-    let top = layout::TRAY_TOP + layout::TRAY_H + HINT_GAP;
+    let top = layout::HINT_TOP;
     let mut left = layout::CONTENT_X + style::CARD_PAD;
     let role = match app {
         Some(app) => {
@@ -359,6 +353,9 @@ fn hint(p: &Painter, scene: &Scene) {
     };
     let ink = (style::CAPTION, role);
     let text = hint_text(hint, scene.unkept.as_deref());
+    // The line ends before the button that adds a workspace.
+    let room = layout::new_button().x - NEW_GAP - left;
+    let text = ellipsize(&text, room, |text| text_size(text, style::CAPTION).0);
     p.text(&text, (left, top), ink, Align::Left);
 }
 

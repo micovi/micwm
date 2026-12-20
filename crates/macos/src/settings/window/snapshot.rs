@@ -234,7 +234,7 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
         },
         shot("workspaces-off", page, off),
         Shot {
-            scroll: layout::max_scroll(layout::cards(&board)),
+            scroll: layout::max_scroll(board.columns.len()),
             ..shot("workspaces-scrolled", page, content.clone())
         },
         shot("workspaces-crowded", page, crowded.clone()),
@@ -247,7 +247,7 @@ fn workspaces_variants(content: &Content, running: &[AppFace]) -> Vec<Shot> {
             ..shot("workspaces-empty", page, empty)
         },
         Shot {
-            scroll: layout::max_scroll(layout::cards(&self::board(&named, running))),
+            scroll: layout::max_scroll(self::board(&named, running).columns.len()),
             ..shot("workspaces-named", page, named)
         },
         Shot {

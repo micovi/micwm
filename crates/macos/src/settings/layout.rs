@@ -182,24 +182,23 @@ pub fn forget_uncrowded(pages: &mut Pages, board: &Board) {
     pages.retain(|workspace, _| crowded.contains(&workspace.as_str()));
 }
 
-/// How many cards the grid has: one per workspace, and after them the card that adds
-/// a workspace.
+/// The top of the line under the tray.
+pub const HINT_TOP: f64 = TRAY_TOP + TRAY_H + 9.0;
+/// The size of the button that adds a workspace.
+pub const NEW_BUTTON: (f64, f64) = (124.0, 22.0);
+
+/// The button that adds a workspace: at the right of the line under the tray, level
+/// with its text, wherever the grid is scrolled.
 #[must_use]
-pub const fn cards(board: &Board) -> usize {
-    board.columns.len() + 1
+pub const fn new_button() -> Box2 {
+    let (width, height) = NEW_BUTTON;
+    rect(CONTENT_X + CONTENT_W - width, HINT_TOP - 4.0, width, height)
 }
 
-/// The card that adds a workspace, after the last workspace of `board`, with the grid
-/// scrolled down by `scroll`.
+/// How far the grid can scroll with `workspaces` cards.
 #[must_use]
-pub fn add_card(board: &Board, scroll: f64) -> Box2 {
-    card(board.columns.len(), scroll)
-}
-
-/// How far the grid can scroll with `cards` cards.
-#[must_use]
-pub fn max_scroll(cards: usize) -> f64 {
-    let rows = cards.div_ceil(COLUMNS);
+pub fn max_scroll(workspaces: usize) -> f64 {
+    let rows = workspaces.div_ceil(COLUMNS);
     count(rows.saturating_sub(ROWS)) * (CARD_H + GAP)
 }
 
@@ -231,7 +230,7 @@ pub enum Hit {
     },
     /// The add button of the tray.
     Add,
-    /// The card after the last workspace: a click asks for a new workspace's name.
+    /// The button under the tray: a click asks for a new workspace's name.
     NewWorkspace,
     /// Nothing that reacts.
     Nothing,
@@ -251,6 +250,9 @@ pub fn hit(point: (f64, f64), board: &Board, scroll: f64, pages: &Pages) -> Hit 
                 None => Hit::Add,
             };
         }
+    }
+    if contains(new_button(), point) {
+        return Hit::NewWorkspace;
     }
     Hit::Nothing
 }
@@ -278,14 +280,11 @@ fn hit_grid(point: (f64, f64), board: &Board, scroll: f64, pages: &Pages) -> Hit
             workspace: column.name.clone(),
         };
     }
-    if contains(add_card(board, scroll), point) {
-        return Hit::NewWorkspace;
-    }
     Hit::Nothing
 }
 
 /// The workspace a drop at `point` goes to: the card under it, its icons and its
-/// "+N" chip included. The card that adds a workspace takes no drop.
+/// "+N" chip included. Nothing outside the grid takes a drop.
 #[must_use]
 pub fn target(point: (f64, f64), board: &Board, scroll: f64) -> Option<String> {
     if !contains(grid(), point) {
@@ -428,59 +427,39 @@ mod tests {
     }
 
     #[test]
-    fn the_card_that_adds_a_workspace_comes_after_the_last_card() {
-        let nine = named(&[]);
-        assert_eq!(cards(&nine), 10);
-        // The tenth card starts a fourth row: out of sight until the grid scrolls.
-        let most = max_scroll(cards(&nine));
-        assert!((most - (CARD_H + GAP)).abs() < 1e-9);
-        // Where it would be is under the grid, and the grid's cards end with the grid.
-        let hidden = center(add_card(&nine, 0.0));
-        assert!(!contains(grid(), hidden));
-        assert_ne!(hit(hidden, &nine, 0.0, &Pages::new()), Hit::NewWorkspace);
-        let shown = center(add_card(&nine, most));
-        assert_eq!(hit(shown, &nine, most, &Pages::new()), Hit::NewWorkspace);
-        assert_eq!(add_card(&nine, most), card(9, most));
-    }
-
-    #[test]
-    fn with_ten_workspaces_the_card_that_adds_one_is_the_eleventh() {
-        let ten = named(&["web"]);
-        assert_eq!(cards(&ten), 11);
-        let most = max_scroll(cards(&ten));
-        let tenth = center(card(9, most));
-        let web = Hit::Card {
-            workspace: "web".to_owned(),
-        };
-        assert_eq!(hit(tenth, &ten, most, &Pages::new()), web);
-        let eleventh = center(card(10, most));
-        assert_eq!(hit(eleventh, &ten, most, &Pages::new()), Hit::NewWorkspace);
-        // Scrolled a little less, the same card is that much lower.
-        let less = most - 20.0;
-        let lower = center(add_card(&ten, less));
-        assert!((lower.1 - eleventh.1 - 20.0).abs() < 1e-9);
-        assert_eq!(hit(lower, &ten, less, &Pages::new()), Hit::NewWorkspace);
-        // After it there is nothing.
-        let twelfth = center(card(11, most));
-        assert_eq!(hit(twelfth, &ten, most, &Pages::new()), Hit::Nothing);
-    }
-
-    #[test]
-    fn the_card_that_adds_a_workspace_takes_no_drop() {
-        for board in [named(&[]), named(&["web"]), named(&["a", "b", "c"])] {
-            let most = max_scroll(cards(&board));
-            let add = center(add_card(&board, most));
-            assert_eq!(hit(add, &board, most, &Pages::new()), Hit::NewWorkspace);
-            assert_eq!(target(add, &board, most), None);
+    fn the_button_that_adds_a_workspace_is_hit_wherever_the_grid_is_scrolled() {
+        let at = center(new_button());
+        for board in [named(&[]), named(&["web"]), named(&["a", "b", "c", "d"])] {
+            let most = max_scroll(board.columns.len());
+            for scroll in [0.0, most / 2.0, most] {
+                assert_eq!(hit(at, &board, scroll, &Pages::new()), Hit::NewWorkspace);
+                assert_eq!(target(at, &board, scroll), None, "it takes no drop");
+            }
         }
     }
 
     #[test]
-    fn a_full_last_row_gives_the_card_that_adds_a_workspace_a_row_of_its_own() {
-        // Twelve workspaces fill four rows; the thirteenth card starts the fifth.
-        let twelve = named(&["a", "b", "c"]);
-        assert!((max_scroll(cards(&twelve)) - 2.0 * (CARD_H + GAP)).abs() < 1e-9);
-        assert!((add_card(&twelve, 0.0).x - CONTENT_X).abs() < 1e-9);
+    fn the_button_that_adds_a_workspace_is_under_the_tray_at_the_right() {
+        let (button, tray) = (new_button(), tray());
+        assert!(button.y >= tray.y + tray.h);
+        assert!(button.y + button.h <= HEIGHT);
+        assert!((button.x + button.w - (CONTENT_X + CONTENT_W)).abs() < 1e-9);
+        // Beside it, on the line's left, nothing reacts.
+        let beside = (CONTENT_X + 20.0, button.y + button.h / 2.0);
+        assert_eq!(hit(beside, &named(&[]), 0.0, &Pages::new()), Hit::Nothing);
+        let outside = (button.x - 2.0, button.y + button.h / 2.0);
+        assert_eq!(hit(outside, &named(&[]), 0.0, &Pages::new()), Hit::Nothing);
+    }
+
+    #[test]
+    fn the_button_that_adds_a_workspace_is_no_card() {
+        // Nine workspaces fit without scrolling, ten make a fourth row.
+        assert!(max_scroll(named(&[]).columns.len()).abs() < 1e-9);
+        let ten = named(&["web"]);
+        let most = max_scroll(ten.columns.len());
+        assert!((most - (CARD_H + GAP)).abs() < 1e-9);
+        let eleventh = center(card(10, most));
+        assert_eq!(hit(eleventh, &ten, most, &Pages::new()), Hit::Nothing);
     }
 
     #[test]

@@ -183,7 +183,7 @@ impl State {
         self.added.borrow_mut().push(name.to_owned());
         let board = self.board();
         if let Some(index) = board.columns.iter().position(|column| column.name == name) {
-            let most = layout::max_scroll(layout::cards(&board));
+            let most = layout::max_scroll(board.columns.len());
             let scroll = self.scroll.get().clamp(0.0, most);
             self.scroll.set(layout::reveal(index, scroll));
         }

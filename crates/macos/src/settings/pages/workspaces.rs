@@ -1,6 +1,6 @@
 //! The Workspaces page: a card per workspace with the icons of its apps, and under
 //! them the tray of running apps. An icon is dragged onto a card, or clicked and sent
-//! with a digit. The card after the last workspace asks for the name of a new one.
+//! with a digit. The button under the tray asks for the name of a new workspace.
 //!
 //! The page keeps nothing of its own: the board is made from the state each time it
 //! is drawn or a pointer event arrives, and the drag, the scroll offset, the page each
@@ -141,11 +141,11 @@ pub fn ringed(drag: &Drag) -> Option<&str> {
     }
 }
 
-/// The scroll indicator beside the grid with `cards` cards scrolled down by
+/// The scroll indicator beside the grid with `workspaces` cards scrolled down by
 /// `scroll`; `None` while every card fits.
 #[must_use]
-pub fn thumb(cards: usize, scroll: f64) -> Option<Box2> {
-    let most = layout::max_scroll(cards);
+pub fn thumb(workspaces: usize, scroll: f64) -> Option<Box2> {
+    let most = layout::max_scroll(workspaces);
     if most <= 0.0 {
         return None;
     }
@@ -162,7 +162,7 @@ pub fn thumb(cards: usize, scroll: f64) -> Option<Box2> {
 
 /// How far the grid is scrolled, never past the end of `board`.
 fn scroll_of(state: &State, board: &Board) -> f64 {
-    let most = layout::max_scroll(layout::cards(board));
+    let most = layout::max_scroll(board.columns.len());
     state.scroll.get().clamp(0.0, most)
 }
 
@@ -238,7 +238,7 @@ enum Reaction {
     Changed,
     /// The same, and the add button was pressed.
     Add,
-    /// The same, and the card that adds a workspace was pressed.
+    /// The same, and the button that adds a workspace was pressed.
     NewWorkspace,
 }
 
@@ -262,7 +262,7 @@ fn react(state: &State, event: Pointer) -> Reaction {
     let scroll = scroll_of(state, &board);
     match (event, mode_of(&snapshot)) {
         (Pointer::Scrolled(by), Mode::Live | Mode::Off | Mode::Frozen) => {
-            let most = layout::max_scroll(layout::cards(&board));
+            let most = layout::max_scroll(board.columns.len());
             let scroll = (scroll + by).clamp(0.0, most);
             state.scroll.set(scroll);
             // The cards moved under a pointer that did not.
@@ -294,8 +294,8 @@ fn hit_at(state: &State, board: &Board, at: (f64, f64)) -> Hit {
 }
 
 /// The mouse went down at `at`: on an icon it starts a press, anywhere else it ends
-/// the selection; on the add button it also asks for the panel, on the card that adds
-/// a workspace for the sheet, and on the "+N" chip of a crowded card it shows the
+/// the selection; on the add button it also asks for the panel, on the button that
+/// adds a workspace for the sheet, and on the "+N" chip of a crowded card it shows the
 /// card's next apps.
 fn down(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
     let (icon, reaction) = match hit_at(state, board, at) {
@@ -316,8 +316,8 @@ fn down(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
 }
 
 /// The mouse went down at `at` while the board does not react: the "+N" chip of a
-/// crowded card still shows the card's next apps, as the grid still scrolls. The card
-/// that adds a workspace does nothing, like the rest of the board.
+/// crowded card still shows the card's next apps, as the grid still scrolls. The
+/// button that adds a workspace does nothing, like the rest of the board.
 fn peek(state: &State, board: &Board, at: (f64, f64)) -> Reaction {
     match hit_at(state, board, at) {
         Hit::More { workspace } => {
@@ -595,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn nine_cards_have_no_scroll_indicator() {
+    fn nine_workspaces_have_no_scroll_indicator() {
         assert_eq!(thumb(9, 0.0), None);
     }
 
@@ -850,55 +850,50 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_scrolls_to_the_card_that_adds_a_workspace_and_no_further() {
-        // Nine workspaces and the card that adds one: a fourth row.
+    fn the_grid_scrolls_only_with_more_than_nine_workspaces() {
         let (nine, _) = state(snapshot(true, None));
         let _ = react(&nine, Pointer::Scrolled(40.0));
-        assert!((nine.scroll.get() - 40.0).abs() < 1e-9);
-        let _ = react(&nine, Pointer::Scrolled(4000.0));
-        assert!((nine.scroll.get() - layout::max_scroll(10)).abs() < 1e-9);
-        let _ = react(&nine, Pointer::Scrolled(-9000.0));
         assert!(nine.scroll.get().abs() < 1e-9);
-        // Twelve workspaces fill four rows; the card that adds one makes a fifth.
         let mut start = snapshot(true, None);
-        for name in ["a", "b", "c"] {
-            start.workspaces.push(name.to_owned());
-        }
-        let (twelve, _) = state(start);
-        let _ = react(&twelve, Pointer::Scrolled(4000.0));
-        assert!((twelve.scroll.get() - layout::max_scroll(13)).abs() < 1e-9);
+        start.workspaces.push("web".to_owned());
+        let (ten, _) = state(start);
+        let _ = react(&ten, Pointer::Scrolled(40.0));
+        assert!((ten.scroll.get() - 40.0).abs() < 1e-9);
+        let _ = react(&ten, Pointer::Scrolled(4000.0));
+        assert!((ten.scroll.get() - layout::max_scroll(10)).abs() < 1e-9);
+        let _ = react(&ten, Pointer::Scrolled(-9000.0));
+        assert!(ten.scroll.get().abs() < 1e-9);
     }
 
-    /// The middle of the card that adds a workspace, after scrolling to the end.
-    fn add_card(state: &State) -> (f64, f64) {
-        let _ = react(state, Pointer::Scrolled(9000.0));
-        center(layout::add_card(&state.board(), state.scroll.get()))
+    /// The middle of the button that adds a workspace.
+    fn new_button() -> (f64, f64) {
+        center(layout::new_button())
     }
 
     #[test]
-    fn the_card_that_adds_a_workspace_asks_for_the_sheet_and_ends_the_selection() {
+    fn the_button_that_adds_a_workspace_asks_for_the_sheet_and_ends_the_selection() {
         let (state, log) = state(snapshot(true, None));
         *state.drag.borrow_mut() = selected(seated());
-        let at = add_card(&state);
-        assert_eq!(react(&state, Pointer::Down(at)), Reaction::NewWorkspace);
+        let down = Pointer::Down(new_button());
+        assert_eq!(react(&state, down), Reaction::NewWorkspace);
         assert_eq!(*state.drag.borrow(), Drag::Idle);
         assert!(log.borrow().is_empty());
     }
 
     #[test]
-    fn the_card_that_adds_a_workspace_does_nothing_while_off_or_frozen() {
+    fn the_button_that_adds_a_workspace_does_nothing_while_off_or_frozen() {
         for start in [snapshot(false, None), snapshot(true, Some("bad"))] {
             let (state, _) = state(start);
-            let at = add_card(&state);
-            assert_eq!(react(&state, Pointer::Down(at)), Reaction::Ignored);
+            let down = Pointer::Down(new_button());
+            assert_eq!(react(&state, down), Reaction::Ignored);
         }
     }
 
     #[test]
-    fn a_drop_on_the_card_that_adds_a_workspace_is_a_drop_off_the_cards() {
+    fn a_drop_on_the_button_that_adds_a_workspace_is_a_drop_off_the_cards() {
         let (state, log) = state(snapshot(true, None));
         state.faces.add(face("a.waiting"));
-        let over = add_card(&state);
+        let over = new_button();
         let _ = react(&state, Pointer::Down(center(layout::tray_icon(0))));
         let _ = react(&state, Pointer::Dragged(over));
         assert_eq!(state.drag.borrow().target(), None);
@@ -999,7 +994,11 @@ mod tests {
         let (state, _) = state(snapshot(true, None));
         state.scroll.set(500.0);
         let board = state.board();
-        let most = layout::max_scroll(layout::cards(&board));
+        assert!(scroll_of(&state, &board).abs() < 1e-9);
+        state.add_workspace("music");
+        state.scroll.set(500.0);
+        let board = state.board();
+        let most = layout::max_scroll(10);
         assert!((scroll_of(&state, &board) - most).abs() < 1e-9);
         state.scroll.set(-500.0);
         assert!(scroll_of(&state, &board).abs() < 1e-9);
