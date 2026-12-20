@@ -57,9 +57,9 @@ pub struct State {
     pub scroll: Cell<f64>,
     /// Which page of its apps each crowded card of the Workspaces page shows.
     pub pages: RefCell<Pages>,
-    /// The workspaces added on the Workspaces page, in the order they were added.
-    /// Nothing of them is written: one that gets an app is kept by that assignment,
-    /// the others go with the window.
+    /// The workspaces added on the Workspaces page that no assignment names yet, in
+    /// the order they were added. Nothing of them is written: one that gets an app is
+    /// kept by that assignment and leaves this list, the others go with the window.
     added: RefCell<Vec<String>>,
     /// The names and icons of the apps on the Workspaces page.
     pub faces: Faces,
@@ -169,7 +169,8 @@ impl State {
     }
 
     /// Adds a card for the workspace `name`, scrolls the grid so that it shows, and
-    /// redraws. The card stays until the window closes, whatever is read again.
+    /// redraws. Until an app is assigned to it, the card stays while the window is
+    /// open, whatever is read again.
     /// Does nothing when the board has a card of that name.
     pub fn add_workspace(&self, name: &str) {
         if self
@@ -209,7 +210,8 @@ impl State {
     }
 
     /// Lets go of a pressed, dragged or selected app that is no longer where it was
-    /// picked up, and forgets the page of a card that is no longer crowded. Call it
+    /// picked up, forgets the page of a card that is no longer crowded, and forgets
+    /// the added workspaces that an assignment names. Call it
     /// after the running apps changed; the state does it itself after the snapshot
     /// changed.
     pub fn steady(&self) {
@@ -217,6 +219,13 @@ impl State {
         let drag = self.drag.replace(Drag::Idle);
         *self.drag.borrow_mut() = drag.kept_on(&board);
         layout::forget_uncrowded(&mut self.pages.borrow_mut(), &board);
+        // An assignment keeps an added workspace from now on, and no longer once the
+        // assignment is gone.
+        let snapshot = self.snapshot.borrow();
+        let assigned = &snapshot.values.assignments;
+        self.added
+            .borrow_mut()
+            .retain(|name| !assigned.values().any(|workspace| workspace == name));
     }
 
     /// Shows the next apps of the crowded card of `workspace`, after a click on its
@@ -712,6 +721,14 @@ mod tests {
         assert_eq!(names(&state)[9..], ["music".to_owned()]);
     }
 
+    /// `snapshot(8)` with `a.one` on the workspace `chat`.
+    fn chatting() -> Snapshot {
+        let mut seated = snapshot(8);
+        let assignments = &mut seated.values.assignments;
+        assignments.insert("a.one".to_owned(), "chat".to_owned());
+        seated
+    }
+
     #[test]
     fn the_workspace_to_keep_is_the_last_added_one_that_nothing_keeps() {
         let state = state(snapshot(8), Err(String::new()));
@@ -720,21 +737,60 @@ mod tests {
         state.add_workspace("chat");
         assert_eq!(state.unkept(), Some("chat".to_owned()));
         // An app on `chat` keeps it.
-        let mut seated = snapshot(8);
-        let assignments = &mut seated.values.assignments;
-        assignments.insert("a.one".to_owned(), "chat".to_owned());
-        state.load(content(seated.clone()));
+        state.load(content(chatting()));
         assert_eq!(state.unkept(), Some("music".to_owned()));
         // A key binding that names `music` keeps it.
-        seated.workspaces.push("music".to_owned());
-        state.load(content(seated));
-        assert_eq!(state.unkept(), None);
-        assert_eq!(names(&state)[9..], ["chat".to_owned(), "music".to_owned()]);
-        // Without the app, `chat` is to be kept again.
-        let mut bound = snapshot(8);
+        let mut bound = chatting();
         bound.workspaces.push("music".to_owned());
         state.load(content(bound));
-        assert_eq!(state.unkept(), Some("chat".to_owned()));
+        assert_eq!(state.unkept(), None);
+        assert_eq!(names(&state)[9..], ["chat".to_owned(), "music".to_owned()]);
+    }
+
+    #[test]
+    fn an_added_workspace_that_got_an_app_goes_with_its_last_app() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.add_workspace("music");
+        state.add_workspace("chat");
+        state.load(content(chatting()));
+        assert_eq!(names(&state)[9..], ["chat".to_owned(), "music".to_owned()]);
+        // Without the app `chat` is a workspace nothing names; `music` never had one.
+        state.load(content(snapshot(8)));
+        assert_eq!(names(&state)[9..], ["music".to_owned()]);
+        assert_eq!(state.unkept(), Some("music".to_owned()));
+    }
+
+    #[test]
+    fn a_workspace_that_lost_its_app_stays_while_a_binding_or_a_rule_names_it() {
+        let state = state(snapshot(8), Err(String::new()));
+        state.add_workspace("chat");
+        state.add_workspace("mail");
+        let mut seated = chatting();
+        let assignments = &mut seated.values.assignments;
+        assignments.insert("a.two".to_owned(), "mail".to_owned());
+        state.load(content(seated));
+        let mut named = snapshot(8);
+        named.workspaces.push("chat".to_owned());
+        let rules = &mut named.locks.apps;
+        rules.insert("a.three".to_owned(), "mail".to_owned());
+        state.load(content(named));
+        assert_eq!(names(&state)[9..], ["chat".to_owned(), "mail".to_owned()]);
+        assert_eq!(state.unkept(), None);
+    }
+
+    #[test]
+    fn a_change_that_assigns_an_app_keeps_the_added_workspace() {
+        let mut actions = actions(Err(String::new()));
+        actions.change = Box::new(|_| Ok(chatting()));
+        let state = State::new(content(snapshot(8)), actions, Faces::fixed(Vec::new()));
+        state.add_workspace("chat");
+        state.apply(Change::Assign {
+            app: "a.one".to_owned(),
+            workspace: "chat".to_owned(),
+        });
+        assert_eq!(names(&state)[9..], ["chat".to_owned()]);
+        assert_eq!(state.unkept(), None);
+        assert!(state.added.borrow().is_empty());
     }
 
     #[test]
