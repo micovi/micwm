@@ -210,8 +210,15 @@ fn tail_width(shape: &Shape) -> f64 {
     NAME_GAP + float(icons) * size + float(icons - 1) * ICON_GAP + chip
 }
 
-fn shape_width(shape: &Shape) -> f64 {
+/// The width of what a pill holds with [`PILL_PAD`] on each side.
+fn content_width(shape: &Shape) -> f64 {
     2.0 * PILL_PAD + text_width(&shape.name) + tail_width(shape)
+}
+
+/// The width of a pill: what it holds, and no less than its height, so that a short
+/// name alone is on a circle and not on a standing oval.
+fn shape_width(shape: &Shape) -> f64 {
+    content_width(shape).max(PILL_H)
 }
 
 /// What a pill is as wide as when it is drawn with `fit`.
@@ -271,7 +278,9 @@ fn place_pill(index: usize, shape: Shape, x: f64) -> PlacedPill {
         w: shape_width(&shape),
         h: PILL_H,
     };
-    let name_at = (x + PILL_PAD, middle);
+    // What a pill at its least width holds is in its middle.
+    let spare = (rect.w - content_width(&shape)) / 2.0;
+    let name_at = (x + spare + PILL_PAD, middle);
     let after_name = name_at.0 + text_width(&shape.name) + NAME_GAP;
     let (count, size) = shape.icons;
     let mut icons = Vec::new();
@@ -628,6 +637,25 @@ mod tests {
     }
 
     #[test]
+    fn a_short_name_alone_is_in_the_middle_of_a_circle() {
+        let strip = Strip {
+            pills: vec![pill("1", false, 1), pill("3", true, 0)],
+            ..Strip::default()
+        };
+        let placed = place(&strip, 1400.0);
+        let (first, empty) = (&placed.pills[0], &placed.pills[1]);
+        assert!(close(empty.rect.w, PILL_H));
+        assert!(close(
+            empty.name_at.0,
+            empty.rect.x + (PILL_H - NAME_CHAR) / 2.0
+        ));
+        assert!(close(placed.width, empty.rect.x + PILL_H + PAD));
+        // A pill wider than that starts its name at the padding.
+        assert!(close(first.name_at.0, first.rect.x + PILL_PAD));
+        assert!(close(pill_width(&strip.pills[1], Fit::Compact), PILL_H));
+    }
+
+    #[test]
     fn an_empty_compact_pill_has_no_count() {
         let pill = pill("web", false, 0);
         assert!(close(
@@ -713,6 +741,8 @@ mod tests {
                 if let Some((chip, _)) = pill.more {
                     prop_assert!(chip.x >= pill.rect.x && chip.x + chip.w <= right);
                 }
+                prop_assert!(pill.rect.w >= PILL_H);
+                prop_assert!(pill.name_at.0 >= pill.rect.x + PILL_PAD);
                 prop_assert!(pill.icons.len() <= MAX_ICONS);
                 prop_assert!(pill.name.chars().count() <= NAME_MAX + 1);
             }
