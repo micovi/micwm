@@ -265,6 +265,7 @@ fn general_variants(content: Content) -> [(&'static str, Content); 4] {
     locked.snapshot.locks.default_layout = true;
     locked.snapshot.locks.update_check = true;
     locked.snapshot.locks.border = true;
+    locked.snapshot.locks.hud = true;
     let mut custom = content.clone();
     custom.snapshot.values.gaps = BEYOND;
     custom.snapshot.values.border = Some(BorderStyle {
@@ -272,6 +273,7 @@ fn general_variants(content: Content) -> [(&'static str, Content); 4] {
         radius: 40,
         color: CUSTOM,
     });
+    custom.snapshot.values.hud = false;
     custom.telemetry_allowed = false;
     let mut plain = content;
     plain.snapshot.values.border = None;

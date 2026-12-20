@@ -58,6 +58,8 @@ pub struct Values {
     pub update_check: UpdateCheck,
     /// The ring around the focused window.
     pub border: Option<BorderStyle>,
+    /// Whether the workspaces show while the workspace modifier is held.
+    pub hud: bool,
     /// Whether the assignments apply.
     pub assignments_enabled: bool,
     /// The workspace of each assigned app, by lower-cased bundle ID.
@@ -79,6 +81,8 @@ pub struct Locks {
     pub update_check: bool,
     /// `border` is set by `m.set`.
     pub border: bool,
+    /// `hud` is set by `m.set`.
+    pub hud: bool,
     /// The workspace an `m.rule` sends each app to, by lower-cased bundle ID.
     pub apps: BTreeMap<String, String>,
 }
@@ -106,6 +110,8 @@ pub enum Change {
     UpdateCheck(UpdateCheck),
     /// The focus border, or none.
     Border(Option<BorderStyle>),
+    /// Whether the workspaces show while the workspace modifier is held.
+    Hud(bool),
     /// Whether app assignments apply.
     AssignmentsEnabled(bool),
     /// Send an app to a workspace, now and from now on.
@@ -218,6 +224,7 @@ mod tests {
                     default_layout: LayoutKind::Bsp,
                     update_check: UpdateCheck::Daily,
                     border: None,
+                    hud: true,
                     assignments_enabled: false,
                     assignments: BTreeMap::new(),
                 },

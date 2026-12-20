@@ -299,6 +299,7 @@ mod tests {
                 default_layout: LayoutKind::Bsp,
                 update_check: UpdateCheck::Daily,
                 border: None,
+                hud: true,
                 assignments_enabled: false,
                 assignments: BTreeMap::new(),
             },
@@ -324,6 +325,7 @@ mod tests {
                 | Change::DefaultLayout(_)
                 | Change::UpdateCheck(_)
                 | Change::Border(_)
+                | Change::Hud(_)
                 | Change::AssignmentsEnabled(_)
                 | Change::Assign { .. }
                 | Change::Unassign { .. } => Err("disk full\nmore".to_owned()),

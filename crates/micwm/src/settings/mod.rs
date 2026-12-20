@@ -66,6 +66,7 @@ fn snapshot_of(files: &Files, read: Result<SettingsFile, String>) -> Snapshot {
             default_layout: settings.default_layout,
             update_check: settings.update_check,
             border: settings.border,
+            hud: settings.hud,
             assignments_enabled: file.app_workspaces.enabled,
             assignments: file.app_workspaces.apps,
         },
@@ -74,6 +75,7 @@ fn snapshot_of(files: &Files, read: Result<SettingsFile, String>) -> Snapshot {
             default_layout: loaded.locked.settings.contains(&SettingKey::DefaultLayout),
             update_check: loaded.locked.settings.contains(&SettingKey::UpdateCheck),
             border: loaded.locked.settings.contains(&SettingKey::Border),
+            hud: loaded.locked.settings.contains(&SettingKey::Hud),
             apps: locked_apps(&loaded),
         },
         file_error,
@@ -152,6 +154,7 @@ fn apply(file: &mut SettingsFile, change: Change) -> Result<Option<Command>, Str
         Change::DefaultLayout(layout) => file.default_layout = Some(layout),
         Change::UpdateCheck(check) => file.update_check = Some(check),
         Change::Border(border) => file.border = border,
+        Change::Hud(hud) => file.hud = Some(hud),
         Change::AssignmentsEnabled(enabled) => file.app_workspaces.enabled = enabled,
         Change::Assign { app, workspace } => {
             file.app_workspaces

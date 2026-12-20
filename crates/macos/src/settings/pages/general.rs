@@ -1,5 +1,5 @@
-//! The General page: gaps, the default layout, the focus border, starting at login and
-//! telemetry.
+//! The General page: gaps, the default layout, the focus border, the workspace strip,
+//! starting at login and telemetry.
 //!
 //! Two cards of rows, a setting each: the settings of `settings.json` in the first,
 //! what the app itself keeps in the second. A setting `init.lua` assigned is dimmed
@@ -24,8 +24,9 @@ use crate::settings::controls::{self, SliderHandlers, Swatches, Switch};
 use crate::settings::state::State;
 use crate::settings::{Change, Locks, Page, Telemetry};
 
-/// The height of a row.
-const ROW: f64 = 31.0;
+/// The height of a row: ten of them, the line about locked rows and the error banner
+/// fit the window.
+const ROW: f64 = 28.0;
 /// The widest gaps the slider reaches; the file may hold more.
 const GAPS: RangeInclusive<u32> = 0..=48;
 /// The layouts, in the order of their segments.
@@ -36,6 +37,8 @@ const LAYOUTS_WIDTH: f64 = 104.0;
 const VALUE_GAP: f64 = 10.0;
 /// The widest value a slider shows, for the note left of it: "48 pt".
 const VALUE_WIDTH: f64 = 36.0;
+/// What the workspace strip's row says after its name.
+const HUD_HINT: &str = "Shows workspaces while the modifier is held";
 /// The note on a telemetry choice the environment refuses.
 const REFUSED: &str = "turned off by the environment";
 
@@ -66,6 +69,8 @@ pub enum Row {
     BorderRadius,
     /// The border's colour: swatches.
     BorderColor,
+    /// Whether the workspaces show while the workspace modifier is held: a switch.
+    Hud,
     /// Whether micwm starts at login: a switch.
     Login,
     /// Whether anonymous usage is shared: a switch.
@@ -78,13 +83,14 @@ pub enum Row {
 const APP_ROWS: [Row; 3] = [Row::Login, Row::Usage, Row::Crashes];
 
 /// The rows of the first card, top to bottom: the border's width, radius and colour
-/// exist only while the border is on.
+/// exist only while the border is on, and the workspace strip comes after them.
 #[must_use]
 pub fn rows(border_on: bool) -> Vec<Row> {
     let mut rows = vec![Row::Gaps, Row::DefaultLayout, Row::Border];
     if border_on {
         rows.extend([Row::BorderWidth, Row::BorderRadius, Row::BorderColor]);
     }
+    rows.push(Row::Hud);
     rows
 }
 
@@ -161,6 +167,7 @@ const fn locked(row: Row, locks: &Locks) -> bool {
         Row::Gaps => locks.gaps,
         Row::DefaultLayout => locks.default_layout,
         Row::Border | Row::BorderWidth | Row::BorderRadius | Row::BorderColor => locks.border,
+        Row::Hud => locks.hud,
         Row::Login | Row::Usage | Row::Crashes => false,
     }
 }
@@ -174,6 +181,7 @@ const fn range(row: Row) -> Option<RangeInclusive<u32>> {
         Row::DefaultLayout
         | Row::Border
         | Row::BorderColor
+        | Row::Hud
         | Row::Login
         | Row::Usage
         | Row::Crashes => None,
@@ -185,7 +193,7 @@ fn control_size(row: Row, colors: usize) -> (f64, f64) {
     match row {
         Row::Gaps | Row::BorderWidth | Row::BorderRadius => controls::SLIDER,
         Row::DefaultLayout => (LAYOUTS_WIDTH, controls::SEGMENTS_HEIGHT),
-        Row::Border | Row::Login | Row::Usage | Row::Crashes => controls::TOGGLE,
+        Row::Border | Row::Hud | Row::Login | Row::Usage | Row::Crashes => controls::TOGGLE,
         Row::BorderColor => (controls::swatches_width(colors), controls::SWATCHES_HEIGHT),
     }
 }
@@ -202,6 +210,7 @@ fn control_frame(slot: &Slot, colors: usize) -> Box2 {
         | Row::Border
         | Row::BorderWidth
         | Row::BorderRadius
+        | Row::Hud
         | Row::Login
         | Row::Usage
         | Row::Crashes => frame,
@@ -234,6 +243,7 @@ impl View {
             Row::DefaultLayout
             | Row::Border
             | Row::BorderColor
+            | Row::Hud
             | Row::Login
             | Row::Usage
             | Row::Crashes => 0,
@@ -244,6 +254,7 @@ impl View {
     fn on(&self, row: Row) -> bool {
         match row {
             Row::Border => self.state.snapshot().values.border.is_some(),
+            Row::Hud => self.state.snapshot().values.hud,
             Row::Login => self.state.login.get(),
             Row::Usage => self.state.telemetry.get().usage,
             Row::Crashes => self.state.telemetry.get().crashes,
@@ -268,6 +279,7 @@ impl View {
             | Row::BorderWidth
             | Row::BorderRadius
             | Row::BorderColor
+            | Row::Hud
             | Row::Login
             | Row::Usage
             | Row::Crashes => None,
@@ -305,6 +317,7 @@ impl View {
             Row::DefaultLayout
             | Row::Border
             | Row::BorderColor
+            | Row::Hud
             | Row::Login
             | Row::Usage
             | Row::Crashes => return,
@@ -322,6 +335,10 @@ impl View {
                     None => Some(BorderStyle::default()),
                 };
                 self.state.apply(Change::Border(border));
+            }
+            Row::Hud => {
+                let hud = self.state.snapshot().values.hud;
+                self.state.apply(Change::Hud(!hud));
             }
             Row::Login => self.set_login(!self.state.login.get()),
             Row::Usage => self.set_telemetry(Telemetry {
@@ -373,6 +390,7 @@ impl View {
             Row::BorderWidth => ("Border width", None),
             Row::BorderRadius => ("Border radius", None),
             Row::BorderColor => ("Border colour", None),
+            Row::Hud => ("Workspace strip", Some(HUD_HINT)),
             Row::Login => ("Start at login", None),
             Row::Usage => (USAGE.0, Some(USAGE.1)),
             Row::Crashes => (CRASHES.0, Some(CRASHES.1)),
@@ -457,7 +475,9 @@ fn control(mtm: MainThreadMarker, view: &Rc<View>, row: Row, frame: Box2) -> Ret
     match row {
         Row::Gaps | Row::BorderWidth | Row::BorderRadius => slider(mtm, view, row, frame),
         Row::DefaultLayout => layouts(mtm, view, frame),
-        Row::Border | Row::Login | Row::Usage | Row::Crashes => switch(mtm, view, row, frame),
+        Row::Border | Row::Hud | Row::Login | Row::Usage | Row::Crashes => {
+            switch(mtm, view, row, frame)
+        }
         Row::BorderColor => colors(mtm, view, frame),
     }
 }
@@ -530,7 +550,7 @@ mod tests {
     fn the_border_rows_exist_only_while_the_border_is_on() {
         assert_eq!(
             rows(false),
-            vec![Row::Gaps, Row::DefaultLayout, Row::Border]
+            vec![Row::Gaps, Row::DefaultLayout, Row::Border, Row::Hud]
         );
         assert_eq!(
             rows(true),
@@ -541,8 +561,69 @@ mod tests {
                 Row::BorderWidth,
                 Row::BorderRadius,
                 Row::BorderColor,
+                Row::Hud,
             ]
         );
+    }
+
+    #[test]
+    fn the_fullest_page_ends_above_the_banner() {
+        let layout = layout(&rows(true), true);
+        let [first, second] = layout.cards;
+        assert!(first.y + first.h < second.y);
+        let bottom = second.y + second.h;
+        let banner = crate::settings::pages::banner_frame().y;
+        assert!(bottom + style::CARD_GAP <= banner, "{bottom} {banner}");
+    }
+
+    #[test]
+    fn the_strip_row_says_what_it_does_and_ends_before_its_switch() {
+        let layout = layout(&rows(true), false);
+        let mut seen = false;
+        for slot in &layout.slots {
+            if slot.row != Row::Hud {
+                continue;
+            }
+            seen = true;
+            let text = row::Text {
+                label: "Workspace strip",
+                hint: Some(HUD_HINT),
+                note: None,
+                dimmed: false,
+            };
+            let end = row::text_end(slot.frame, &text);
+            let switch = control_frame(slot, PRESETS.len()).x;
+            assert!(end + row::NOTE_GAP <= switch, "{end} {switch}");
+        }
+        assert!(seen);
+    }
+
+    #[test]
+    fn every_control_fits_its_row() {
+        let mut all = rows(true);
+        all.extend(APP_ROWS);
+        for row in all {
+            let (_, height) = control_size(row, PRESETS.len() + 1);
+            assert!(height <= ROW, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn the_strip_row_is_locked_by_its_own_lock_only() {
+        let locks = Locks {
+            hud: true,
+            ..Locks::default()
+        };
+        for row in rows(true) {
+            assert_eq!(locked(row, &locks), row == Row::Hud, "{row:?}");
+        }
+        let locks = Locks {
+            gaps: true,
+            default_layout: true,
+            border: true,
+            ..Locks::default()
+        };
+        assert!(!locked(Row::Hud, &locks));
     }
 
     #[test]
@@ -574,7 +655,7 @@ mod tests {
             ..Locks::default()
         };
         for row in rows(true) {
-            let expected = row != Row::Gaps && row != Row::DefaultLayout;
+            let expected = row != Row::Gaps && row != Row::DefaultLayout && row != Row::Hud;
             assert_eq!(locked(row, &locks), expected, "{row:?}");
         }
         for row in APP_ROWS {

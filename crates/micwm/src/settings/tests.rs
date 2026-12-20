@@ -72,6 +72,7 @@ fn a_snapshot_has_the_values_in_effect_and_what_init_lua_locks() {
             default_layout: LayoutKind::Niri,
             update_check: defaults.update_check,
             border: defaults.border,
+            hud: defaults.hud,
             assignments_enabled: true,
             assignments: BTreeMap::from([("a.one".to_owned(), "2".to_owned())]),
         },
@@ -204,6 +205,37 @@ fn every_setting_is_written_under_its_own_key() {
     assert_eq!(file.update_check, Some(UpdateCheck::Manual));
     assert_eq!(file.gaps, None);
     assert_eq!(sent(&inputs), ["request Reload"; 3]);
+}
+
+#[test]
+fn turning_the_strip_off_is_written_and_the_daemon_is_told_to_reload() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    let (sender, inputs) = crate::queue::queue();
+    assert!(snapshot(&files).values.hud);
+    let snapshot = change(&files, &sender, Change::Hud(false)).unwrap();
+    assert!(!snapshot.values.hud);
+    assert!(!snapshot.locks.hud);
+    let file = SettingsFile::load(&files.settings).unwrap();
+    assert_eq!(file.hud, Some(false));
+    let text = fs::read_to_string(&files.settings).unwrap();
+    assert!(text.contains("\"hud\": false"), "{text}");
+    assert_eq!(sent(&inputs), ["request Reload"]);
+}
+
+#[test]
+fn a_strip_setting_of_init_lua_is_locked_and_wins_over_the_file() {
+    let dir = TempDir::new();
+    let files = files(&dir);
+    fs::write(&files.settings, r#"{ "version": 1, "hud": true }"#).unwrap();
+    fs::write(
+        &files.init_lua,
+        "local m = require('micwm')\nm.set { hud = false }\n",
+    )
+    .unwrap();
+    let snapshot = snapshot(&files);
+    assert!(snapshot.locks.hud);
+    assert!(!snapshot.values.hud);
 }
 
 #[test]

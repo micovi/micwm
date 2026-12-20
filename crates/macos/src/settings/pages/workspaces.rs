@@ -376,6 +376,7 @@ mod tests {
                 default_layout: LayoutKind::Bsp,
                 update_check: UpdateCheck::Daily,
                 border: None,
+                hud: true,
                 assignments_enabled: enabled,
                 assignments,
             },

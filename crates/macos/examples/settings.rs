@@ -90,6 +90,7 @@ fn sample() -> Content {
                     radius: 12,
                     color: LEAF,
                 }),
+                hud: true,
                 assignments_enabled: true,
                 assignments,
             },
@@ -146,6 +147,7 @@ fn change(values: &mut Values, change: Change) {
         Change::DefaultLayout(layout) => values.default_layout = layout,
         Change::UpdateCheck(check) => values.update_check = check,
         Change::Border(border) => values.border = border,
+        Change::Hud(hud) => values.hud = hud,
         Change::AssignmentsEnabled(enabled) => values.assignments_enabled = enabled,
         Change::Assign { app, workspace } => {
             values.assignments.insert(app, workspace);

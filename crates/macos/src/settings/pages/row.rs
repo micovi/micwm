@@ -20,7 +20,7 @@ const WHY_GAP: f64 = 7.0;
 /// Between a row's label and the hint after it.
 const HINT_GAP: f64 = 10.0;
 /// Between a row's control and what is written left of it.
-const NOTE_GAP: f64 = 12.0;
+pub const NOTE_GAP: f64 = 12.0;
 
 /// What a row says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,18 @@ pub fn draw(p: &Painter, row: Box2, text: &Text, right: f64) {
     if let Some(note) = text.note {
         let ink = (style::BODY, Role::Tertiary);
         text_ending(p, note, right - NOTE_GAP, top, ink);
+    }
+}
+
+/// Where the name and the hint of `text` end in `row`, drawn by [`draw`]: for the
+/// tests that a row's words end before its control.
+#[cfg(test)]
+#[must_use]
+pub fn text_end(row: Box2, text: &Text) -> f64 {
+    let label = row.x + style::CARD_PAD + text_size(text.label, style::BODY).0;
+    match text.hint {
+        Some(hint) => label + HINT_GAP + text_size(hint, style::CAPTION).0,
+        None => label,
     }
 }
 
