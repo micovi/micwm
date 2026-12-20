@@ -34,8 +34,10 @@ Inside, one pill per workspace, in workspace order:
 - An app whose icon cannot be found is drawn as a letter tile, as in the settings
   window.
 
-Which workspaces: every workspace that has at least one tiled, floating or minimized
-window, plus the visible workspace even when it is empty. Ignored windows do not count.
+Which workspaces: the ones the menu bar item lists, in the same order. That is every
+workspace with a tiled or floating window, plus the visible workspace even when it is
+empty; numbered workspaces first, then named ones. Minimized, fullscreen and ignored
+windows do not count.
 
 When there is too much to fit:
 
@@ -43,6 +45,10 @@ When there is too much to fit:
 2. If the strip is still wider than the screen minus 48 pt, icons shrink to 22 pt.
 3. If it is still too wide, pills other than the visible one show only the name and the
    number of apps.
+4. If it is still too wide, pills are left out from the end, never the visible one, and
+   a last `+N` chip says how many.
+
+Names longer than 8 characters are cut with an ellipsis.
 
 ## When it shows
 
@@ -107,21 +113,23 @@ machine to idle.
 
 - `trigger`: `fn trigger(config: &Config) -> Option<Modifiers>`, the shared modifiers
   described above.
-- `machine`: the state machine.
+- `machine`: the state machine. `feed` returns a generation when a timer has to start.
 
-  | State | Input | Next | Output |
+  | State | Input | Next | Returns |
   | --- | --- | --- | --- |
-  | `Idle` | `Modifiers` equal to the trigger | `Armed(generation)` | `Arm(generation)` |
-  | `Armed(g)` | `Expired(g)` | `Shown` | `Show` |
+  | `Idle` | `Modifiers` equal to the trigger | `Armed(g)` | `g` |
+  | `Armed(g)` | `Expired(g)` | `Shown` | nothing |
   | `Armed(g)` | `Expired` of another generation | `Armed(g)` | nothing |
-  | `Armed`, `Shown` | `Key` or `Pointer` | `Suppressed` | `Hide` |
-  | `Armed`, `Shown`, `Suppressed` | `Modifiers` without the full trigger | `Idle` | `Hide` |
-  | `Shown` | `WorldChanged` | `Shown` | `Refresh` |
-  | `Shown`, `Armed` | `Modifiers` with the trigger and more | unchanged | nothing |
+  | `Armed`, `Shown` | `Key` or `Pointer` | `Suppressed` | nothing |
+  | any | `Modifiers` without the full trigger | `Idle` | nothing |
+  | `Armed`, `Shown`, `Suppressed` | `Modifiers` with the trigger and more | unchanged | nothing |
 
-  Everything else leaves the state as it is and outputs nothing. `Hide` from a state
-  that shows nothing is harmless. Turning the setting off, or a reload that changes
-  the trigger, resets the machine to `Idle` with `Hide`.
+  Everything else leaves the state as it is. Turning the setting off, or a reload that
+  changes the trigger, resets the machine to `Idle`.
+- `gate`: the monitor reports every key and every mouse move in every app. The gate
+  passes each `Modifiers` report on, and only the first `Key` or `Pointer` after one,
+  and only while a modifier is held. The machine cannot tell the difference, and the
+  daemon's queue stays quiet while typing.
 - `view`: `fn strip(world: &World) -> Strip`, where `Strip` holds one `Pill` per
   workspace: name, whether it is the visible one, and its apps (bundle ID, window
   count, whether it has the focus).
@@ -140,14 +148,17 @@ machine to idle.
 ### Wiring
 
 - `Desktop::show_hud(&mut self, strip: Option<&Strip>)`, empty by default; `Some`
-  shows or redraws, `None` hides. `FakePlatform` records the calls.
-- `DaemonInput::Watched(Watched)` from the monitor and
-  `DaemonInput::HudExpired(u64)` from the timer thread, which sleeps 200 ms and sends
-  its generation, as `ShortcutsExpired` does.
-- The daemon feeds the machine. On `Arm` it starts the timer; on `Show` and `Refresh`
-  it builds the `Strip` and calls `show_hud(Some)`; on `Hide` it calls `show_hud(None)`.
-  After any input that changed the world it feeds `WorldChanged`.
-- On start and on every reload it recomputes the trigger and reads the `hud` setting.
+  shows or redraws, `None` hides. `Desktop::hud_timer(&mut self, generation: u64)`
+  starts a thread that sleeps 200 ms and sends `DaemonInput::HudExpired(generation)`,
+  as the shortcuts overlay does. `FakePlatform` records both.
+- `DaemonInput::Watched(Watched)` from the monitor, through the gate.
+- The daemon feeds the machine and starts the timer when `feed` returns a generation.
+- After every input, as for the menu bar item and the focus border, the daemon works
+  out what should be on screen: the `Strip` when the machine is in `Shown` and the
+  shortcuts overlay is closed, nothing otherwise. When that differs from what is on
+  screen it calls `show_hud`. This also redraws the strip after any change.
+- After every input it also compares the trigger and the `hud` setting with what the
+  machine has, so a reload takes effect at once.
 
 ## Failures
 
@@ -160,7 +171,8 @@ machine to idle.
 
 Whether a global monitor receives `flagsChanged` and `keyDown` with the Accessibility
 permission micwm already has, without asking for Input Monitoring. The plan starts with
-a probe in `examples/probe.rs`, run once by hand. If a new permission would be needed,
+an example, `examples/watch.rs`, run once by hand; it also checks that a key
+registered as a hotkey does not reach the monitor. If a new permission would be needed,
 the modifier state is polled with `CGEventSourceFlagsState` while the monitor keeps
 watching the mouse, and the rule about other keys is dropped from this version.
 
@@ -170,8 +182,9 @@ watching the mouse, and the rule about other keys is dropped from this version.
   bindings.
 - `machine`: every row of the table, a stale `Expired`, and a property test: whatever
   the inputs, after `Modifiers` without the trigger the state is `Idle`.
+- `gate`: one `Key` per `Modifiers` report, nothing without a modifier.
 - `view`: empty workspaces left out, the visible empty one kept, an app with several
-  windows counted once, the focused app marked, ignored windows left out.
+  windows counted once, the focused app marked.
 - `layout`: each fitting step, `+N`, nothing outside the strip, and a property test
   that the strip never exceeds the width it was given.
 - Daemon, with `FakePlatform`: shown after the timer, not shown when a key arrives
