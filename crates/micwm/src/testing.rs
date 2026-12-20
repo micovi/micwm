@@ -8,16 +8,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use micwm_core::{
-    Command, Config, KeyChord, Modifiers, Pid, Platform, PlatformError, Rect, WindowId, WindowInfo,
-    WindowKind,
+    Command, Config, KeyChord, Modifiers, MonitorInfo, Pid, Platform, PlatformError, Rect,
+    WindowId, WindowInfo, WindowKind,
 };
 
 use micwm_macos::hud::Strip;
-use micwm_macos::shortcuts::Cheatsheet;
 
 use crate::seams::{
     Border, ConfigSource, Desktop, DesktopStatus, HotkeySink, Indicator, PlatformFailure,
-    SweepReason, Swept,
+    Shortcuts, SweepReason, Swept,
 };
 
 /// A directory under the system temp dir, deleted on drop. The path is short so a Unix
@@ -95,20 +94,22 @@ pub struct FakeState {
     pub settings: usize,
     /// Every strip given to `show_hud`, oldest first.
     pub huds: Vec<Option<Strip>>,
+    /// The area of every strip given to `show_hud`, oldest first.
+    pub hud_areas: Vec<Rect>,
     /// Every generation given to `hud_timer`, oldest first.
     pub hud_timers: Vec<u64>,
     /// Every value given to `watch_keyboard`, oldest first.
     pub keyboard_watches: Vec<bool>,
     /// What `Desktop::modifiers_held` answers.
     pub modifiers_held: Option<Modifiers>,
+    /// The area of every overlay given to `show_shortcuts`, oldest first.
+    pub shortcut_areas: Vec<Rect>,
     /// What `sweep` returns.
     pub windows: Vec<WindowInfo>,
     /// When set, `sweep` fails with it.
     pub sweep_error: Option<PlatformError>,
-    /// When set, `screen` fails with it.
-    pub screen_error: Option<PlatformError>,
-    /// What `screen` returns.
-    pub screen: Rect,
+    /// What `monitors` returns.
+    pub monitors: Result<Vec<MonitorInfo>, PlatformError>,
     /// Windows whose app does not answer: every call on them times out.
     pub hung: BTreeSet<u32>,
     /// Windows the platform does not know.
@@ -147,13 +148,14 @@ impl FakePlatform {
             shortcuts: Vec::new(),
             settings: 0,
             huds: Vec::new(),
+            hud_areas: Vec::new(),
             hud_timers: Vec::new(),
             keyboard_watches: Vec::new(),
             modifiers_held: None,
+            shortcut_areas: Vec::new(),
             windows: Vec::new(),
             sweep_error: None,
-            screen_error: None,
-            screen: SCREEN,
+            monitors: Ok(vec![MonitorInfo::primary(SCREEN)]),
             hung: BTreeSet::new(),
             missing: BTreeSet::new(),
             status: DesktopStatus::default(),
@@ -170,6 +172,16 @@ impl FakePlatform {
 
     pub fn state(&self) -> MutexGuard<'_, FakeState> {
         self.0.lock().unwrap()
+    }
+
+    /// What `monitors` returns from now on.
+    pub fn set_monitors(&self, monitors: Vec<MonitorInfo>) {
+        self.state().monitors = Ok(monitors);
+    }
+
+    /// Makes `monitors` fail from now on.
+    pub fn fail_monitors(&self) {
+        self.state().monitors = Err(PlatformError::Failed("no display".to_owned()));
     }
 
     /// The calls so far, emptying the record.
@@ -252,12 +264,8 @@ impl Platform for FakePlatform {
         }
     }
 
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        let state = self.state();
-        match &state.screen_error {
-            Some(error) => Err(error.clone()),
-            None => Ok(state.screen),
-        }
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        self.state().monitors.clone()
     }
 }
 
@@ -294,20 +302,28 @@ impl Desktop for FakePlatform {
         self.state().borders.push(border.copied());
     }
 
-    fn show_shortcuts(&mut self, sheet: Option<&Cheatsheet>, generation: u64) {
-        let shown = sheet.map(|sheet| {
-            let titles = sheet.sections.iter().map(|s| s.title.clone()).collect();
+    fn show_shortcuts(&mut self, shortcuts: Option<Shortcuts<'_>>, generation: u64) {
+        let mut state = self.state();
+        let shown = shortcuts.map(|shortcuts| {
+            state.shortcut_areas.push(shortcuts.area);
+            let sections = &shortcuts.sheet.sections;
+            let titles = sections.iter().map(|s| s.title.clone()).collect();
             (titles, generation)
         });
-        self.state().shortcuts.push(shown);
+        state.shortcuts.push(shown);
     }
 
     fn show_settings(&mut self) {
         self.state().settings += 1;
     }
 
-    fn show_hud(&mut self, strip: Option<&Strip>) {
-        self.state().huds.push(strip.cloned());
+    fn show_hud(&mut self, strip: Option<(&Strip, Rect)>) {
+        let mut state = self.state();
+        let shown = strip.map(|(strip, area)| {
+            state.hud_areas.push(area);
+            strip.clone()
+        });
+        state.huds.push(shown);
     }
 
     fn hud_timer(&mut self, generation: u64) {

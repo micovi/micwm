@@ -79,10 +79,12 @@ impl<P: Desktop> Daemon<P> {
     /// machine. Called after every input.
     pub(super) fn refresh_hud(&mut self) {
         self.refresh_hud_trigger();
-        let strip = (self.hud.is_shown() && self.shortcuts.is_none()).then(|| strip(&self.world));
-        if strip != self.hud_shown {
-            self.platform.show_hud(strip.as_ref());
-            self.hud_shown = strip;
+        let shown = (self.hud.is_shown() && self.shortcuts.is_none())
+            .then(|| (strip(&self.world), self.world.focused_monitor().info.usable));
+        if shown != self.hud_shown {
+            let strip = shown.as_ref().map(|(strip, area)| (strip, *area));
+            self.platform.show_hud(strip);
+            self.hud_shown = shown;
         }
     }
 
@@ -113,15 +115,16 @@ impl<P: Desktop> Daemon<P> {
 }
 
 /// The strip for a world: the workspaces the menu bar item lists, in its order. The
-/// visible one has the colour of the focus border, and the system's accent colour
+/// focused one has the colour of the focus border, and the system's accent colour
 /// when no border is configured.
 fn strip(world: &World) -> Strip {
     let mut pills = Vec::new();
-    for workspace in indicator::listed(world) {
+    let focused = world.focused_monitor().visible;
+    for (_, workspace) in indicator::listed(world) {
         let apps = apps_of(world, &workspace);
         pills.push(Pill {
+            visible: workspace.id == focused,
             name: workspace.name,
-            visible: workspace.visible,
             apps,
         });
     }

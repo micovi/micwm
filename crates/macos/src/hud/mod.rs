@@ -7,16 +7,18 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use micwm_core::BorderColor;
+use micwm_core::{BorderColor, Rect};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 
 use crate::error::Error;
 use crate::ffi::appkit::main_thread;
+use crate::ffi::border::primary_height;
 use crate::ffi::glass::{Frame, Glass, Tinted};
 use crate::ffi::onboarding::Canvas;
 use crate::ffi::settings::app_face;
-use crate::ffi::shortcuts::{Backdrop, Fade, Motion, OverlayWindow, Place};
+use crate::ffi::shortcuts::{Backdrop, Fade, Motion, OverlayWindow};
+use crate::geometry::{FloatRect, ax_to_cocoa};
 use crate::onboarding::art::Box2;
 use crate::onboarding::pages::rect;
 
@@ -79,14 +81,37 @@ pub enum Look {
     Paper,
 }
 
-/// The size of the window of a strip of `size` on glass, and where it goes: `bleed`
-/// larger on every side, and that much nearer the screen's edge, so that the strip
-/// itself is where it is without glass.
-fn glass_window(size: (f64, f64), bleed: f64) -> ((f64, f64), Place) {
+/// The size of the window of a strip of `size` on glass, and how far above the bottom
+/// of its area it goes: `bleed` larger on every side, and that much nearer the edge,
+/// so that the strip itself is where it is without glass.
+fn glass_window(size: (f64, f64), bleed: f64) -> ((f64, f64), f64) {
     (
         (size.0 + 2.0 * bleed, size.1 + 2.0 * bleed),
-        Place::Bottom(layout::MARGIN - bleed),
+        layout::MARGIN - bleed,
     )
+}
+
+/// Where a monitor is for the strip.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Screen {
+    /// Its usable area, in Accessibility coordinates.
+    area: Rect,
+    /// The height of the primary screen, which Cocoa coordinates are measured from.
+    primary_height: f64,
+}
+
+/// Where a window of `size` goes on `screen`: at the bottom of its usable area,
+/// `margin` above the edge, centered. The result is in Cocoa coordinates.
+fn placement(screen: Screen, size: (f64, f64), margin: f64) -> FloatRect {
+    let (w, h) = size;
+    let area = screen.area;
+    let window = FloatRect {
+        x: f64::from(area.x) + (f64::from(area.w) - w) / 2.0,
+        y: f64::from(area.y) + f64::from(area.h) - h - margin,
+        w,
+        h,
+    };
+    ax_to_cocoa(window, screen.primary_height)
 }
 
 /// Where `rect`, given in a strip `height` high with the origin at its top left, is
@@ -213,9 +238,14 @@ impl Hud {
         paths
     }
 
-    /// Puts `placed`, the places of `strip`, in the window and the window on the
-    /// screen.
-    fn stage(&self, mtm: MainThreadMarker, strip: &Strip, placed: &layout::Placed) {
+    /// Puts `placed`, the places of `strip`, in the window and the window on
+    /// `screen`.
+    fn stage(
+        &self,
+        mtm: MainThreadMarker,
+        (strip, placed): (&Strip, &layout::Placed),
+        screen: Screen,
+    ) {
         let paths = self.paths(mtm, strip);
         let size = (placed.width, layout::HEIGHT);
         let pair = (strip, placed);
@@ -223,12 +253,12 @@ impl Hud {
             Backing::Blur(backdrop) => {
                 let canvas = canvas(mtm, pair, draw::Surface::Paper, paths);
                 backdrop.hold(&canvas, size);
-                let place = Place::Bottom(layout::MARGIN);
-                self.window.show(mtm, backdrop.view(), size, place);
+                let frame = placement(screen, size, layout::MARGIN);
+                self.window.show(backdrop.view(), frame);
                 self.window.refresh_shadow();
             }
             Backing::Glass(glass) => {
-                let (window, place) = glass_window(size, BLEED);
+                let (window, margin) = glass_window(size, BLEED);
                 let whole = rect(0.0, 0.0, size.0, size.1);
                 let sheet = canvas(mtm, pair, draw::Surface::Glass, paths.clone());
                 glass.hold(&sheet, window, glass_frame(whole, size.1, BLEED));
@@ -239,26 +269,32 @@ impl Hud {
                     paint: draw::accent(strip),
                 });
                 glass.hold_tinted(tinted.as_ref());
-                self.window.show(mtm, glass.view(), window, place);
+                self.window
+                    .show(glass.view(), placement(screen, window, margin));
             }
         }
     }
 
-    /// Shows `strip` at the bottom of the screen, centered. A hidden strip fades in
-    /// while it rises into place; one that is shown is drawn again at once.
-    pub fn show(&self, strip: &Strip) {
+    /// Shows `strip` at the bottom of `area`, centered. `area` is the usable area of a
+    /// monitor in Accessibility coordinates. A hidden strip fades in while it rises
+    /// into place; one that is shown is drawn again at once.
+    pub fn show(&self, strip: &Strip, area: Rect) {
         let Some(mtm) = main_thread() else {
             return;
         };
-        let Some(usable) = OverlayWindow::usable_width(mtm) else {
+        let Some(primary_height) = primary_height(mtm) else {
             return;
         };
-        let placed = layout::place(strip, usable - 2.0 * layout::MARGIN);
+        let screen = Screen {
+            area,
+            primary_height,
+        };
+        let placed = layout::place(strip, f64::from(area.w) - 2.0 * layout::MARGIN);
         let appearing = !self.shown.replace(true);
         if appearing {
             self.window.clear_if_hidden();
         }
-        self.stage(mtm, strip, &placed);
+        self.stage(mtm, (strip, &placed), screen);
         if appearing {
             self.window.fade(Fade::In, APPEAR);
         } else {
@@ -309,23 +345,54 @@ mod tests {
 
     #[test]
     fn the_window_of_a_strip_on_glass_has_room_for_the_shadow() {
-        let (size, place) = glass_window((500.0, 80.0), 20.0);
+        let (size, margin) = glass_window((500.0, 80.0), 20.0);
         assert_eq!(size, (540.0, 120.0));
         // The strip itself stays `MARGIN` above the edge.
-        assert_eq!(place, Place::Bottom(layout::MARGIN - 20.0));
-        assert_eq!(
-            glass_window((500.0, 80.0), 0.0),
-            ((500.0, 80.0), Place::Bottom(layout::MARGIN))
-        );
+        assert!((margin - (layout::MARGIN - 20.0)).abs() < f64::EPSILON);
+        let (size, margin) = glass_window((500.0, 80.0), 0.0);
+        assert_eq!(size, (500.0, 80.0));
+        assert!((margin - layout::MARGIN).abs() < f64::EPSILON);
     }
 
     #[test]
     fn the_bleed_leaves_the_window_on_the_screen() {
-        let (_, place) = glass_window((500.0, 80.0), BLEED);
-        let Place::Bottom(margin) = place else {
-            panic!("the strip is at the bottom");
-        };
+        let (_, margin) = glass_window((500.0, 80.0), BLEED);
         assert!(margin >= 0.0);
+    }
+
+    #[test]
+    fn the_strip_is_centered_above_the_bottom_of_the_primary_screen() {
+        // A 1512x982 primary screen with a 32 pt menu bar and a 70 pt Dock.
+        let screen = Screen {
+            area: Rect::new(0, 32, 1512, 880),
+            primary_height: 982.0,
+        };
+        let frame = placement(screen, (512.0, 64.0), 24.0);
+        let expected = FloatRect {
+            x: 500.0,
+            y: 94.0,
+            w: 512.0,
+            h: 64.0,
+        };
+        assert_eq!(frame, expected);
+    }
+
+    #[test]
+    fn the_strip_follows_a_monitor_beside_and_below_the_primary_one() {
+        // A 1920x1080 monitor to the right of a 1512x982 primary one, its top 100 pt
+        // lower: in Cocoa its bottom edge is 198 pt under the primary one's.
+        let screen = Screen {
+            area: Rect::new(1512, 100, 1920, 1080),
+            primary_height: 982.0,
+        };
+        let frame = placement(screen, (520.0, 80.0), 24.0);
+        let expected = FloatRect {
+            x: 1512.0 + 700.0,
+            y: -198.0 + 24.0,
+            w: 520.0,
+            h: 80.0,
+        };
+        assert_eq!(frame, expected);
     }
 
     #[test]

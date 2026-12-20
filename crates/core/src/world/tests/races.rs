@@ -7,7 +7,7 @@ use super::*;
 use crate::config::Rule;
 
 fn visible(world: &World) -> u32 {
-    world.monitor().visible.0
+    current(world).0
 }
 
 fn focus_report(world: &mut World, window: u32) -> Vec<Effect> {
@@ -111,6 +111,92 @@ fn a_repeated_report_still_corrects_the_focus_within_the_visible_workspace() {
     assert_eq!(world.focused_window(), Some(id(1)));
 }
 
+/// Monitor A with window 1, which has the native focus, and an empty monitor B.
+fn beside_an_empty_monitor() -> World {
+    let mut world = World::new(config(), a());
+    world.apply(Input::MonitorsChanged(vec![a(), b()])).unwrap();
+    world.apply(appear(1, WindowKind::Tiled)).unwrap();
+    focus_report(&mut world, 1);
+    world
+}
+
+fn appear_on_b(window: u32) -> Input {
+    Input::WindowAppeared(WindowInfo {
+        frame: Rect::new(1100, 100, 400, 300),
+        ..info(window, "com.example.app9", WindowKind::Tiled)
+    })
+}
+
+#[test]
+fn a_new_window_on_another_monitor_whose_focus_report_came_first_gets_the_focus() {
+    let mut world = beside_an_empty_monitor();
+    // The focus report overtakes the description of the new window.
+    assert_eq!(focus_report(&mut world, 9), vec![]);
+    let effects = world.apply(appear_on_b(9)).unwrap();
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(world.focused_window(), Some(id(9)));
+    // The system focused it already.
+    assert_eq!(focus_effect(&effects), None);
+    assert!(events(&effects).contains(&focused(9, 2)));
+    // The repeat of the report changes nothing.
+    assert_eq!(focus_report(&mut world, 9), vec![]);
+}
+
+#[test]
+fn a_new_window_on_another_monitor_without_the_native_focus_leaves_the_focus() {
+    let mut world = beside_an_empty_monitor();
+    world.apply(appear_on_b(9)).unwrap();
+    assert_eq!(world.focused_monitor().info.id.0, "a");
+    assert_eq!(world.focused_window(), Some(id(1)));
+    // Its focus report, when it comes, is followed.
+    focus_report(&mut world, 9);
+    assert_eq!(world.focused_window(), Some(id(9)));
+}
+
+#[test]
+fn a_known_window_on_another_monitor_that_is_described_again_does_not_take_the_focus() {
+    let mut world = beside_an_empty_monitor();
+    world.apply(appear_on_b(9)).unwrap();
+    focus_report(&mut world, 9);
+    run(&mut world, "focus-monitor left");
+    // Window 9 keeps the native focus until the answer to the request arrives; a new
+    // title in between is no reason to go back to it.
+    let mut renamed = info(9, "com.example.app9", WindowKind::Tiled);
+    renamed.frame = Rect::new(1100, 100, 400, 300);
+    renamed.title = "renamed".to_owned();
+    world.apply(Input::WindowAppeared(renamed)).unwrap();
+    assert_eq!(world.focused_window(), Some(id(1)));
+}
+
+#[test]
+fn a_repeated_focus_report_for_a_window_on_another_monitor_is_not_followed() {
+    let mut world = beside_an_empty_monitor();
+    run(&mut world, "focus-monitor right");
+    assert_eq!(world.focused_window(), None);
+    // Window 1 still has the keyboard, and every sweep reports it again. Following
+    // the repeat would take the focus off the empty monitor at once.
+    assert_eq!(focus_report(&mut world, 1), vec![]);
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(fail(&mut world, "close"), Error::NoFocusedWindow);
+    // A command or a report about another window in between brings it back.
+    world.apply(appear_on_b(9)).unwrap();
+    focus_report(&mut world, 9);
+    focus_report(&mut world, 1);
+    assert_eq!(world.focused_window(), Some(id(1)));
+}
+
+#[test]
+fn the_system_s_pick_after_the_last_window_of_a_monitor_closed_is_not_followed() {
+    let mut world = beside_an_empty_monitor();
+    world.apply(appear_on_b(9)).unwrap();
+    focus_report(&mut world, 9);
+    world.apply(Input::WindowGone(id(9))).unwrap();
+    // The system hands the keyboard to window 1 on the other monitor.
+    assert_eq!(focus_report(&mut world, 1), vec![]);
+    assert_eq!(world.focused_monitor().info.id.0, "b");
+    assert_eq!(world.focused_window(), None);
+}
+
 fn media_rule() -> Config {
     Config {
         rules: vec![Rule {
@@ -124,7 +210,7 @@ fn media_rule() -> Config {
 
 #[test]
 fn a_window_for_a_hidden_workspace_is_parked_and_does_not_take_the_screen() {
-    let mut world = World::new(media_rule(), SCREEN);
+    let mut world = World::new(media_rule(), MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     focus_report(&mut world, 1);
     let effects = world.apply(appear(2, WindowKind::Tiled)).unwrap();
@@ -138,7 +224,7 @@ fn a_window_for_a_hidden_workspace_is_parked_and_does_not_take_the_screen() {
 
 #[test]
 fn windows_found_at_start_do_not_move_the_focus() {
-    let mut world = World::new(media_rule(), SCREEN);
+    let mut world = World::new(media_rule(), MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     // No focus was reported yet: these are windows that existed before the daemon.
     let effects = world.apply(appear(2, WindowKind::Tiled)).unwrap();
@@ -209,6 +295,71 @@ fn a_late_parked_frame_does_not_move_a_floating_window_that_came_back() {
     assert_eq!(world.apply(late).unwrap(), vec![]);
     run(&mut world, "workspace 2");
     assert_eq!(world.restore_frames(), BTreeMap::from([(id(1), INITIAL)]));
+}
+
+fn observe(world: &mut World, window: u32, frame: Rect) -> Vec<Effect> {
+    let input = Input::FrameObserved {
+        id: id(window),
+        frame,
+    };
+    world.apply(input).unwrap()
+}
+
+#[test]
+fn a_late_parked_frame_from_before_the_screen_changed_is_not_a_floating_place() {
+    let mut world = world();
+    world.apply(appear(1, WindowKind::Floating)).unwrap();
+    run(&mut world, "workspace 2");
+    // The screen grows: the corner the window was parked at is in the middle now.
+    let large = MonitorInfo::primary(Rect::new(0, 0, 1400, 900));
+    world.apply(Input::MonitorsChanged(vec![large])).unwrap();
+    run(&mut world, "workspace 1");
+    assert_eq!(observe(&mut world, 1, parked(INITIAL)), vec![]);
+    assert_eq!(world.layout_frames(WorkspaceId(1)), vec![(id(1), INITIAL)]);
+    assert_eq!(world.focus_frame(), None);
+}
+
+#[test]
+fn a_late_parked_frame_with_another_size_is_not_a_floating_place() {
+    let mut world = World::new(config(), a());
+    world.apply(Input::MonitorsChanged(vec![a(), b()])).unwrap();
+    world.apply(appear(1, WindowKind::Floating)).unwrap();
+    // With B on its right, A parks bottom-left: x = 0 + 1 - width.
+    let corner = Rect::new(-399, 599, 400, 300);
+    assert_eq!(
+        set_frames(&run(&mut world, "workspace 9")),
+        vec![(1, corner)]
+    );
+    run(&mut world, "workspace 1");
+    // The window grew by itself while it was parked; a window 420 wide parks at -419.
+    let grown = Rect { w: 420, ..corner };
+    assert_eq!(observe(&mut world, 1, grown), vec![]);
+    assert_eq!(world.layout_frames(WorkspaceId(1)), vec![(id(1), INITIAL)]);
+    assert_eq!(world.focus_frame(), None);
+}
+
+#[test]
+fn a_late_parked_frame_from_before_the_screen_changed_teaches_no_minimum() {
+    let mut world = world_with(2);
+    run(&mut world, "workspace 2");
+    // The screen shrinks, so the frames the windows were parked with are larger
+    // than any frame they get now.
+    let small = MonitorInfo::primary(Rect::new(0, 0, 800, 500));
+    world.apply(Input::MonitorsChanged(vec![small])).unwrap();
+    run(&mut world, "workspace 1");
+    // More frames are requested for window 1 than it remembers.
+    run(&mut world, "focus window:1");
+    for _ in 0..6 {
+        assert_eq!(set_frames(&run(&mut world, "zoom")).len(), 1);
+    }
+    assert_eq!(observe(&mut world, 1, parked(LEFT)), vec![]);
+    assert_eq!(
+        world.layout_frames(WorkspaceId(1)),
+        vec![
+            (id(1), Rect::new(0, 0, 400, 500)),
+            (id(2), Rect::new(400, 0, 400, 500))
+        ]
+    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use micwm_core::{Modifiers, Platform, PlatformError, Rect, WindowId, WindowInfo};
+use micwm_core::{Modifiers, MonitorInfo, Platform, PlatformError, Rect, WindowId, WindowInfo};
 use micwm_macos::hud::Strip;
 
 use crate::log;
@@ -46,8 +46,8 @@ impl<P: Platform> Platform for DryRun<P> {
         self.inner.sweep()
     }
 
-    fn screen(&self) -> Result<Rect, PlatformError> {
-        self.inner.screen()
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+        self.inner.monitors()
     }
 }
 
@@ -93,7 +93,7 @@ impl<P: Desktop> Desktop for DryRun<P> {
     }
 
     /// Shown for real: the strip moves no window.
-    fn show_hud(&mut self, strip: Option<&Strip>) {
+    fn show_hud(&mut self, strip: Option<(&Strip, Rect)>) {
         self.inner.show_hud(strip);
     }
 
@@ -155,7 +155,7 @@ mod tests {
         dry.watch_keyboard(false);
         assert_eq!(fake.take_keyboard_watches(), vec![true, false]);
         dry.hud_timer(4);
-        dry.show_hud(Some(&strip));
+        dry.show_hud(Some((&strip, Rect::new(0, 0, 800, 600))));
         dry.show_hud(None);
         assert_eq!(fake.take_hud_timers(), vec![4]);
         assert_eq!(fake.take_huds(), vec![Some(strip), None]);
@@ -180,7 +180,7 @@ mod tests {
         fake.state().status.timeouts = 4;
         let mut dry = DryRun::new(fake.clone());
         assert_eq!(dry.sweep().unwrap().len(), 1);
-        assert_eq!(dry.screen(), Ok(SCREEN));
+        assert_eq!(dry.monitors(), Ok(vec![MonitorInfo::primary(SCREEN)]));
         assert_eq!(
             dry.status(),
             DesktopStatus {

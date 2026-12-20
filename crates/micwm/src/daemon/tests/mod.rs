@@ -2,13 +2,14 @@
 
 mod hud;
 mod layout;
+mod monitors;
 
 use std::fs;
 use std::sync::mpsc::{self, sync_channel};
 
 use micwm_core::{
-    BorderStyle, Config, Input, LockState, NativeState, Pid, PlatformError, Rect, WindowId,
-    WindowInfo,
+    BorderStyle, Config, Input, LockState, MonitorId, MonitorInfo, NativeState, Pid, PlatformError,
+    Rect, WindowId, WindowInfo,
 };
 use micwm_ipc::{ErrorKind, Event, EventKind, Outcome, Reply, Request, Response, WindowState};
 
@@ -679,9 +680,10 @@ fn sync_reads_the_screen_again_and_survives_a_screen_that_cannot_be_read() {
     let mut rig = Rig::with_windows(1);
     rig.platform.state().windows = vec![info(1, "com.example.app")];
     let smaller = Rect::new(0, 0, 400, 300);
-    rig.platform.state().screen = smaller;
+    rig.platform
+        .set_monitors(vec![MonitorInfo::primary(smaller)]);
     assert_eq!(rig.request(Request::Sync).result, Outcome::Ok(Reply::Done));
-    assert_eq!(rig.daemon.world().monitor().screen, smaller);
+    assert_eq!(rig.daemon.world().focused_monitor().info.usable, smaller);
     let calls = rig.platform.take_calls();
     assert_eq!(
         calls[..2],
@@ -689,9 +691,9 @@ fn sync_reads_the_screen_again_and_survives_a_screen_that_cannot_be_read() {
         "the new screen is applied before the sweep"
     );
 
-    rig.platform.state().screen_error = Some(PlatformError::Failed("no display".to_owned()));
+    rig.platform.fail_monitors();
     assert_eq!(rig.request(Request::Sync).result, Outcome::Ok(Reply::Done));
-    assert_eq!(rig.daemon.world().monitor().screen, smaller);
+    assert_eq!(rig.daemon.world().focused_monitor().info.usable, smaller);
 }
 
 #[test]
@@ -795,15 +797,18 @@ fn stopping_waits_for_the_platform_once_and_a_slow_platform_does_not_prevent_it(
 fn a_start_without_permission_or_screen_still_answers() {
     let platform = FakePlatform::new();
     platform.state().sweep_error = Some(PlatformError::NotTrusted);
-    platform.state().screen_error = Some(PlatformError::Failed("no display".to_owned()));
+    platform.fail_monitors();
     let mut rig = Rig::build(FakeConfig::new(Config::default()), platform, TempDir::new());
     rig.platform.state().status.accessibility = false;
     rig.daemon.start();
     assert_eq!(rig.platform.take_calls(), vec![Call::Sweep]);
-    assert_eq!(rig.daemon.world().monitor().screen, FALLBACK_SCREEN);
+    assert_eq!(
+        rig.daemon.world().focused_monitor().info.usable,
+        FALLBACK_SCREEN
+    );
     assert!(!rig.status().accessibility);
-    rig.input(Input::ScreenChanged(SCREEN));
-    assert_eq!(rig.daemon.world().monitor().screen, SCREEN);
+    rig.input(Input::MonitorsChanged(vec![MonitorInfo::primary(SCREEN)]));
+    assert_eq!(rig.daemon.world().focused_monitor().info.usable, SCREEN);
 }
 
 #[test]
@@ -844,7 +849,7 @@ fn a_hotkey_press_runs_the_bound_command() {
     let id = rig.hotkeys.id_of("alt-2");
     assert_eq!(rig.daemon.handle(DaemonInput::Hotkey(id)), Flow::Continue);
     assert_eq!(rig.frames_set(), vec![(1, parked(FULL))]);
-    assert_eq!(rig.daemon.world().monitor().visible.0, 2);
+    assert_eq!(rig.daemon.world().focused_monitor().visible.0, 2);
 }
 
 #[test]
@@ -930,7 +935,7 @@ fn a_failing_reload_keeps_the_old_bindings_and_reports_the_error() {
     );
     rig.daemon.handle(DaemonInput::Hotkey(alt_2));
     assert_eq!(
-        rig.daemon.world().monitor().visible.0,
+        rig.daemon.world().focused_monitor().visible.0,
         2,
         "old binding works"
     );

@@ -4,9 +4,10 @@ A small tiling window manager for macOS, written in Rust.
 
 - One binary: a daemon that owns all state, and a command line client that talks to
   it over a Unix socket.
-- Binary split tiling on one monitor, with virtual workspaces. Windows of workspaces
-  that are not shown are parked in the bottom-right corner of the screen with one
-  pixel visible. Native macOS Spaces are not touched.
+- Binary split tiling on every connected display, with virtual workspaces. Each
+  workspace belongs to one display. Windows of workspaces that are not shown are
+  parked in a corner of their display with one point visible. Native macOS Spaces are
+  not touched.
 - Global hotkeys with modes, configured in `~/.config/micwm/init.lua`.
 - Needs the Accessibility permission and nothing else. SIP stays enabled.
 
@@ -95,6 +96,10 @@ it, two checkboxes choose what telemetry may send (see [Privacy](#privacy)).
 | in resize mode: `h` `j` `k` `l` | `resize left` / `down` / `up` / `right` by 5% |
 | in resize mode: `escape` | `mode default` |
 
+The commands that work across displays (`focus-monitor`, `move-to-monitor`,
+`move-workspace-to-monitor`) have no default keys; see [Monitors](#monitors) for
+bindings to add.
+
 While micwm runs, these chords do not reach other apps. In resize mode that includes
 the plain keys `h`, `j`, `k`, `l`, and `escape`, until you press `escape`.
 
@@ -119,6 +124,9 @@ micwm workspace back                # the workspace shown before; again to retur
 micwm move-to-workspace web         # send the focused window, stay here
 micwm move-to-workspace web --follow    # send it and go along
 micwm move-app com.spotify.client 9 # send every Spotify window to workspace 9
+micwm focus-monitor right           # the display on that side; also next, prev
+micwm move-to-monitor next          # send the focused window there and go along
+micwm move-workspace-to-monitor left    # show the focused workspace there
 micwm focus finder                  # by app name, window:<id>, #<position>, focused
 micwm close
 micwm retile                        # put windows moved by hand back in place
@@ -126,7 +134,8 @@ micwm exec open -a Notes            # run a shell command (see Running commands)
 micwm shortcuts                     # show or hide the key binding overlay
 micwm settings                      # open the settings window
 
-micwm ls                            # windows, then workspaces
+micwm ls                            # windows, then workspaces, then the
+                                    # monitors when there are several
 micwm ls --json                     # the daemon's answer as one JSON line
 micwm inspect focused
 micwm whoami                        # the window this shell runs in
@@ -135,7 +144,7 @@ micwm events --json
 
 micwm server status                 # permission, config errors, hotkeys, AX errors
 micwm server status -v              # also lists the recent failed AX calls
-micwm sync                          # read the screen and all windows again
+micwm sync                          # read the displays and all windows again
 micwm reload                        # load init.lua again
 micwm server stop
 micwm onboarding                    # the setup window
@@ -194,14 +203,14 @@ Two instances that both move windows would fight; do not run two real ones.
 ### Workspace strip
 
 Hold the workspace modifier (alt with the built-in keys) for 200 ms and a strip fades
-in at the bottom of the screen. Release the modifier and it fades out.
+in at the bottom of the focused display. Release the modifier and it fades out.
 
 The strip has one pill per workspace: every workspace with a tiled or floating window,
-plus the visible one even when it is empty, in the order of the menu bar item. A pill
+plus every visible one even when it is empty, in the order of the menu bar item. A pill
 shows the workspace name and the icon of each app on it. An app with several windows
 there has their count on its icon, and the app of the workspace's focused window has a
 dot under it. On macOS 26 and later the strip is a capsule of Liquid Glass and the
-pill of the visible workspace is glass tinted with the focus border's colour (the
+pill of the focused workspace is glass tinted with the focus border's colour (the
 accent colour when no border is set); on older systems the strip is a blurred panel
 and that pill is filled. Either way the pill has dark text when its colour is a
 light one and white text otherwise, and the others are dimmed. When the
@@ -371,8 +380,8 @@ cover it. It follows the frame the app reports, so it trails a window you drag.
 
 ### Shortcuts overlay
 
-`shortcuts` shows every key binding in a panel at the right edge of the screen: the
-`default` mode first, then each other mode, with the active one marked. It takes no
+`shortcuts` shows every key binding in a panel at the right edge of the focused
+display: the `default` mode first, then each other mode, with the active one marked. It takes no
 clicks and leaves the focus where it is. The same key, `escape` (unless the mode binds
 it), or any other micwm key hides it; it also hides by itself after 10 seconds. The
 built-in keys bind it to `alt-shift-slash` (⌥⇧?); with your own `init.lua`, add
@@ -422,14 +431,19 @@ A chord can be bound once per mode, so a letter the default keymap already uses
 
 While the daemon runs, the menu bar shows the workspaces in use. The visible one sits
 in a filled pill, the others are dimmed text next to it. A workspace without windows is
-listed only while it is the visible one. Numbers come first, then names in alphabetical
+listed only while it is visible. Numbers come first, then names in alphabetical
 order. A mode other than the default follows as a dimmed word, for example `resize`.
 The item follows the menu bar's light or dark appearance.
 
+With several displays the workspaces are grouped by display, from left to right, then
+top to bottom, with a thin line between two groups. Each group has the workspace its
+display shows in a pill: filled on the display with the focus, outlined on the others.
+
 A click on the item opens its menu:
 
-- The workspaces in the item, in the same order, the visible one checked. Choose one to
-  show it.
+- The workspaces in the item, in the same order, the visible ones checked, with a
+  separator between the workspaces of two displays. Choose one to show it on its
+  display.
 - **Open Config** opens the config file the daemon loads (`MICWM_CONFIG` or
   `~/.config/micwm/init.lua`) in the app macOS uses for `.lua` files, or in the
   default text editor when there is none. A missing file is first created with the
@@ -451,14 +465,111 @@ A click on the item opens its menu:
 - **Quit micwm** is `micwm server stop`. launchd does not start it again until the
   next login or `micwm server start`.
 
-The arrangement (workspaces, their layouts, which window is where, floating windows,
-which workspace is shown) is saved in `~/.local/state/micwm/layout.json` after each
-change and kept when the daemon stops. The next start restores it: windows that still
-exist return to their workspace and place, and the windows of hidden workspaces are
-parked again. A window is recognized by its window ID, process, and app, so after an
-app restarts its windows count as new and are tiled on the visible workspace, like any
-new window; windows that are gone are dropped. A layout file that cannot be read is
-logged and ignored. Delete it, with the daemon stopped, to start from scratch.
+The arrangement (workspaces, their layouts, the display each one belongs to, which
+window is where, floating windows, which workspace each display shows) is saved in
+`~/.local/state/micwm/layout.json` after each change and kept when the daemon stops.
+The next start restores it: windows that still exist return to their workspace and
+place, each workspace returns to its display, and the windows of hidden workspaces are
+parked again. The workspaces of a display that is not connected at the start wait on
+the primary display, as after a disconnect (see [Monitors](#monitors)). A window is
+recognized by its window ID, process, and app, so after an app restarts its windows
+count as new and are tiled on the workspace shown on the display they open on, like
+any new window; windows that are gone are dropped. A layout file that cannot be read
+is logged and ignored. Delete it, with the daemon stopped, to start from scratch.
+
+## Monitors
+
+micwm manages every connected display; commands and `micwm ls` call a display a
+monitor. There is one set of workspaces for all displays. Each workspace belongs to
+one display, its home, and each display shows exactly one workspace at a time. One
+display has the focus: the one that shows the workspace of the focused window, or the
+one a command chose last.
+
+- At a start without a saved arrangement the primary display shows workspace `1`, and
+  every other display gets a new empty workspace named with the lowest unused number.
+  A display that connects later and has no workspace of its own gets one the same way.
+- `workspace <name>` shows an existing workspace on its own display and focuses that
+  display; nothing changes on the other displays. A name that is new creates the
+  workspace on the focused display.
+- `workspace back` shows the workspace that had the focus before, on its own display.
+- `move-to-workspace <name>` sends the focused window to that workspace. When the
+  workspace is shown on another display the window appears there at once. A name that
+  is new creates the workspace on the focused display.
+- A new window joins the workspace shown on the display it opens on. A rule with
+  `workspace = ...` still decides first.
+- A window dragged to another display joins the workspace shown there when the pointer
+  is released, not during the drag. The display that holds the center of the window
+  counts. The focus goes along when the window had it.
+- `focus <direction>` with no window on that side of the workspace goes on to the
+  display on that side: to its nearest tiled window, else to the window focused
+  there, else to the empty display itself. `move <direction>` stays inside the
+  workspace.
+- The windows of a hidden workspace are parked on its own display (see
+  [Known limits](#known-limits) for where).
+- A floating window keeps its place relative to its display. On another display it
+  sits at the same distance from the top-left corner, moved inside the usable area and
+  made smaller when it does not fit.
+
+Three commands work across displays. Each takes `left`, `right`, `up`, `down`,
+`next`, or `prev`:
+
+| Command | What it does |
+|---|---|
+| `focus-monitor <where>` | Focuses that display and the focused window of the workspace it shows. An empty display is focused too. |
+| `move-to-monitor <where>` | Sends the focused window to the workspace shown on that display. The focus goes with it. |
+| `move-workspace-to-monitor <where>` | Shows the focused workspace on that display, which becomes its home and gets the focus. The workspace that display showed is hidden there. The display left behind shows the workspace that had the focus before when that one belongs to it, else its oldest workspace, else a new empty one. |
+
+A direction means the nearest display that lies wholly on that side of the focused one
+and shares some stretch of that edge. `next` and `prev` go through the displays from
+left to right, then top to bottom, and wrap around. With no display on that side, and
+with one display, the three commands do nothing and report no error.
+`move-to-monitor` with a display there and no focused window is an error.
+
+They have no default keys. Bind them in `init.lua`, for example:
+
+```lua
+m.bind("alt-ctrl-h", "focus-monitor left")
+m.bind("alt-ctrl-l", "focus-monitor right")
+m.bind("alt-ctrl-shift-h", "move-to-monitor left")
+m.bind("alt-ctrl-shift-l", "move-to-monitor right")
+m.bind("alt-ctrl-n", "move-workspace-to-monitor next")
+```
+
+With more than one display `micwm ls` ends with the monitors, and the workspace table
+names the display each workspace is on now. `micwm inspect <workspace>` has the same
+name in its `monitor` line.
+
+```text
+ID           NAME  LAYOUT  TILED  FLOATING  VISIBLE  MONITOR
+workspace:1  1     bsp     2      0         yes      Built-in
+workspace:2  2     bsp     1      0         yes      Studio Display
+workspace:3  web   bsp     1      0         no       Built-in
+
+NAME            WORKSPACE  FOCUSED  AREA                 ID
+Built-in        1          yes      1440x875+0+25        37D8832A-2D66-02CA-B9F7-8F30A301B230
+Studio Display  2          no       2560x1415+1440+-540  5C1F0E9B-7A44-4D0E-9B1A-0F6D2C3E8A71
+```
+
+`AREA` is the part of the display that layouts fill, without the menu bar and the
+Dock, as width x height + x + y from the top-left corner of the primary display. `ID`
+is the display's UUID, which is how a display is recognized when it connects again.
+`micwm events` prints `monitors_changed` whenever the list changes.
+
+### Connecting and disconnecting
+
+- When a display disconnects, its workspaces keep it as their home and wait, hidden,
+  on the primary display. `workspace <name>` shows one of them there. Their floating
+  windows are on screen on the primary display while their workspace is shown there.
+- When it connects again, its workspaces return to it, the one it showed last is
+  shown, and tiled and floating windows are back where they were.
+- When the primary display disconnects, macOS makes another one primary and the same
+  rules apply.
+- A change of resolution, arrangement, Dock, or menu bar lays out every shown
+  workspace again and moves parked windows to the new corners.
+- The focus stays with the focused workspace, on whichever display shows it after the
+  change. When the change hides that workspace, the primary display gets the focus.
+  So a display that had the focus and disconnects leaves the focus on the primary
+  display, also after it connects again.
 
 ## Updates
 
@@ -518,8 +629,8 @@ If recovery refuses, keep both copies and the transaction record for diagnosis.
 
 ## If something goes wrong
 
-Windows of hidden workspaces sit in the bottom-right corner with one pixel visible. To
-get them back:
+Windows of hidden workspaces sit in a corner of their display with one point visible.
+To get them back:
 
 1. `micwm server stop`, or Ctrl-C in the daemon's terminal, or `kill <pid>` (SIGTERM).
    All three write every parked window back to its on-screen frame and wait for the
@@ -540,18 +651,33 @@ daemon does not answer, `pkill -TERM -x micwm` does the same.
 
 ## Known limits
 
-- One monitor: the primary screen. Other screens are not supported; what happens to
-  windows on them is untested. Tiled windows on them are moved to the primary screen,
-  and with a screen to the right of or below the primary one, parked windows show on
-  that screen instead of being hidden.
-- The parking corner is the corner of the usable area, so with the Dock at the bottom
-  a parked window shows as a one-point strip beside the Dock.
+- A parked window is put at the first of three places where it shows on no other
+  display: the bottom-right corner of its display's usable area; else the bottom-left
+  corner of that area; else the bottom-right corner of the display that reaches
+  furthest right, then furthest down, which may be another display than its own. The
+  corner is that of the usable area, so with the Dock at the bottom a parked window
+  shows as a one-point strip beside the Dock.
+- One set of workspaces serves all displays; there is no separate set per display. A
+  workspace cannot be pinned to a display from `init.lua`: it belongs to the display
+  that had the focus when it was created, until `move-workspace-to-monitor` moves it.
+- `move <direction>` stays inside a workspace. Use `move-to-monitor` to cross to
+  another display.
+- A window dragged to another display is not tiled there before the pointer is
+  released. At the release micwm reads the focused window of the app in front; a
+  window dragged while its app stayed in the background may follow only at the next
+  release.
+- After a command focused an empty display, a click on the window macOS still counts
+  as focused does not bring the focus back to it. Focus another window first, or use
+  `focus-monitor`.
+- Displays without the focus are not dimmed.
+- A display for which macOS gives no UUID is left out and logged; a window on it
+  counts as on the primary display.
 - A window keeps the classification (tiled or floating) it got when it was first
   seen; only an ignored window is classified again. Use `float` to change it.
 - Layout: binary split only. `layout niri` is refused.
 - A window that refuses its size (fixed-size or with a minimum size) keeps the size it
   chose; the rest of the layout is not rearranged around it, so it can overlap.
-- Parked windows leave a one-pixel sliver in the corner and appear small in Mission
+- Parked windows leave a one-point sliver in a corner and appear small in Mission
   Control.
 - Bound chords are taken from every app while the daemon runs (`alt-h` no longer types
   a character). A chord another app already holds is not registered; `micwm server
@@ -565,11 +691,12 @@ daemon does not answer, `pkill -TERM -x micwm` does the same.
 - No bar, no animations.
 - `micwm sync` answers at once; the window list follows within two seconds.
 
-Less tested so far: native tabs, fullscreen and minimized windows, lock, unlock and
-wake, hung apps, focus reports that arrive late (two workspace switches within a
-fraction of a second may flip back once; closing the last window of a workspace follows
-the focus macOS picks), and a window that a rule sends to a hidden workspace. Reports
-are welcome, with `micwm server status -v` and the log.
+Less tested so far: more than two displays, displays with different scale factors,
+"Displays have separate Spaces" turned off, native tabs, fullscreen and minimized
+windows, lock, unlock and wake, hung apps, focus reports that arrive late (two
+workspace switches within a fraction of a second may flip back once; closing the last
+window of a workspace follows the focus macOS picks), and a window that a rule sends
+to a hidden workspace. Reports are welcome, with `micwm server status -v` and the log.
 
 ## Autostart
 
@@ -831,6 +958,29 @@ look at `micwm server status` (`ax errors`, `hotkeys`) and the log.
 12. **Dock show and hide.** Toggle Dock hiding (`alt-cmd-d`). The layout takes the new
     usable area; if not, `micwm sync` does it.
 
+With two displays, also:
+
+13. **Two displays.** After the start each display shows a workspace of its own
+    (`micwm ls` ends with the monitors). Put one window on each display. On the first
+    display press `alt-3`, then `alt-1`: the window there is parked and comes back,
+    and the window on the other display never moves. While workspace 3 is shown, look
+    at both displays: no sliver of the parked window on the other display.
+14. **Drag to the other display.** Drag a tiled window so that its center is on the
+    other display. Nothing is tiled while you drag. On release it is tiled there, the
+    display it left closes the gap, and `micwm ls` lists it on the workspace shown
+    there.
+15. **Monitor commands.** `micwm focus-monitor next`, `micwm move-to-monitor next`,
+    and `micwm move-workspace-to-monitor next` each do what [Monitors](#monitors)
+    says. With no display on that side (`micwm focus-monitor up` with displays side
+    by side) nothing happens and the exit code is 0.
+16. **Unplug and replug.** Unplug the second display: its windows are parked, and
+    `micwm ls` lists its workspaces on the remaining display with `VISIBLE` `no`.
+    Show one of them with `micwm workspace <name>`. Replug: the workspaces and their
+    windows are back on the second display where they were.
+17. **Crash with two displays.** With a hidden workspace that has windows on each
+    display, run `kill -9 <pid>`, start again, then `micwm server stop`: every window
+    is on screen on the display it was on.
+
 When a window is classified wrongly, send the output of
 `micwm debug dump-window --pid <PID>`: it is the fixture format of
 `crates/macos/fixtures/`.
@@ -858,7 +1008,8 @@ window, registers no hotkey, and never asks for the permission.
 Layout: `crates/core` (model and layout, no macOS code), `crates/ipc` (protocol),
 `crates/macos` (Accessibility, hotkeys, main loop), `crates/config` (`init.lua`),
 `crates/micwm` (daemon, CLI, wiring). The design is in
-`docs/superpowers/specs/2026-12-14-micwm-design.md`.
+`docs/superpowers/specs/2026-12-14-micwm-design.md`, that of multiple displays in
+`docs/superpowers/specs/2026-12-19-multi-monitor-design.md`.
 
 To look at the setup window without a daemon: `cargo run -p micwm-macos --example
 onboarding`, or `-- --snapshot <dir>` to render every step to PNG in light and dark.

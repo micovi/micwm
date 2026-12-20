@@ -289,7 +289,7 @@ fn zoom_ends_when_focus_moves_or_the_window_leaves() {
 
 #[test]
 fn zoom_respects_gaps() {
-    let mut world = World::new(Config::default(), SCREEN);
+    let mut world = World::new(Config::default(), MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     world.apply(appear(2, WindowKind::Tiled)).unwrap();
     assert_eq!(
@@ -321,7 +321,7 @@ fn float_toggles_between_tiled_and_floating() {
 fn a_floated_window_is_centered_within_the_gaps_and_keeps_its_minimum() {
     let mut config = config();
     config.settings.gaps = 10;
-    let mut world = World::new(config, SCREEN);
+    let mut world = World::new(config, MonitorInfo::primary(SCREEN));
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     // The window answers a smaller request with 700 points: that is its minimum width.
     let full = Rect::new(10, 10, 980, 580);
@@ -360,7 +360,10 @@ fn a_window_that_floats_from_the_start_keeps_its_frame() {
 fn float_needs_an_arranged_window() {
     let mut world = world_with(1);
     assert_eq!(
-        fail(&mut World::new(config(), SCREEN), "float"),
+        fail(
+            &mut World::new(config(), MonitorInfo::primary(SCREEN)),
+            "float"
+        ),
         Error::NoFocusedWindow
     );
     world
@@ -390,7 +393,10 @@ fn close_asks_the_platform_and_keeps_the_window_until_it_is_gone() {
     assert_eq!(world.revision(), revision);
     assert!(world.window(id(2)).is_some());
     assert_eq!(
-        fail(&mut World::new(config(), SCREEN), "close"),
+        fail(
+            &mut World::new(config(), MonitorInfo::primary(SCREEN)),
+            "close"
+        ),
         Error::NoFocusedWindow
     );
 }
@@ -404,7 +410,7 @@ fn exec_asks_the_daemon_to_run_it_and_changes_nothing() {
         vec![Effect::Exec("open -a Terminal".to_owned())]
     );
     assert_eq!(world.revision(), revision);
-    let mut empty = World::new(config(), SCREEN);
+    let mut empty = World::new(config(), MonitorInfo::primary(SCREEN));
     assert_eq!(
         run(&mut empty, "exec true"),
         vec![Effect::Exec("true".to_owned())]
@@ -431,7 +437,7 @@ fn settings_asks_for_the_window_and_changes_nothing() {
 fn mode_switches_to_a_known_mode() {
     let mut config = config();
     config.bind("resize", "h".parse().unwrap(), Command::Zoom);
-    let mut world = World::new(config, SCREEN);
+    let mut world = World::new(config, MonitorInfo::primary(SCREEN));
     let effects = run(&mut world, "mode resize");
     let event = Event {
         revision: Revision(1),

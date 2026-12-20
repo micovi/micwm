@@ -42,6 +42,7 @@
     <a href="#bindings">Key bindings</a>
     <a href="#modes">Modes</a>
     <a href="#workspaces">Workspaces</a>
+    <a href="#monitors">Monitors</a>
     <a href="#rules">App rules</a>
     <h2>Reference</h2>
     <a href="#shortcuts">Default shortcuts</a>
@@ -80,7 +81,7 @@ brew install --cask micovi/tap/micwm</code></pre>
         <p>Update with <code>brew upgrade --cask micovi/tap/micwm</code>.</p>
       </template>
       <h2 class="subheading" id="build-from-source">Build from source</h2>
-      <p>You’ll need Git and Rust 1.98 or later on an Apple Silicon or Intel Mac. micwm supports one display. Already have the source? Open the micwm folder in Terminal and skip to <a href="#install-the-app">installation</a>.</p>
+      <p>You’ll need Git and Rust 1.98 or later on an Apple Silicon or Intel Mac. Already have the source? Open the micwm folder in Terminal and skip to <a href="#install-the-app">installation</a>.</p>
       <pre><code>git clone https://github.com/micovi/micwm.git
 cd micwm</code></pre>
       <h2 class="subheading" id="install-the-app">Install your build</h2>
@@ -154,7 +155,7 @@ micwm server status</code></pre>
 m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></pre>
       <dl>
         <dt><code>gaps</code> · integer</dt>
-        <dd>Space in points between tiles and around the usable screen edge. Defaults to <strong>8</strong>. Use <code>0</code> for no gaps. The preview shows 0–32 points. Lua accepts integers from 0 to 4,294,967,295.</dd>
+        <dd>Space in points between tiles and around the usable edge of each display. Defaults to <strong>8</strong>. Use <code>0</code> for no gaps. The preview shows 0–32 points. Lua accepts integers from 0 to 4,294,967,295.</dd>
         <dt><code>default_layout</code> · string</dt>
         <dd>Layout for new workspaces. The default <code>"bsp"</code> splits the available space into two rectangles at each step. Only BSP is implemented. The parser accepts <code>"niri"</code>, but a workspace created with it falls back to BSP. The command <code>layout niri</code> returns an error.</dd>
         <dt><code>border</code> · boolean or table</dt>
@@ -166,8 +167,8 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
 
     <section id="workspace-strip">
       <h2>Workspace strip</h2>
-      <p>Hold the workspace modifier (<kbd>Option</kbd> with the built-in keys) for 200 ms and a strip fades in at the bottom of the screen. Release the modifier and it fades out. It is there to look at: it takes no clicks and never takes the focus.</p>
-      <p>The strip has one pill per workspace: every workspace with a tiled or floating window, plus the visible one even when it is empty, in the order of the menu bar item. A pill shows the workspace name and the icon of each app on it. An app with several windows there has their count on its icon, and the app of the workspace's focused window has a dot under it. On macOS 26 and later the strip is a capsule of Liquid Glass and the pill of the visible workspace is glass tinted with the focus border's colour (the accent colour when no border is set); on older systems the strip is a blurred panel and that pill is filled. Either way the pill has dark text when its colour is a light one and white text otherwise. The others are dimmed. When the strip would be wider than the screen, icons shrink, then the other pills show only their name and the number of apps, then pills are left out from the end with a <strong>+N</strong>.</p>
+      <p>Hold the workspace modifier (<kbd>Option</kbd> with the built-in keys) for 200 ms and a strip fades in at the bottom of the focused display. Release the modifier and it fades out. It is there to look at: it takes no clicks and never takes the focus.</p>
+      <p>The strip has one pill per workspace: every workspace with a tiled or floating window, plus every visible one even when it is empty, in the order of the menu bar item. A pill shows the workspace name and the icon of each app on it. An app with several windows there has their count on its icon, and the app of the workspace's focused window has a dot under it. On macOS 26 and later the strip is a capsule of Liquid Glass and the pill of the focused workspace is glass tinted with the focus border's colour (the accent colour when no border is set); on older systems the strip is a blurred panel and that pill is filled. Either way the pill has dark text when its colour is a light one and white text otherwise. The others are dimmed. When the strip would be wider than the screen, icons shrink, then the other pills show only their name and the number of apps, then pills are left out from the end with a <strong>+N</strong>.</p>
       <ul>
         <li>A micwm key such as <code>alt-3</code> or <code>alt-h</code> leaves the strip up, and it follows what the key did.</li>
         <li>A key micwm does not bind, a click or a drag hides it until the modifier is released. The same holds during the 200 ms, so typing <code>alt-t</code> or dragging with <kbd>Option</kbd> held never shows it.</li>
@@ -275,7 +276,44 @@ m.bind("alt-shift-w", "move-to-workspace web --follow")
 m.bind("alt-b", "workspace back")</code></pre>
       <p>Option + W shows <code>web</code>. Hold Shift too to send the focused window there and follow it. Omit <code>--follow</code> to stay behind. Option + B returns to the previous workspace in this example.</p>
       <p>Use one nonempty word with no whitespace or colon. Don’t start with <code>#</code> or use the reserved name <code>focused</code>. Avoid <code>back</code> for workspaces because <code>workspace back</code> always means the previous one.</p>
-      <p>Windows on hidden workspaces are parked at the bottom-right of the usable screen. A one-pixel sliver can remain visible. Stop the daemon normally to bring parked windows back.</p>
+      <p>Windows on hidden workspaces are parked in a corner of their display. A one-point sliver remains visible. Stop the daemon normally to bring parked windows back.</p>
+    </section>
+
+    <section id="monitors">
+      <h2>Monitors</h2>
+      <p>micwm tiles every connected display. Commands and <code>micwm ls</code> call a display a monitor. There is one set of workspaces for all displays. Each workspace belongs to one display, and each display shows one workspace at a time. One display has the focus: the one that shows the workspace of the focused window, or the one a command chose last.</p>
+      <p>The three monitor commands have no default shortcuts. Add your own.</p>
+      <pre class="lua"><code>local m = require("micwm")
+m.bind("alt-ctrl-h", "focus-monitor left")
+m.bind("alt-ctrl-l", "focus-monitor right")
+m.bind("alt-ctrl-shift-h", "move-to-monitor left")
+m.bind("alt-ctrl-shift-l", "move-to-monitor right")
+m.bind("alt-ctrl-n", "move-workspace-to-monitor next")</code></pre>
+      <p>Each command takes <code>left</code>, <code>right</code>, <code>up</code>, <code>down</code>, <code>next</code> or <code>prev</code>. A direction means the nearest display on that side of the focused one. <code>next</code> and <code>prev</code> go through the displays from left to right, then top to bottom, and wrap around. With no display on that side, or with a single display, the commands do nothing and report no error.</p>
+      <h3>Where workspaces and windows go</h3>
+      <ul>
+        <li>When micwm starts without a saved layout, the primary display shows workspace <code>1</code>. Every other display gets a new empty workspace named with the lowest unused number.</li>
+        <li><code>workspace name</code> shows an existing workspace on its own display and focuses that display. A new name creates the workspace on the focused display.</li>
+        <li><code>workspace back</code> shows the previously focused workspace on its own display.</li>
+        <li><code>move-to-workspace name</code> sends the focused window to that workspace. If another display shows it, the window appears there at once.</li>
+        <li>A new window joins the workspace shown on the display it opens on, unless an <a href="#rules">app rule</a> names a workspace.</li>
+        <li>A window you drag to another display joins the workspace shown there when you release the pointer, not during the drag.</li>
+        <li><code>focus direction</code> continues to the display on that side when the workspace has no window there. <code>move direction</code> stays inside the workspace.</li>
+        <li>A floating window keeps its place relative to its display. On another display it sits at the same distance from the top-left corner, inside the usable area.</li>
+      </ul>
+      <h3>Connecting and disconnecting</h3>
+      <p>When a display disconnects, its workspaces wait hidden on the primary display. You can still show one there with <code>workspace name</code>. When the display connects again, its workspaces return to it with their windows where they were, and it shows the workspace it showed last.</p>
+      <p>The focus stays with the focused workspace, on whichever display shows it after the change. If the change hides that workspace, the primary display gets the focus.</p>
+      <h3>Menu bar and listing</h3>
+      <p>With several displays, the menu bar item groups the workspaces by display, from left to right, with a thin line between groups. The workspace each display shows sits in a pill: filled on the focused display, outlined on the others. Hidden workspaces are dimmed text.</p>
+      <p><code>micwm ls</code> names the display of each workspace and ends with a table of the monitors: name, workspace shown, focus, usable area and ID.</p>
+      <h3>Limits</h3>
+      <ul>
+        <li>All displays share one set of workspaces. A workspace cannot be assigned to a display in <code>init.lua</code>. It belongs to the display that had the focus when it was created, until <code>move-workspace-to-monitor</code> moves it.</li>
+        <li><code>move direction</code> does not cross displays. Use <code>move-to-monitor</code>.</li>
+        <li>A window dragged while its app stays in the background may follow only at the next pointer release.</li>
+        <li>A parked window keeps one point visible in the bottom-right corner of its display’s usable area. If it would show on another display there, micwm uses the bottom-left corner, or else the bottom-right corner of the display that reaches furthest right and down.</li>
+      </ul>
     </section>
 
     <section id="rules">
@@ -288,7 +326,7 @@ m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pr
       <dl>
         <dt><code>app</code> · required string</dt><dd>Exact, nonempty bundle ID. Matching ignores ASCII case. A title or wildcard won’t match a bundle ID.</dd>
         <dt><code>float</code> · optional boolean</dt><dd><code>true</code> floats the window. <code>false</code> tiles it. Omit the field to keep its classification. Ignored windows stay ignored.</dd>
-        <dt><code>workspace</code> · optional string</dt><dd>Send the window to a named workspace, creating it if needed. By default, new windows join the visible workspace.</dd>
+        <dt><code>workspace</code> · optional string</dt><dd>Send the window to a named workspace, creating it if needed. By default, new windows join the workspace shown on the display they open on.</dd>
       </dl>
       <p>Rules run in file order when a window first appears. Later matches override only the fields they specify. Reloading does not reassign existing tiled or floating windows. Use <code>micwm float</code> or <code>micwm move-to-workspace web</code> to change the focused one.</p>
     </section>
@@ -306,12 +344,13 @@ m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pr
           <tr><td>⌥ Tab</td><td>Return to the previous workspace</td></tr>
           <tr><td>⌥ F</td><td>Zoom or restore the focused tile</td></tr>
           <tr><td>⌥ ⇧ Space</td><td>Toggle floating</td></tr>
-          <tr><td>⌥ ⇧ R</td><td>Retile the visible workspace</td></tr>
+          <tr><td>⌥ ⇧ R</td><td>Retile the focused workspace</td></tr>
           <tr><td>⌥ R</td><td>Enter resize mode</td></tr>
           <tr><td>H / J / K / L</td><td>In resize mode, adjust by 5%</td></tr>
           <tr><td>Escape</td><td>Leave resize mode</td></tr>
         </tbody>
       </table>
+      <p>The <a href="#monitors">monitor commands</a> have no default shortcuts.</p>
       <p>Option + Tab leaves the macOS Command + Tab app switcher alone. If your terminal or editor needs Option + Tab, change or remove that binding in <code>init.lua</code>.</p>
     </section>
 
@@ -320,26 +359,29 @@ m.rule { app = "com.apple.Safari", float = false, workspace = "web" }</code></pr
       <p>In a terminal, prefix each command with <code>micwm</code>. Inside <code>m.bind</code>, use the command alone. Replace <code>direction</code> with <code>left</code>, <code>down</code>, <code>up</code> or <code>right</code>.</p>
       <dl class="reference">
         <dt><code>focus direction</code> · <code>focus next</code> · <code>focus prev</code> · <code>focus target</code></dt>
-        <dd>Focus the nearest window in a direction, cycle through layout order with wraparound, or focus a specific window.</dd>
-        <dt><code>move direction</code></dt><dd>Move the focused tile in that direction within its layout.</dd>
+        <dd>Focus the nearest window in a direction, cycle through layout order with wraparound, or focus a specific window. A direction with no window on that side continues to the <a href="#monitors">display</a> on that side.</dd>
+        <dt><code>move direction</code></dt><dd>Move the focused tile in that direction within its layout. It stays on its workspace.</dd>
         <dt><code>swap target</code></dt><dd>Exchange the focused tile with another tiled window.</dd>
         <dt><code>resize direction percent</code></dt><dd>Move an edge by a percentage of the parent split. Give a nonzero integer between −100 and 100 without a percent sign. For example, <code>resize left 5</code>.</dd>
         <dt><code>split direction</code></dt><dd>Choose which side of the focused tile receives the next new window.</dd>
         <dt><code>zoom</code></dt><dd>Show the focused tile alone without changing the layout. Repeat to restore. Moving focus ends zoom.</dd>
-        <dt><code>float</code></dt><dd>Switch the focused window between floating and tiled. A window that starts to float is centered, 60% as wide and 70% as tall as the screen inside the gaps. For the focused window alone on the whole screen, use <code>zoom</code>.</dd>
-        <dt><code>retile</code></dt><dd>Return manually moved tiles to their places and clear learned sizes on the visible workspace.</dd>
+        <dt><code>float</code></dt><dd>Switch the focused window between floating and tiled. A window that starts to float is centered, 60% as wide and 70% as tall as its display inside the gaps. For the focused window alone on the whole display, use <code>zoom</code>.</dd>
+        <dt><code>retile</code></dt><dd>Return manually moved tiles to their places and clear learned sizes on the focused workspace.</dd>
         <dt><code>close</code></dt><dd>Ask the focused window to close.</dd>
-        <dt><code>workspace name</code> · <code>workspace back</code></dt><dd>Show or create a workspace, or go back to the last one.</dd>
+        <dt><code>workspace name</code> · <code>workspace back</code></dt><dd>Show a workspace on its display, create one on the focused display, or go back to the last one.</dd>
         <dt><code>move-to-workspace name [--follow]</code></dt><dd>Send the focused window to a workspace. Add <code>--follow</code> to go with it.</dd>
         <dt><code>move-app bundle-id name</code></dt><dd>Send every window of an app to a workspace, for example <code>micwm move-app com.spotify.client 9</code>. An app with no windows is not an error.</dd>
-        <dt><code>layout bsp</code></dt><dd>Choose binary splitting for the visible workspace. BSP is the only supported engine.</dd>
+        <dt><code>focus-monitor direction</code> · <code>focus-monitor next</code> · <code>focus-monitor prev</code></dt><dd>Focus the display on that side and the focused window of the workspace it shows, or go through the displays from left to right, then top to bottom. An empty display can be focused too. See <a href="#monitors">Monitors</a>.</dd>
+        <dt><code>move-to-monitor direction</code> · <code>next</code> · <code>prev</code></dt><dd>Send the focused window to the workspace shown on that display. The focus goes with it. With a display there and no focused window, this is an error.</dd>
+        <dt><code>move-workspace-to-monitor direction</code> · <code>next</code> · <code>prev</code></dt><dd>Show the focused workspace on that display, which becomes its home and gets the focus. The display left behind shows the previously focused workspace if that one belongs to it, otherwise its oldest workspace or a new empty one.</dd>
+        <dt><code>layout bsp</code></dt><dd>Choose binary splitting for the focused workspace. BSP is the only supported engine.</dd>
         <dt><code>mode name</code></dt><dd>Activate a declared binding mode or return with <code>mode default</code>.</dd>
-        <dt><code>shortcuts</code></dt><dd>Show every key binding in a panel at the right edge of the screen, mode by mode. Press it again, <kbd>esc</kbd>, or any other micwm key to hide it; it also hides after 10 seconds. The built-in keys bind it to <kbd>Option</kbd> + <kbd>Shift</kbd> + <kbd>?</kbd>.</dd>
+        <dt><code>shortcuts</code></dt><dd>Show every key binding in a panel at the right edge of the focused display, mode by mode. Press it again, <kbd>esc</kbd>, or any other micwm key to hide it; it also hides after 10 seconds. The built-in keys bind it to <kbd>Option</kbd> + <kbd>Shift</kbd> + <kbd>?</kbd>.</dd>
         <dt><code>settings</code></dt><dd>Open the <a href="#settings-window">settings window</a>, or bring the open one to the front.</dd>
         <dt><code>exec shell command</code></dt><dd>Run the rest of the line with <code>/bin/sh -c</code> in your home folder, without waiting. For example, <code>m.bind("alt-return", "exec open -na Terminal")</code>. The daemon started at login has a short <code>PATH</code>, so open apps with <code>open -a</code> and give other tools by full path. Failures appear in the log.</dd>
       </dl>
       <h3>How to target a window</h3>
-      <p><code>focused</code> means the current window or visible workspace. Use an ID from <code>micwm ls</code>, such as <code>window:5121</code> or <code>workspace:2</code>. A workspace ID can differ from its name.</p>
+      <p><code>focused</code> means the current window or the focused workspace. Use an ID from <code>micwm ls</code>, such as <code>window:5121</code> or <code>workspace:2</code>. A workspace ID can differ from its name.</p>
       <p>For windows, use a bundle ID, its final component (like <code>finder</code>), or an exact single-word title. If several windows match, use an ID. A position such as <code>#2</code> counts from one, in tile order followed by floating windows. Workspace positions use creation order. Quote the hash in a shell.</p>
       <pre><code>micwm ls windows
 micwm inspect focused
@@ -353,8 +395,8 @@ micwm swap finder</code></pre>
       <p>Run <code>micwm --help</code> for local help or <code>micwm --version</code> for the installed version. Short forms are <code>-h</code> and <code>-V</code>. Add <code>--json</code> for machine-readable daemon responses. Errors go to standard error with exit code 1.</p>
       <h3>Inspect and monitor</h3>
       <dl class="reference">
-        <dt><code>micwm ls [windows|workspaces]</code></dt><dd>List both sets by default, or select one.</dd>
-        <dt><code>micwm inspect target</code></dt><dd>Show details for a window or workspace.</dd>
+        <dt><code>micwm ls [windows|workspaces]</code></dt><dd>List both sets by default, or select one. With several displays, the full listing ends with the monitors.</dd>
+        <dt><code>micwm inspect target</code></dt><dd>Show details for a window or workspace. A workspace names its display.</dd>
         <dt><code>micwm whoami</code></dt><dd>Identify the window containing your current shell.</dd>
         <dt><code>micwm events [--json]</code></dt><dd>Stream one event per line. Control + C closes the stream.</dd>
         <dt><code>micwm debug windows</code></dt><dd>List window classifications without starting the daemon.</dd>
@@ -366,7 +408,7 @@ micwm swap finder</code></pre>
         <dt><code>micwm server start</code></dt><dd>Start in the background through the installed LaunchAgent, or as a detached process if there is no agent.</dd>
         <dt><code>micwm server status</code></dt><dd>Check permissions, hotkeys and config errors. Add <code>-v</code> or <code>--verbose</code> for recent Accessibility failures.</dd>
         <dt><code>micwm server stop</code></dt><dd>Restore parked windows, save the layout and exit.</dd>
-        <dt><code>micwm sync</code></dt><dd>Request a fresh scan of the screen and windows. Allow up to two seconds for the list to update.</dd>
+        <dt><code>micwm sync</code></dt><dd>Request a fresh scan of the displays and windows. Allow up to two seconds for the list to update.</dd>
         <dt><code>micwm reload</code></dt><dd>Read the current Lua file again.</dd>
         <dt><code>micwm telemetry status</code></dt><dd>Show what may be sent. <code>micwm telemetry usage on|off</code> and <code>micwm telemetry crashes on|off</code> change it without a restart; see <a href="#privacy">Privacy</a>.</dd>
         <dt><code>micwm onboarding [--here]</code></dt><dd>Open the setup window in the app when possible. Use <code>--here</code> to check permissions in this process.</dd>
@@ -384,7 +426,7 @@ micwm swap finder</code></pre>
         <dt><code>MICWM_SIGN_IDENTITY</code></dt><dd>Code signing identity for <code>scripts/bundle.sh</code>. This affects builds only.</dd>
       </dl>
       <h3>Saved state</h3>
-      <p><code>state.json</code> stores positions for crash recovery. Beside it, <code>layout.json</code> remembers workspaces, tiling, floating windows and the visible workspace. Windows that still have the same ID, process and app can return to their old places. Restarted apps create new windows.</p>
+      <p><code>state.json</code> stores positions for crash recovery. Beside it, <code>layout.json</code> remembers workspaces, the display each one belongs to, tiling, floating windows and the workspace each display shows. Windows that still have the same ID, process and app can return to their old places. Restarted apps create new windows.</p>
       <p>A dry run uses <code>state.json.dry-run</code> and <code>layout.json.dry-run</code> by default. Give each separate instance its own state directory and socket. Run only one instance that moves windows.</p>
       <p>The <code>onboarded</code> file beside the state file records that setup has closed. Remove just that marker to show the setup again at the next eligible start.</p>
       <p><code>telemetry.json</code> beside it holds your telemetry choices. <code>crash.json</code> appears only after a crash and is deleted at the next start.</p>
@@ -421,7 +463,7 @@ scripts/install.sh --yes</code></pre>
       <h3>A key does nothing</h3>
       <p>Check <code>micwm server status</code> for registration conflicts. Check the mode in the menu bar, then run <code>micwm mode default</code> if needed. A custom file needs explicit bindings for the shortcuts you want to keep.</p>
       <h3>A window overlaps another</h3>
-      <p>Try <code>micwm retile</code> after moving a tile manually. A fixed-size app can refuse the requested size. Minimized and native fullscreen windows leave the layout until restored. On extra displays parked windows may remain visible. Use one display for this preview.</p>
+      <p>Try <code>micwm retile</code> after moving a tile manually. A fixed-size app can refuse the requested size. Minimized and native fullscreen windows leave the layout until restored.</p>
       <h3>Find a failure</h3>
       <pre><code>micwm server status -v
 tail -f ~/Library/Logs/micwm/micwm.log</code></pre>

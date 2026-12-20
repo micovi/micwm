@@ -84,7 +84,7 @@ fn move_to_workspace_parks_the_window_and_stays() {
     assert_eq!(set_frames(&effects), vec![(1, SCREEN), (2, parked(SCREEN))]);
     assert_eq!(focus_effect(&effects), Some(1));
     assert_eq!(events(&effects), vec![focused(1, 1)]);
-    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    assert_eq!(current(&world), WorkspaceId(1));
     let web = world.workspace_by_id(WorkspaceId(2)).unwrap();
     assert_eq!(
         (web.tiled, web.focused, web.visible),
@@ -98,7 +98,10 @@ fn move_to_the_same_workspace_changes_nothing() {
     let mut world = world_with(1);
     assert_eq!(run(&mut world, "move-to-workspace 1"), vec![]);
     assert_eq!(
-        fail(&mut World::new(config(), SCREEN), "move-to-workspace 2"),
+        fail(
+            &mut World::new(config(), MonitorInfo::primary(SCREEN)),
+            "move-to-workspace 2"
+        ),
         Error::NoFocusedWindow
     );
 }
@@ -154,11 +157,13 @@ fn fullscreen_window_moves_without_frames_and_tiles_on_return() {
 }
 
 #[test]
-fn screen_change_moves_parked_windows_to_the_new_corner() {
+fn a_monitor_change_moves_parked_windows_to_the_new_corner() {
     let mut world = world_with(1);
     run(&mut world, "workspace 2");
     let effects = world
-        .apply(Input::ScreenChanged(Rect::new(0, 0, 800, 500)))
+        .apply(monitors_changed(vec![MonitorInfo::primary(Rect::new(
+            0, 0, 800, 500,
+        ))]))
         .unwrap();
     assert_eq!(
         set_frames(&effects),
@@ -178,14 +183,14 @@ fn a_layout_without_an_engine_falls_back_to_bsp() {
             settings,
             ..Config::default()
         },
-        SCREEN,
+        MonitorInfo::primary(SCREEN),
     );
     assert_eq!(world.workspaces()[0].layout, LayoutKind::Bsp);
 }
 
 fn visible_after(world: &mut World, text: &str) -> u32 {
     run(world, text);
-    world.monitor().visible.0
+    current(world).0
 }
 
 #[test]
@@ -205,7 +210,7 @@ fn workspace_back_focuses_and_brings_back_windows() {
     let mut world = world_with(1);
     run(&mut world, "workspace 2");
     let effects = run(&mut world, "workspace back");
-    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    assert_eq!(current(&world), WorkspaceId(1));
     assert_eq!(focus_effect(&effects), Some(1));
     assert_eq!(set_frames(&effects), vec![(1, SCREEN)]);
 }
@@ -216,7 +221,7 @@ fn workspace_back_without_a_previous_one_does_nothing() {
     let revision = world.revision();
     assert_eq!(run(&mut world, "workspace back"), vec![]);
     assert_eq!(world.revision(), revision);
-    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    assert_eq!(current(&world), WorkspaceId(1));
 }
 
 #[test]
@@ -227,9 +232,9 @@ fn workspace_back_follows_a_switch_made_by_native_focus() {
     run(&mut world, "workspace 1");
     world.apply(Input::WindowFocused(id(1))).unwrap();
     world.apply(Input::WindowFocused(id(2))).unwrap();
-    assert_eq!(world.monitor().visible, WorkspaceId(2));
+    assert_eq!(current(&world), WorkspaceId(2));
     run(&mut world, "workspace back");
-    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    assert_eq!(current(&world), WorkspaceId(1));
 }
 
 #[test]
@@ -248,16 +253,16 @@ fn a_workspace_named_back_is_not_reached_by_workspace_back() {
     world.apply(appear(2, WindowKind::Tiled)).unwrap();
     assert_eq!(world.window(id(2)).unwrap().workspace, WorkspaceId(2));
     assert_eq!(run(&mut world, "workspace back"), vec![]);
-    assert_eq!(world.monitor().visible, WorkspaceId(1));
+    assert_eq!(current(&world), WorkspaceId(1));
     run(&mut world, "focus window:2");
-    assert_eq!(world.monitor().visible, WorkspaceId(2));
+    assert_eq!(current(&world), WorkspaceId(2));
 }
 
 #[test]
 fn move_to_workspace_with_follow_shows_it_and_keeps_the_focus() {
     let mut world = world_with(2);
     let effects = run(&mut world, "move-to-workspace web --follow");
-    assert_eq!(world.monitor().visible, WorkspaceId(2));
+    assert_eq!(current(&world), WorkspaceId(2));
     assert_eq!(world.focused_window(), Some(id(2)));
     assert_eq!(world.window(id(2)).unwrap().workspace, WorkspaceId(2));
     assert_eq!(set_frames(&effects), vec![(2, SCREEN), (1, parked(SCREEN))]);
@@ -280,7 +285,7 @@ fn move_to_the_same_workspace_with_follow_changes_nothing() {
     assert_eq!(run(&mut world, "move-to-workspace --follow 1"), vec![]);
     assert_eq!(
         fail(
-            &mut World::new(config(), SCREEN),
+            &mut World::new(config(), MonitorInfo::primary(SCREEN)),
             "move-to-workspace 2 --follow"
         ),
         Error::NoFocusedWindow

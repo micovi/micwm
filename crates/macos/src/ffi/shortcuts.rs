@@ -11,34 +11,11 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSBackingStoreType, NSBezierPath, NSColor,
-    NSFloatingWindowLevel, NSImage, NSImageResizingMode, NSScreen, NSStatusWindowLevel, NSView,
+    NSFloatingWindowLevel, NSImage, NSImageResizingMode, NSStatusWindowLevel, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
     NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSEdgeInsets, NSPoint, NSRect, NSSize, NSString};
-
-/// Where an overlay sits in the primary screen's usable area.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Place {
-    /// At the right edge, centered vertically, this far from the edge.
-    Right(f64),
-    /// At the bottom, centered horizontally, this far from the edge.
-    Bottom(f64),
-}
-
-/// The bottom-left corner of an overlay of `size` placed in `area`, which is given as
-/// `(x, y, width, height)`. `AppKit` coordinates: the origin is at the bottom left.
-fn origin(area: (f64, f64, f64, f64), size: (f64, f64), place: Place) -> (f64, f64) {
-    let (left, bottom, area_width, area_height) = area;
-    let (width, height) = size;
-    match place {
-        Place::Right(margin) => (
-            left + area_width - width - margin,
-            bottom + (area_height - height) / 2.0,
-        ),
-        Place::Bottom(margin) => (left + (area_width - width) / 2.0, bottom + margin),
-    }
-}
 
 /// Which way a window fades.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +115,8 @@ fn ease_out(context: &NSAnimationContext) {
     let _: () = unsafe { msg_send![context, setTimingFunction: &*function] };
 }
 
+use crate::geometry::FloatRect;
+
 /// The overlay window.
 pub struct OverlayWindow {
     window: Retained<NSWindow>,
@@ -182,37 +161,17 @@ impl OverlayWindow {
         }
     }
 
-    /// Shows `content`, `size` points large, at `place` in the primary screen's usable
-    /// area.
-    pub fn show(&self, mtm: MainThreadMarker, content: &NSView, size: (f64, f64), place: Place) {
-        let Some(screen) = NSScreen::screens(mtm).firstObject() else {
-            return;
-        };
-        let area = screen.visibleFrame();
-        let area = (
-            area.origin.x,
-            area.origin.y,
-            area.size.width,
-            area.size.height,
+    /// Shows `content` in a window at `frame` (Cocoa coordinates), on whichever screen
+    /// that is. A fade in rises into this frame.
+    pub fn show(&self, content: &NSView, frame: FloatRect) {
+        let frame = NSRect::new(
+            NSPoint::new(frame.x, frame.y),
+            NSSize::new(frame.w, frame.h),
         );
-        let (x, y) = origin(area, size, place);
-        let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(size.0, size.1));
         self.rest.set(Some(frame));
         self.window.setContentView(Some(content));
         self.window.setFrame_display(frame, true);
         self.window.orderFrontRegardless();
-    }
-
-    /// The height of the primary screen's usable area.
-    pub fn usable_height(mtm: MainThreadMarker) -> Option<f64> {
-        let screen = NSScreen::screens(mtm).firstObject()?;
-        Some(screen.visibleFrame().size.height)
-    }
-
-    /// The width of the primary screen's usable area.
-    pub fn usable_width(mtm: MainThreadMarker) -> Option<f64> {
-        let screen = NSScreen::screens(mtm).firstObject()?;
-        Some(screen.visibleFrame().size.width)
     }
 
     /// Raises the window above full-screen apps and the Dock.
@@ -387,21 +346,6 @@ impl Backdrop {
 mod tests {
     use super::*;
 
-    /// A 1512x982 screen with a 32 pt menu bar and a 70 pt Dock at the bottom.
-    const AREA: (f64, f64, f64, f64) = (0.0, 70.0, 1512.0, 880.0);
-
-    #[test]
-    fn an_overlay_at_the_right_is_centered_vertically() {
-        let at = origin(AREA, (440.0, 600.0), Place::Right(12.0));
-        assert_eq!(at, (1512.0 - 440.0 - 12.0, 70.0 + 140.0));
-    }
-
-    #[test]
-    fn an_overlay_at_the_bottom_is_centered_horizontally_above_the_dock() {
-        let at = origin(AREA, (512.0, 64.0), Place::Bottom(24.0));
-        assert_eq!(at, (500.0, 94.0));
-    }
-
     /// The binding has `Stretch` and `Tile` the wrong way round, which is why
     /// [`STRETCH`] exists. When this fails the binding was fixed: remove `STRETCH`
     /// and this test, and use `NSImageResizingMode::Stretch`.
@@ -483,18 +427,5 @@ mod tests {
     fn a_fade_ends_fully_visible_or_at_nothing() {
         assert!((Fade::In.alpha() - 1.0).abs() < f64::EPSILON);
         assert!(Fade::Out.alpha().abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn the_area_of_a_dock_at_the_left_moves_the_overlay() {
-        let area = (64.0, 0.0, 1448.0, 950.0);
-        assert_eq!(
-            origin(area, (448.0, 64.0), Place::Bottom(24.0)),
-            (564.0, 24.0)
-        );
-        assert_eq!(
-            origin(area, (440.0, 600.0), Place::Right(12.0)),
-            (1060.0, 175.0)
-        );
     }
 }

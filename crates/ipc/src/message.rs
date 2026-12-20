@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::view::{StatusView, WindowView, WorkspaceView};
+use crate::view::{MonitorView, StatusView, WindowView, WorkspaceView};
 
 /// What a client asks of the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,7 +20,7 @@ pub enum Request {
         /// The command text.
         text: String,
     },
-    /// List windows and workspaces. Answered with [`Reply::Listing`].
+    /// List windows, workspaces, and monitors. Answered with [`Reply::Listing`].
     Ls,
     /// Describe one window or workspace. Answered with [`Reply::Window`] or
     /// [`Reply::Workspace`].
@@ -129,6 +129,8 @@ pub struct Listing {
     pub windows: Vec<WindowView>,
     /// Every workspace, in creation order.
     pub workspaces: Vec<WorkspaceView>,
+    /// Every connected monitor, from left to right, then top to bottom.
+    pub monitors: Vec<MonitorView>,
 }
 
 /// Why a request failed.

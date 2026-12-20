@@ -15,19 +15,33 @@ use crate::window::WindowKind;
 /// The snapshot format this crate writes and reads.
 pub const SNAPSHOT_VERSION: u32 = 1;
 
-/// Workspaces, their layouts, and the windows on them.
+/// Workspaces, their layouts, the windows on them, and what each monitor shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     /// The format; [`SNAPSHOT_VERSION`] when written by this crate.
     pub version: u32,
     /// Every workspace, in creation order.
     pub workspaces: Vec<WorkspaceSnapshot>,
-    /// The name of the visible workspace.
+    /// The name of the focused workspace: the one shown on the focused monitor.
     pub visible: String,
-    /// The name of the workspace visible before it, for `workspace back`.
+    /// The name of the workspace that had the focus before it, for `workspace back`.
     pub previous: Option<String>,
     /// Every window that is not ignored, by ID.
     pub windows: Vec<WindowSnapshot>,
+    /// What each monitor shows: the connected ones first, then those that are gone
+    /// with what they showed last. No monitor and no workspace is listed twice. Empty
+    /// in files written before monitors were saved.
+    #[serde(default)]
+    pub monitors: Vec<MonitorSnapshot>,
+}
+
+/// What one monitor of a [`Snapshot`] shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonitorSnapshot {
+    /// The monitor's ID.
+    pub id: String,
+    /// The name of the workspace shown on it.
+    pub visible: String,
 }
 
 /// One workspace of a [`Snapshot`].
@@ -45,6 +59,10 @@ pub struct WorkspaceSnapshot {
     pub focused: Option<WindowId>,
     /// The zoomed window; always the focused one.
     pub zoomed: Option<WindowId>,
+    /// The ID of its home monitor, connected or not. `None`, as in files written
+    /// before homes were saved, means the primary monitor.
+    #[serde(default)]
+    pub home: Option<String>,
 }
 
 /// One window of a [`Snapshot`]. A window that was minimized or fullscreen is in no
@@ -62,8 +80,14 @@ pub struct WindowSnapshot {
     pub workspace: String,
     /// The effective kind, after rules and `float`: `tiled` or `floating`.
     pub kind: WindowKind,
-    /// Where the window sits while it floats.
+    /// Where the window sits while it floats, on the display it was put there.
     pub floating_frame: Rect,
+    /// The frame of that display. On another display, or once this one moved or
+    /// changed size, the window keeps its distance from the display's top-left corner
+    /// and is moved inside the usable area. `None`, as in files written before this
+    /// was saved, means the display that hosts the window's workspace at the restore.
+    #[serde(default)]
+    pub floating_display: Option<Rect>,
     /// The minimum size learned for it; zero on an axis without one.
     pub minimum: Size,
 }
@@ -87,7 +111,8 @@ fn malformed(text: String) -> SnapshotError {
 impl Snapshot {
     /// Checks that the snapshot describes a world this crate can build: a known
     /// version, unique valid workspace names with an engine, every window once, on a
-    /// known workspace, in the list that matches its kind.
+    /// known workspace, in the list that matches its kind, and every monitor once,
+    /// showing a known workspace that no other monitor shows.
     ///
     /// # Errors
     ///
@@ -105,6 +130,7 @@ impl Snapshot {
                 return Err(malformed(format!("no workspace `{name}`")));
             }
         }
+        self.check_monitors(&names)?;
         let windows = self.window_index(&names)?;
         let mut placed = BTreeSet::new();
         for workspace in &self.workspaces {
@@ -134,6 +160,26 @@ impl Snapshot {
             }
         }
         Ok(names)
+    }
+
+    fn check_monitors(&self, names: &BTreeSet<&str>) -> Result<(), SnapshotError> {
+        let mut ids = BTreeSet::new();
+        let mut shown = BTreeSet::new();
+        for monitor in &self.monitors {
+            let (id, name) = (monitor.id.as_str(), monitor.visible.as_str());
+            if !ids.insert(id) {
+                return Err(malformed(format!("monitor `{id}` is listed twice")));
+            }
+            if !names.contains(name) {
+                return Err(malformed(format!("no workspace `{name}`")));
+            }
+            if !shown.insert(name) {
+                return Err(malformed(format!(
+                    "workspace `{name}` is shown on two monitors"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn window_index(

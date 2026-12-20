@@ -1,6 +1,6 @@
 //! Carries out the effects of one `World::apply`, in the order the model gives them.
 
-use micwm_core::{Effect, Input, PlatformError, WindowId};
+use micwm_core::{Effect, Input, MonitorInfo, PlatformError, WindowId};
 
 use super::{Daemon, convert, describe};
 use crate::log;
@@ -51,13 +51,23 @@ impl<P: Desktop> Daemon<P> {
         }
     }
 
-    /// Reads the usable screen area again, in case a change went unnoticed.
-    pub(super) fn reread_screen(&mut self) {
-        match self.platform.screen() {
-            Ok(screen) => self.apply_logged(Input::ScreenChanged(screen)),
-            Err(error) => log::warn(&format!("cannot read the screen: {error}")),
+    /// Reads the monitors again, in case a change went unnoticed. A list that cannot
+    /// be read or is empty leaves the model with the monitors it has.
+    pub(super) fn reread_monitors(&mut self) {
+        match read_monitors(&self.platform) {
+            Ok(list) => self.apply_logged(Input::MonitorsChanged(list)),
+            Err(error) => log::warn(&format!("cannot read the displays: {error}")),
         }
     }
+}
+
+/// The monitors the platform reports, at least one.
+pub(super) fn read_monitors<P: Desktop>(platform: &P) -> Result<Vec<MonitorInfo>, PlatformError> {
+    let list = platform.monitors()?;
+    if list.is_empty() {
+        return Err(PlatformError::Failed("no display is listed".to_owned()));
+    }
+    Ok(list)
 }
 
 fn report(action: &str, window: WindowId, result: Result<(), PlatformError>) {

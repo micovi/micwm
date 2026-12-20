@@ -357,7 +357,7 @@ fn the_strip_lists_the_workspaces_of_the_menu_bar_item_in_its_order() {
 #[test]
 fn the_visible_pill_has_the_colour_of_the_focus_border() {
     let rig = Rig::showing();
-    let shown = rig.daemon.hud_shown.clone().unwrap();
+    let (shown, _) = rig.daemon.hud_shown.clone().unwrap();
     assert_eq!(shown.accent, BorderColor::Accent, "no border: the system's");
 
     let orange = BorderColor::Rgb {
@@ -580,4 +580,39 @@ fn stopping_stops_watching_the_keyboard() {
         Vec::<bool>::new(),
         "once"
     );
+}
+
+#[test]
+fn the_strip_follows_the_focused_monitor_and_marks_its_workspace() {
+    use micwm_core::{MonitorId, MonitorInfo, Rect};
+
+    let left = Rect::new(0, 0, 1000, 600);
+    let right = Rect::new(1000, 0, 800, 600);
+    let monitor = |id: &str, frame: Rect, primary: bool| MonitorInfo {
+        id: MonitorId(id.to_owned()),
+        name: id.to_owned(),
+        frame,
+        usable: frame,
+        primary,
+    };
+    let mut rig = Rig::showing();
+    rig.input(Input::MonitorsChanged(vec![
+        monitor("left", left, true),
+        monitor("right", right, false),
+    ]));
+    rig.platform.take_huds();
+    rig.platform.state().hud_areas.clear();
+
+    rig.ok("focus-monitor right");
+    let huds = rig.platform.take_huds();
+    assert_eq!(huds.len(), 1, "drawn again on the other monitor: {huds:?}");
+    assert_eq!(rig.platform.state().hud_areas, vec![right]);
+    let Some(Some(shown)) = huds.first() else {
+        panic!("the strip stays up: {huds:?}");
+    };
+    let mut marked = Vec::new();
+    for pill in &shown.pills {
+        marked.push(pill.visible);
+    }
+    assert_eq!(marked, vec![false, true], "only the focused workspace");
 }

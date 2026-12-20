@@ -5,11 +5,14 @@ use std::collections::BTreeMap;
 use crate::geometry::{Rect, Size};
 use crate::ids::{WindowId, WorkspaceId};
 use crate::layout::{BspEngine, LayoutEngine, LayoutKind};
+use crate::monitor::MonitorId;
 
 #[derive(Debug)]
 pub(super) struct Workspace {
     pub(super) id: WorkspaceId,
     pub(super) name: String,
+    /// The monitor this workspace belongs to.
+    pub(super) home: MonitorId,
     pub(super) engine: Box<dyn LayoutEngine>,
     pub(super) floating: Vec<WindowId>,
     /// The window that has focus while this workspace is visible. It may be fullscreen.
@@ -22,13 +25,14 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
-    pub(super) fn new(id: WorkspaceId, name: String, layout: LayoutKind) -> Self {
+    pub(super) fn new(id: WorkspaceId, name: String, layout: LayoutKind, home: MonitorId) -> Self {
         let engine = layout
             .engine()
             .unwrap_or_else(|_| Box::new(BspEngine::default()));
         Self {
             id,
             name,
+            home,
             engine,
             floating: Vec::new(),
             focused: None,

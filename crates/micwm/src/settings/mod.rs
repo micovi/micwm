@@ -152,6 +152,9 @@ fn workspace_of(command: &Command) -> Option<&str> {
         | Command::Float
         | Command::Split(_)
         | Command::WorkspaceBack
+        | Command::FocusMonitor(_)
+        | Command::MoveToMonitor(_)
+        | Command::MoveWorkspaceToMonitor(_)
         | Command::Layout(_)
         | Command::Close
         | Command::Retile

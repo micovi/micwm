@@ -8,7 +8,7 @@ use micwm_core::{BorderColor, BorderStyle, Rect, WindowId};
 use crate::error::Error;
 use crate::ffi::appkit::main_thread;
 use crate::ffi::border::{Paint, RingWindow, Stroke, primary_height};
-use crate::geometry::FloatRect;
+use crate::geometry::{FloatRect, ax_to_cocoa};
 
 /// The focus border. Lives on the main thread.
 pub struct FocusBorder {
@@ -35,7 +35,7 @@ impl FocusBorder {
             self.hide();
             return;
         };
-        let ring = to_cocoa(grown(frame, style.width), height);
+        let ring = ax_to_cocoa(grown(frame, style.width), height);
         self.ring.show(ring, window.0, stroke(style));
     }
 
@@ -53,15 +53,6 @@ fn grown(frame: Rect, width: u32) -> FloatRect {
         y: f64::from(frame.y) - width,
         w: f64::from(frame.w) + 2.0 * width,
         h: f64::from(frame.h) + 2.0 * width,
-    }
-}
-
-/// A rectangle in Accessibility space (top-left origin) in Cocoa space (bottom-left
-/// origin of the primary screen, `primary_height` tall).
-fn to_cocoa(rect: FloatRect, primary_height: f64) -> FloatRect {
-    FloatRect {
-        y: primary_height - (rect.y + rect.h),
-        ..rect
     }
 }
 
@@ -112,12 +103,27 @@ mod tests {
             h: 206.0,
         };
         assert_eq!(
-            to_cocoa(rect, 1000.0),
+            ax_to_cocoa(rect, 1000.0),
             FloatRect {
                 x: 7.0,
                 y: 777.0,
                 w: 306.0,
                 h: 206.0
+            }
+        );
+    }
+
+    #[test]
+    fn the_ring_of_a_window_on_a_display_left_of_and_above_the_primary_one_stays_there() {
+        // A 1920x1080 display left of a 1440x900 primary one, its top 180 pt higher.
+        let ring = grown(Rect::new(-1900, -160, 800, 600), 2);
+        assert_eq!(
+            ax_to_cocoa(ring, 900.0),
+            FloatRect {
+                x: -1902.0,
+                y: 458.0,
+                w: 804.0,
+                h: 604.0
             }
         );
     }

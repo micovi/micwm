@@ -5,15 +5,17 @@
 //! Where noted they need the Accessibility permission for the calling process; they
 //! never prompt.
 
-use micwm_core::{NativeState, Pid, PlatformError, Rect, WindowId, WindowKind};
+use micwm_core::{MonitorInfo, NativeState, Pid, PlatformError, Rect, WindowId, WindowKind};
 
 use crate::apps::should_manage;
 use crate::ax_error::{AxError, AxResult};
-use crate::backend::{screen_frame_rect, screen_rect};
+use crate::backend::monitor_list;
 use crate::classify::{AxAttributes, BUILTIN_EXCEPTIONS, classify};
 use crate::failures::{self, FailureLog, FailureRecord};
 use crate::ffi::appkit;
 use crate::ffi::ax::{self, Element};
+use crate::ffi::display;
+use crate::geometry::cocoa_to_ax;
 use crate::names;
 use crate::window;
 use crate::worker::{AX_TIMEOUT_SECONDS, dump_focused};
@@ -100,24 +102,66 @@ fn record<T>(
     None
 }
 
-/// The usable area of the primary screen: its visible frame, without menu bar and
-/// Dock, in Accessibility coordinates. Needs no permission.
+/// Every connected monitor, the primary one first, in Accessibility coordinates:
+/// what the backend reports to the model. Needs no permission.
 ///
 /// # Errors
 ///
-/// [`PlatformError::Failed`] off the main thread or without a screen.
-pub fn screen() -> Result<Rect, PlatformError> {
-    screen_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+/// [`PlatformError::Failed`] off the main thread, without a screen, and when macOS
+/// gives no screen a UUID.
+pub fn monitors() -> Result<Vec<MonitorInfo>, PlatformError> {
+    readable(monitor_list())
 }
 
-/// The full frame of the primary screen, menu bar and Dock included, in Accessibility
-/// coordinates. Needs no permission.
+/// A monitor list that has an entry, else the error for an unreadable one.
+fn readable(list: Option<Vec<MonitorInfo>>) -> Result<Vec<MonitorInfo>, PlatformError> {
+    match list {
+        Some(list) if !list.is_empty() => Ok(list),
+        Some(_) | None => Err(PlatformError::Failed(
+            "the displays cannot be read".to_owned(),
+        )),
+    }
+}
+
+/// One display as `NSScreen` reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedDisplay {
+    /// The name System Settings shows.
+    pub name: String,
+    /// The `CGDirectDisplayID`; it may change when the display is reconnected.
+    pub number: u32,
+    /// The UUID, the same across reconnects; `None` when macOS has none for it.
+    pub uuid: Option<String>,
+    /// The full frame in Accessibility coordinates.
+    pub frame: Rect,
+    /// The frame without menu bar and Dock, in Accessibility coordinates.
+    pub visible: Rect,
+    /// Pixels per point.
+    pub scale: f64,
+}
+
+/// Every display, the primary one first. Needs no permission.
 ///
 /// # Errors
 ///
 /// [`PlatformError::Failed`] off the main thread or without a screen.
-pub fn screen_frame() -> Result<Rect, PlatformError> {
-    screen_frame_rect().ok_or_else(|| PlatformError::Failed("the screen cannot be read".to_owned()))
+pub fn displays() -> Result<Vec<ProbedDisplay>, PlatformError> {
+    let unreadable = || PlatformError::Failed("the displays cannot be read".to_owned());
+    let mtm = appkit::main_thread().ok_or_else(unreadable)?;
+    let screens = appkit::screens(mtm);
+    let primary_height = screens.first().ok_or_else(unreadable)?.frame.h;
+    let mut found = Vec::with_capacity(screens.len());
+    for screen in screens {
+        found.push(ProbedDisplay {
+            uuid: display::uuid(screen.display),
+            number: screen.display,
+            name: screen.name,
+            frame: cocoa_to_ax(screen.frame, primary_height),
+            visible: cocoa_to_ax(screen.visible, primary_height),
+            scale: screen.scale,
+        });
+    }
+    Ok(found)
 }
 
 /// The apps the backend would manage, as pid and bundle ID. Needs no permission.
@@ -220,4 +264,24 @@ pub fn dump_window(pid: Pid) -> Result<String, PlatformError> {
     let element = Element::application(pid.0);
     let _ = element.set_timeout(AX_TIMEOUT_SECONDS);
     Ok(dump_focused(&element, &bundle_id)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_monitor_list_with_an_entry_is_readable() {
+        let list = vec![MonitorInfo::primary(Rect::new(0, 0, 800, 600))];
+        assert_eq!(readable(Some(list.clone())), Ok(list));
+    }
+
+    #[test]
+    fn a_missing_or_empty_monitor_list_is_an_error() {
+        let unreadable = Err(PlatformError::Failed(
+            "the displays cannot be read".to_owned(),
+        ));
+        assert_eq!(readable(None), unreadable);
+        assert_eq!(readable(Some(Vec::new())), unreadable);
+    }
 }

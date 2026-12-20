@@ -8,6 +8,7 @@
 
 use crate::geometry::Rect;
 use crate::ids::WindowId;
+use crate::monitor::MonitorInfo;
 use crate::window::WindowInfo;
 
 /// Why a platform call did not succeed.
@@ -63,13 +64,13 @@ pub trait Platform {
     /// A [`PlatformError`] when the list cannot be built at all.
     fn sweep(&mut self) -> Result<Vec<WindowInfo>, PlatformError>;
 
-    /// The usable area of the monitor, for
-    /// [`Input::ScreenChanged`](crate::Input::ScreenChanged).
+    /// Every connected monitor, for
+    /// [`Input::MonitorsChanged`](crate::Input::MonitorsChanged).
     ///
     /// # Errors
     ///
-    /// A [`PlatformError`] when the screen cannot be read.
-    fn screen(&self) -> Result<Rect, PlatformError>;
+    /// A [`PlatformError`] when the displays cannot be read.
+    fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError>;
 }
 
 #[cfg(test)]
@@ -111,8 +112,8 @@ mod tests {
             ])
         }
 
-        fn screen(&self) -> Result<Rect, PlatformError> {
-            Ok(Rect::new(0, 0, 800, 600))
+        fn monitors(&self) -> Result<Vec<MonitorInfo>, PlatformError> {
+            Ok(vec![MonitorInfo::primary(Rect::new(0, 0, 800, 600))])
         }
     }
 
@@ -136,7 +137,8 @@ mod tests {
     #[test]
     fn effects_map_onto_the_platform() {
         let mut fake = Fake::default();
-        let mut world = World::new(Config::default(), fake.screen().unwrap());
+        let primary = fake.monitors().unwrap().remove(0);
+        let mut world = World::new(Config::default(), primary);
         let sweep = fake.sweep().unwrap();
         let effects = world.apply(Input::Sweep(sweep)).unwrap();
         assert_eq!(perform(&mut fake, effects), vec![]);
@@ -164,7 +166,10 @@ mod tests {
             hung: Some(WindowId(1)),
             ..Fake::default()
         };
-        let mut world = World::new(Config::default(), Rect::new(0, 0, 800, 600));
+        let mut world = World::new(
+            Config::default(),
+            MonitorInfo::primary(Rect::new(0, 0, 800, 600)),
+        );
         let effects = world
             .apply(Input::WindowAppeared(info(1, "a", WindowKind::Tiled)))
             .unwrap();

@@ -80,13 +80,13 @@ impl LayoutFile {
 
 #[cfg(test)]
 mod tests {
-    use micwm_core::{Command, Config, Input, World};
+    use micwm_core::{Command, Config, Input, MonitorInfo, World};
 
     use super::*;
     use crate::testing::{SCREEN, TempDir, info};
 
     fn snapshot() -> Snapshot {
-        let mut world = World::new(Config::default(), SCREEN);
+        let mut world = World::new(Config::default(), MonitorInfo::primary(SCREEN));
         world
             .apply(Input::Sweep(vec![info(1, "a"), info(2, "b")]))
             .unwrap();
