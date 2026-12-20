@@ -25,6 +25,8 @@ use objc2_foundation::{
     NSNotificationCenter, NSNotificationName, NSObject, NSPoint, NSRect, NSSize, NSString,
 };
 
+use micwm_core::{Modifier, Modifiers};
+
 use crate::apps::{ActivationPolicy, AppInfo};
 use crate::geometry::FloatRect;
 
@@ -260,6 +262,87 @@ pub fn observe_clicks(
     // so the non-`Send` handler never leaves its thread.
     NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseUp, &block)
         .map(ClickMonitor)
+}
+
+/// What a global monitor saw in another app. It carries no key code and no position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watched {
+    /// The modifiers held changed; these are held now.
+    Modifiers(Modifiers),
+    /// A key went down that no hotkey took.
+    Key,
+    /// A mouse button went down, or the mouse moved with one held.
+    Pointer,
+}
+
+/// A global monitor for modifiers, keys and the pointer. Dropping it removes it.
+pub struct InputMonitor(Retained<AnyObject>);
+
+impl Drop for InputMonitor {
+    fn drop(&mut self) {
+        // SAFETY: the object is the monitor `addGlobalMonitorForEvents` returned, and
+        // it is removed exactly once.
+        unsafe { NSEvent::removeMonitor(&self.0) };
+    }
+}
+
+impl std::fmt::Debug for InputMonitor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InputMonitor").finish_non_exhaustive()
+    }
+}
+
+/// Calls `handler` on the main thread for each modifier change, key press, mouse press
+/// and drag in another app. Key events arrive only with the Accessibility permission.
+/// The events are copies and cannot be changed or swallowed.
+#[must_use]
+pub fn observe_input(
+    _mtm: MainThreadMarker,
+    handler: impl Fn(Watched) + 'static,
+) -> Option<InputMonitor> {
+    let mask = NSEventMask::FlagsChanged
+        | NSEventMask::KeyDown
+        | NSEventMask::LeftMouseDown
+        | NSEventMask::RightMouseDown
+        | NSEventMask::OtherMouseDown
+        | NSEventMask::LeftMouseDragged;
+    let block = RcBlock::new(move |event: NonNull<NSEvent>| {
+        // SAFETY: AppKit passes a valid event that lives for the call.
+        let event = unsafe { event.as_ref() };
+        handler(watched(event));
+    });
+    // The monitor is installed on the main thread (`_mtm`) and its block runs there,
+    // so the non-`Send` handler never leaves its thread.
+    NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block).map(InputMonitor)
+}
+
+/// What `event` is, for an event the mask of [`observe_input`] lets through.
+fn watched(event: &NSEvent) -> Watched {
+    let kind = event.r#type();
+    if kind == NSEventType::FlagsChanged {
+        return Watched::Modifiers(modifiers(event.modifierFlags()));
+    }
+    if kind == NSEventType::KeyDown {
+        return Watched::Key;
+    }
+    Watched::Pointer
+}
+
+/// The four modifiers micwm knows. Caps lock, fn and the keypad flag are left out.
+fn modifiers(flags: NSEventModifierFlags) -> Modifiers {
+    let pairs = [
+        (NSEventModifierFlags::Control, Modifier::Ctrl),
+        (NSEventModifierFlags::Option, Modifier::Alt),
+        (NSEventModifierFlags::Shift, Modifier::Shift),
+        (NSEventModifierFlags::Command, Modifier::Cmd),
+    ];
+    let mut held = Modifiers::NONE;
+    for (flag, modifier) in pairs {
+        if flags.contains(flag) {
+            held = held.with(modifier);
+        }
+    }
+    held
 }
 
 /// Runs the application event loop until [`stop_app`]. Carbon hotkey events and
@@ -581,5 +664,32 @@ impl Drop for StatusItem {
         self.menu.removeAllItems();
         self.item.setMenu(None);
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_lock_and_fn_are_not_modifiers() {
+        let flags = NSEventModifierFlags::Option
+            | NSEventModifierFlags::CapsLock
+            | NSEventModifierFlags::Function;
+        assert_eq!(modifiers(flags), Modifiers::NONE.with(Modifier::Alt));
+    }
+
+    #[test]
+    fn all_four_modifiers_are_read() {
+        let flags = NSEventModifierFlags::Control
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Shift
+            | NSEventModifierFlags::Command;
+        assert_eq!(modifiers(flags).to_vec(), Modifier::ALL.to_vec());
+    }
+
+    #[test]
+    fn no_flags_are_no_modifiers() {
+        assert_eq!(modifiers(NSEventModifierFlags::empty()), Modifiers::NONE);
     }
 }
