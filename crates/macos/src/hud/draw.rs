@@ -16,8 +16,21 @@ pub const RADIUS: f64 = HEIGHT / 2.0;
 pub const PILL_RADIUS: f64 = PILL_H / 2.0;
 /// How much of what is behind the strip its paper hides.
 const PAPER_ALPHA: f64 = 0.8;
+/// How much of what is behind the stand-in for glass it hides.
+const STAND_IN_ALPHA: f64 = 0.9;
+/// The stand-in for light glass and for dark glass: neutral greys.
+const STAND_IN: [Paint; 2] = [Paint::Srgb(0.92, 0.92, 0.94), Paint::Srgb(0.17, 0.17, 0.19)];
+/// How much of the stand-in the fill of the visible pill hides, in place of a tint.
+const TINT_ALPHA: f64 = 0.85;
+/// How much of the accent colour is washed over the tinted glass of the visible pill.
+/// How strong a tint comes out depends on what is behind the glass; with the wash the
+/// pill has the accent's hue whatever is there, and the ink chosen for that colour can
+/// be read.
+const WASH_ALPHA: f64 = 0.3;
 /// The opacity of the icons of a workspace that is not on screen.
 const DIMMED: f64 = 0.7;
+/// The same on glass, where what is behind already shows through everything.
+const DIMMED_ON_GLASS: f64 = 0.85;
 /// The height of the count on an icon, and its width for one digit.
 const BADGE: f64 = 16.0;
 /// The radius of the dot under the focused app.
@@ -133,25 +146,34 @@ struct Ink {
     ground: Ground,
 }
 
-/// The ink of a pill. On a light fill everything is drawn with the day palette (see
-/// [`contents`]), where `Label` is the dark ink.
-const fn ink(visible: bool, light_fill: bool) -> Ink {
-    match (visible, light_fill) {
-        (false, _) => Ink {
+/// The ink of a pill on `surface`. On a light fill everything is drawn with the day
+/// palette (see [`on_fill`]), where `Label` is the dark ink. On glass the roles are
+/// `AppKit`'s label colours (see [`inked`]), and a name has the strongest of them:
+/// anything can be behind it.
+const fn ink(visible: bool, light_fill: bool, surface: Surface) -> Ink {
+    match (visible, light_fill, surface) {
+        (false, _, Surface::Paper) => Ink {
             name: Role::Secondary,
             detail: Role::Tertiary,
             icons: DIMMED,
             chip: (Role::Quaternary, 0.6),
             ground: Ground::Strip,
         },
-        (true, false) => Ink {
+        (false, _, Surface::Glass | Surface::StandIn) => Ink {
+            name: Role::Label,
+            detail: Role::Secondary,
+            icons: DIMMED_ON_GLASS,
+            chip: (Role::Quaternary, 1.0),
+            ground: Ground::Strip,
+        },
+        (true, false, _) => Ink {
             name: Role::White,
             detail: Role::White,
             icons: 1.0,
             chip: (Role::White, 0.25),
             ground: Ground::DarkFill,
         },
-        (true, true) => Ink {
+        (true, true, _) => Ink {
             name: Role::Label,
             detail: Role::Label,
             icons: 1.0,
@@ -221,7 +243,7 @@ fn app(p: &Painter, app: &PillApp, at: Box2, ink: Ink, icon: &dyn Fn(&str) -> Op
 
 /// Draws the number of apps of a compact pill on a small chip, so that it does not
 /// read as part of the name. The chip is `COUNT_PAD` wider than the text on each side.
-fn app_count(p: &Painter, apps: usize, at: (f64, f64)) {
+fn app_count(p: &Painter, apps: usize, at: (f64, f64), ink: Ink) {
     let text = apps.to_string();
     let width = float(text.chars().count()) * NAME_CHAR;
     let chip = rect(
@@ -230,16 +252,17 @@ fn app_count(p: &Painter, apps: usize, at: (f64, f64)) {
         width + 2.0 * COUNT_PAD,
         COUNT_H,
     );
-    p.set_alpha(0.6);
-    p.fill(chip, COUNT_H / 2.0, Role::Quaternary);
+    let (role, alpha) = ink.chip;
+    p.set_alpha(alpha);
+    p.fill(chip, COUNT_H / 2.0, role);
     p.set_alpha(1.0);
     let top = at.1 - line_height(CHIP) / 2.0;
     let middle = chip.x + chip.w / 2.0;
-    p.text(&text, (middle, top), (CHIP, Role::Secondary), Align::Center);
+    p.text(&text, (middle, top), (CHIP, ink.name), Align::Center);
 }
 
 /// What the pill of the visible workspace is filled with.
-fn accent(strip: &Strip) -> Paint {
+pub(super) fn accent(strip: &Strip) -> Paint {
     crate::border::paint(strip.accent)
 }
 
@@ -278,46 +301,152 @@ fn contents(
         more(p, chip, hidden, ink.name);
     }
     if let Some((apps, at)) = placed.count {
-        app_count(p, apps, at);
+        app_count(p, apps, at, ink);
     }
 }
 
-/// Draws one pill; the visible one is filled with `fill`, and what is on a light fill
-/// is drawn with the day palette whatever the appearance, dark on light.
-fn pill(
+/// What the strip is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// Paper over a blur. The paper is drawn with the strip, and the ink is the
+    /// palette's.
+    Paper,
+    /// Liquid Glass: a view behind the canvas, so nothing is drawn for it. The visible
+    /// pill is a glass of its own with its own canvas (see [`draw_visible`]) and is
+    /// left out here. The ink is `AppKit`'s label colours.
+    Glass,
+    /// A flat grey panel where glass cannot be rendered, in pictures: everything that
+    /// is on the glass, with the visible pill filled.
+    StandIn,
+}
+
+/// Runs `draw` with the ink of `surface`.
+fn inked(p: &Painter, surface: Surface, draw: impl FnOnce()) {
+    match surface {
+        Surface::Paper => draw(),
+        Surface::Glass | Surface::StandIn => p.on_glass(draw),
+    }
+}
+
+/// Draws what is under the pills of a strip `width` wide.
+fn ground(p: &Painter, width: f64, surface: Surface) {
+    let whole = rect(0.0, 0.0, width, HEIGHT);
+    match surface {
+        Surface::Paper => {
+            p.set_alpha(PAPER_ALPHA);
+            p.fill(whole, RADIUS, Role::Paper);
+            p.set_alpha(1.0);
+            p.stroke(whole, RADIUS, Role::Separator, 1.0);
+        }
+        Surface::Glass => {}
+        Surface::StandIn => {
+            let [light, dark] = STAND_IN;
+            p.set_alpha(STAND_IN_ALPHA);
+            p.fill_paint(whole, RADIUS, if p.is_dark() { dark } else { light });
+            p.set_alpha(1.0);
+            p.on_glass(|| p.stroke(whole, RADIUS, Role::Quaternary, 1.0));
+        }
+    }
+}
+
+/// Draws what is on the visible pill. What is on a light fill is drawn with the day
+/// palette whatever the appearance, dark on light.
+fn on_fill(
     p: &Painter,
     pair: (&Pill, &PlacedPill),
     fill: Fill,
     icon: &dyn Fn(&str) -> Option<PathBuf>,
 ) {
-    let (pill, placed) = pair;
-    let ink = ink(pill.visible, fill.light);
-    if pill.visible {
-        p.fill_paint(placed.rect, PILL_RADIUS, fill.paint);
-    }
+    let ink = ink(true, fill.light, Surface::Paper);
     match ink.ground {
         Ground::LightFill => p.day(|| contents(p, pair, ink, icon)),
         Ground::Strip | Ground::DarkFill => contents(p, pair, ink, icon),
     }
 }
 
+/// Draws the visible pill: its fill, where the surface has none of its own, and
+/// what is on it.
+fn visible(
+    p: &Painter,
+    pair: (&Pill, &PlacedPill),
+    (fill, surface): (Fill, Surface),
+    icon: &dyn Fn(&str) -> Option<PathBuf>,
+) {
+    let frame = pair.1.rect;
+    match surface {
+        Surface::Paper => p.fill_paint(frame, PILL_RADIUS, fill.paint),
+        // The pill's own glass has a canvas of its own.
+        Surface::Glass => return,
+        Surface::StandIn => {
+            p.set_alpha(TINT_ALPHA);
+            p.fill_paint(frame, PILL_RADIUS, fill.paint);
+            p.set_alpha(1.0);
+        }
+    }
+    on_fill(p, pair, fill, icon);
+}
+
+/// Draws one pill of a strip on `look.1`; the visible one is filled with `look.0`.
+fn pill(
+    p: &Painter,
+    pair: (&Pill, &PlacedPill),
+    look: (Fill, Surface),
+    icon: &dyn Fn(&str) -> Option<PathBuf>,
+) {
+    if pair.0.visible {
+        visible(p, pair, look, icon);
+    } else {
+        let ink = ink(false, look.0.light, look.1);
+        inked(p, look.1, || contents(p, pair, ink, icon));
+    }
+}
+
+/// A strip with a place for everything, and what it is drawn on.
+#[derive(Debug, Clone, Copy)]
+pub struct Sheet<'a> {
+    /// What is shown.
+    pub strip: &'a Strip,
+    /// Where it goes.
+    pub placed: &'a Placed,
+    /// What it is drawn on.
+    pub surface: Surface,
+}
+
 /// Draws a placed strip. `icon` gives the bundle path of an app, if it is installed.
-pub fn draw(p: &Painter, strip: &Strip, placed: &Placed, icon: &dyn Fn(&str) -> Option<PathBuf>) {
-    let whole = rect(0.0, 0.0, placed.width, HEIGHT);
-    p.set_alpha(PAPER_ALPHA);
-    p.fill(whole, RADIUS, Role::Paper);
-    p.set_alpha(1.0);
-    p.stroke(whole, RADIUS, Role::Separator, 1.0);
+pub fn draw(p: &Painter, sheet: Sheet<'_>, icon: &dyn Fn(&str) -> Option<PathBuf>) {
+    let Sheet {
+        strip,
+        placed,
+        surface,
+    } = sheet;
+    ground(p, placed.width, surface);
     let fill = fill(strip);
     for placed_pill in &placed.pills {
         // A placed pill always comes from the strip it was placed for.
         if let Some(shown) = strip.pills.get(placed_pill.index) {
-            pill(p, (shown, placed_pill), fill, icon);
+            pill(p, (shown, placed_pill), (fill, surface), icon);
         }
     }
     if let Some((chip, hidden)) = placed.left_out {
-        more(p, chip, hidden, Role::Secondary);
+        inked(p, surface, || more(p, chip, hidden, Role::Secondary));
     }
+}
+
+/// Draws what is on the visible pill of `strip` when the pill is a tinted glass with
+/// a canvas of its own: `pair.1` is the pill placed alone. A thin wash of the accent
+/// colour goes under everything, and the ink follows how light that colour is, as on
+/// a fill.
+pub fn draw_visible(
+    p: &Painter,
+    strip: &Strip,
+    pair: (&Pill, &PlacedPill),
+    icon: &dyn Fn(&str) -> Option<PathBuf>,
+) {
+    let fill = fill(strip);
+    p.set_alpha(WASH_ALPHA);
+    p.fill_paint(pair.1.rect, PILL_RADIUS, fill.paint);
+    p.set_alpha(1.0);
+    on_fill(p, pair, fill, icon);
 }
 
 #[cfg(test)]
@@ -388,8 +517,32 @@ mod tests {
 
     #[test]
     fn a_pill_that_is_not_on_screen_ignores_the_fill() {
-        assert_eq!(ink(false, true), ink(false, false));
-        assert_eq!(ink(false, false).ground, Ground::Strip);
+        for surface in [Surface::Paper, Surface::Glass, Surface::StandIn] {
+            assert_eq!(ink(false, true, surface), ink(false, false, surface));
+            assert_eq!(ink(false, false, surface).ground, Ground::Strip);
+        }
+    }
+
+    #[test]
+    fn the_stand_in_has_the_ink_of_the_glass() {
+        for (visible, light_fill) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(
+                ink(visible, light_fill, Surface::StandIn),
+                ink(visible, light_fill, Surface::Glass)
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_on_glass_has_the_strongest_ink_and_paper_keeps_its_own() {
+        let glass = ink(false, false, Surface::Glass);
+        assert_eq!((glass.name, glass.detail), (Role::Label, Role::Secondary));
+        assert!(glass.icons > DIMMED && glass.icons < 1.0);
+        let paper = ink(false, false, Surface::Paper);
+        assert_eq!(
+            (paper.name, paper.detail),
+            (Role::Secondary, Role::Tertiary)
+        );
     }
 
     #[test]
@@ -399,9 +552,11 @@ mod tests {
             (true, Ground::LightFill, Role::Label),
         ];
         for (light_fill, ground, role) in cases {
-            let ink = ink(true, light_fill);
-            assert_eq!(ink.ground, ground);
-            assert_eq!((ink.name, ink.detail, ink.chip.0), (role, role, role));
+            for surface in [Surface::Paper, Surface::Glass, Surface::StandIn] {
+                let ink = ink(true, light_fill, surface);
+                assert_eq!(ink.ground, ground);
+                assert_eq!((ink.name, ink.detail, ink.chip.0), (role, role, role));
+            }
         }
     }
 

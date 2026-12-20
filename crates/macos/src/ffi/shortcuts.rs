@@ -148,6 +148,11 @@ impl OverlayWindow {
         self.window.setLevel(NSStatusWindowLevel);
     }
 
+    /// Takes the window's shadow away, for content that has a shadow of its own.
+    pub fn without_shadow(&self) {
+        self.window.setHasShadow(false);
+    }
+
     /// Makes a window that is off the screen fully transparent, so that a fade in
     /// starts from nothing. A window on the screen, also one that is fading out, keeps
     /// what it shows.

@@ -79,6 +79,43 @@ pub struct PlacedPill {
     pub count: Option<(usize, (f64, f64))>,
 }
 
+/// `rect` moved by `by`.
+const fn moved(rect: Box2, by: (f64, f64)) -> Box2 {
+    Box2 {
+        x: rect.x + by.0,
+        y: rect.y + by.1,
+        ..rect
+    }
+}
+
+impl PlacedPill {
+    /// The pill with everything in it moved by `by`: right and down.
+    #[must_use]
+    pub fn shifted(&self, by: (f64, f64)) -> Self {
+        let mut icons = Vec::new();
+        for icon in &self.icons {
+            icons.push(moved(*icon, by));
+        }
+        Self {
+            index: self.index,
+            rect: moved(self.rect, by),
+            name: self.name.clone(),
+            name_at: (self.name_at.0 + by.0, self.name_at.1 + by.1),
+            icons,
+            more: self.more.map(|(chip, hidden)| (moved(chip, by), hidden)),
+            count: self
+                .count
+                .map(|(apps, at)| (apps, (at.0 + by.0, at.1 + by.1))),
+        }
+    }
+
+    /// The pill as it is drawn alone, with its top-left corner at the origin.
+    #[must_use]
+    pub fn alone(&self) -> Self {
+        self.shifted((-self.rect.x, -self.rect.y))
+    }
+}
+
 /// What follows the name in a pill.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Detail {
@@ -437,6 +474,31 @@ mod tests {
         assert!(close(chip.x, last.x + last.w + ICON_GAP));
         assert!(close(chip.w, MORE_W));
         assert!(close(chip.x + chip.w + PILL_PAD, only.rect.x + only.rect.w));
+    }
+
+    #[test]
+    fn a_shifted_pill_moves_everything_in_it() {
+        let pill = PlacedPill {
+            index: 3,
+            rect: rect(100.0, 12.0, 200.0, 56.0),
+            name: "web".to_owned(),
+            name_at: (116.0, 40.0),
+            icons: vec![rect(160.0, 22.0, 36.0, 36.0)],
+            more: Some((rect(204.0, 22.0, 38.0, 36.0), 2)),
+            count: Some((4, (160.0, 40.0))),
+        };
+        let expected = PlacedPill {
+            index: 3,
+            rect: rect(0.0, 0.0, 200.0, 56.0),
+            name: "web".to_owned(),
+            name_at: (16.0, 28.0),
+            icons: vec![rect(60.0, 10.0, 36.0, 36.0)],
+            more: Some((rect(104.0, 10.0, 38.0, 36.0), 2)),
+            count: Some((4, (60.0, 28.0))),
+        };
+        assert_eq!(pill.alone(), expected);
+        assert_eq!(pill.shifted((0.0, 0.0)), pill);
+        assert_eq!(pill.alone().shifted((100.0, 12.0)), pill);
     }
 
     #[test]

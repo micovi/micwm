@@ -24,6 +24,37 @@ const DASH: [f64; 2] = [4.0, 3.0];
 const TILE_ROUNDING: f64 = 0.225;
 /// The size of the letter in that square, as a part of its height.
 const TILE_LETTER: f64 = 0.5;
+/// How much of the label colour the faintest shapes on glass have: letter tiles and
+/// chips. Dark on light glass and light on dark glass, since the label colour is.
+const GLASS_FILL: f64 = 0.14;
+
+/// The colour `role` has on glass: the label colours `AppKit` keeps readable on a
+/// translucent surface. `None` for a role that keeps its palette colour there.
+fn glass_color(role: Role) -> Option<Retained<NSColor>> {
+    match role {
+        Role::Label => Some(NSColor::labelColor()),
+        Role::Secondary => Some(NSColor::secondaryLabelColor()),
+        Role::Tertiary => Some(NSColor::tertiaryLabelColor()),
+        Role::Quaternary => Some(NSColor::labelColor().colorWithAlphaComponent(GLASS_FILL)),
+        Role::Separator
+        | Role::Card
+        | Role::Raised
+        | Role::Green
+        | Role::Red
+        | Role::OnLabel
+        | Role::White
+        | Role::Paper
+        | Role::Accent
+        | Role::Ledge
+        | Role::Sky
+        | Role::Sun
+        | Role::Tomato
+        | Role::Amber
+        | Role::Leaf
+        | Role::Night
+        | Role::Mint => None,
+    }
+}
 
 /// The path of a `width`-wide line just inside the edge of a rounded rectangle.
 fn edge(rect: Box2, radius: f64, width: f64) -> Retained<NSBezierPath> {
@@ -46,6 +77,8 @@ pub struct Painter {
     width: f64,
     height: f64,
     dark: Cell<bool>,
+    /// Whether what is drawn sits on glass; see [`Painter::on_glass`].
+    glass: Cell<bool>,
     pressed: bool,
     alpha: Cell<f64>,
 }
@@ -57,6 +90,7 @@ impl Painter {
             width: size.0,
             height: size.1,
             dark: Cell::new(dark),
+            glass: Cell::new(false),
             pressed,
             alpha: Cell::new(1.0),
         }
@@ -91,7 +125,10 @@ impl Painter {
     }
 
     fn color(&self, role: Role) -> Retained<NSColor> {
-        let color = ns_color(role, self.dark.get());
+        let on_glass = self.glass.get().then_some(role);
+        let color = on_glass
+            .and_then(glass_color)
+            .unwrap_or_else(|| ns_color(role, self.dark.get()));
         let alpha = self.alpha.get();
         if alpha < 1.0 {
             let base = color.alphaComponent();
@@ -318,6 +355,15 @@ impl Painter {
         let dark = self.dark.replace(false);
         draw();
         self.dark.set(dark);
+    }
+
+    /// Runs `draw` with the ink of a glass surface: text roles are `AppKit`'s label
+    /// colours and the faintest fill is a trace of the label colour, so both follow
+    /// the appearance the view is drawn in. The other roles keep the palette's colours.
+    pub fn on_glass(&self, draw: impl FnOnce()) {
+        let glass = self.glass.replace(true);
+        draw();
+        self.glass.set(glass);
     }
 
     /// Draws a scene filling `rect`.

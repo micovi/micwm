@@ -2,6 +2,11 @@
 //!
 //! `cargo run -p micwm-macos --example hud -- --snapshot <dir>` writes
 //! `<case>-<light|dark>.png` to `<dir>`. Nothing is shown on the screen.
+//!
+//! Liquid Glass cannot be rendered off screen, so these pictures have a flat grey
+//! panel in its place: they show the ink, the sizes and the spacing, not the glass.
+//! `paper-<case>-<light|dark>.png` is the strip of a system without glass, for two
+//! of the cases.
 
 use std::io::Write;
 use std::path::Path;
@@ -10,7 +15,7 @@ use std::process::ExitCode;
 use micwm_core::BorderColor;
 use micwm_macos::MainLoop;
 use micwm_macos::hud::layout::{self, Fit};
-use micwm_macos::hud::{Hud, Pill, PillApp, Strip};
+use micwm_macos::hud::{Hud, Look, Pill, PillApp, Strip};
 
 /// A width every sample fits in without shrinking.
 const WIDE: f64 = 1464.0;
@@ -203,15 +208,29 @@ fn fail(message: &dyn std::fmt::Display, code: u8) -> ExitCode {
     ExitCode::from(code)
 }
 
+/// The cases that are also drawn as on a system without glass.
+const ON_PAPER: [&str; 2] = ["usual", "light-colour"];
+
+/// The looks `name` is drawn in, each with what its files start with.
+fn looks(name: &str) -> Vec<(Look, &'static str)> {
+    let mut looks = vec![(Look::Glass, "")];
+    if ON_PAPER.contains(&name) {
+        looks.push((Look::Paper, "paper-"));
+    }
+    looks
+}
+
 fn write(hud: &Hud, dir: &Path) -> Result<(), String> {
     for (name, strip, width) in cases() {
-        for (dark, mode) in [(false, "light"), (true, "dark")] {
-            let path = dir.join(format!("{name}-{mode}.png"));
-            let png = hud
-                .render(&strip, width, dark)
-                .ok_or_else(|| format!("cannot render {name}"))?;
-            std::fs::write(&path, png)
-                .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        for (look, prefix) in looks(name) {
+            for (dark, mode) in [(false, "light"), (true, "dark")] {
+                let path = dir.join(format!("{prefix}{name}-{mode}.png"));
+                let png = hud
+                    .render(&strip, width, (look, dark))
+                    .ok_or_else(|| format!("cannot render {name}"))?;
+                std::fs::write(&path, png)
+                    .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+            }
         }
     }
     Ok(())
