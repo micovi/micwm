@@ -37,6 +37,7 @@
     <h2>Lua configuration</h2>
     <a href="#configuration">Your init.lua</a>
     <a href="#settings">Gaps &amp; layout</a>
+    <a href="#workspace-strip">Workspace strip</a>
     <a href="#settings-window">Settings window</a>
     <a href="#bindings">Key bindings</a>
     <a href="#modes">Modes</a>
@@ -158,7 +159,24 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
         <dd>Layout for new workspaces. The default <code>"bsp"</code> splits the available space into two rectangles at each step. Only BSP is implemented. The parser accepts <code>"niri"</code>, but a workspace created with it falls back to BSP. The command <code>layout niri</code> returns an error.</dd>
         <dt><code>border</code> · boolean or table</dt>
         <dd>A ring around the focused window. Off by default. <code>true</code> draws it in your macOS accent colour, 3 points wide. A table sets any of <code>width</code> (1–20 points), <code>radius</code> (0–40, the corner radius of your windows, default 16) and <code>color</code> (<code>"accent"</code> or <code>"#rrggbb"</code>), for example <code>m.set { border = { width = 4, color = "#ff8800" } }</code>. The ring sits outside the window, in the gap, so keep <code>gaps</code> at least as wide. Windows in front of the focused one cover it.</dd>
+        <dt><code>hud</code> · boolean</dt>
+        <dd>Whether the <a href="#workspace-strip">workspace strip</a> shows while the workspace modifier is held. Defaults to <strong>true</strong>.</dd>
       </dl>
+    </section>
+
+    <section id="workspace-strip">
+      <h2>Workspace strip</h2>
+      <p>Hold the workspace modifier (<kbd>Option</kbd> with the built-in keys) for 200 ms and a strip fades in at the bottom of the screen. Release the modifier and it fades out. It is there to look at: it takes no clicks and never takes the focus.</p>
+      <p>The strip has one pill per workspace: every workspace with a tiled or floating window, plus the visible one even when it is empty, in the order of the menu bar item. A pill shows the workspace name and the icon of each app on it. An app with several windows there has their count on its icon, and the app of the workspace's focused window has a dot under it. The pill of the visible workspace is filled with the focus border's colour (the accent colour when no border is set). The others are dimmed. When the strip would be wider than the screen, icons shrink, then the other pills show only their name and the number of apps, then pills are left out from the end with a <strong>+N</strong>.</p>
+      <ul>
+        <li>A micwm key such as <code>alt-3</code> or <code>alt-h</code> leaves the strip up, and it follows what the key did.</li>
+        <li>A key micwm does not bind, a click or a drag hides it until the modifier is released. The same holds during the 200 ms, so typing <code>alt-t</code> or dragging with <kbd>Option</kbd> held never shows it.</li>
+        <li>The trigger is the modifier, or modifiers, that every <code>workspace &lt;name&gt;</code> binding of the default mode has: <kbd>Option</kbd> with the built-in keys, <kbd>Control</kbd> and <kbd>Option</kbd> together if you bind <code>ctrl-alt-1</code> to <code>ctrl-alt-9</code>. If those bindings share no modifier, or there are none, there is no strip, and the log says so.</li>
+        <li>It does not appear over micwm's own windows (settings, setup) or while the shortcuts overlay is open.</li>
+      </ul>
+      <h3>Turn it off</h3>
+      <p>Put this in <code>init.lua</code>, or <code>"hud": false</code> in <a href="#settings-json"><code>settings.json</code></a>, or use the <strong>Workspace strip</strong> switch on the General page of the <a href="#settings-window">settings window</a>.</p>
+      <pre class="lua"><code>m.set { hud = false }</code></pre>
     </section>
 
     <section id="settings-window">
@@ -167,7 +185,7 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
       <pre class="lua"><code>m.bind("alt-comma", "settings")</code></pre>
       <dl>
         <dt>General</dt>
-        <dd>Gaps, the default layout, the focus border (on or off, width, radius, and a colour from five swatches), starting at login, and the two telemetry choices.</dd>
+        <dd>Gaps, the default layout, the focus border (on or off, width, radius, and a colour from five swatches), the <a href="#workspace-strip">workspace strip</a> (on or off), starting at login, and the two telemetry choices.</dd>
         <dt>Workspaces</dt>
         <dd>Which app opens on which workspace.</dd>
         <dt>Keys</dt>
@@ -194,6 +212,7 @@ m.set { gaps = <span id="gap-value">8</span>, default_layout = "bsp" }</code></p
   "default_layout": "bsp",
   "update_check": "daily",
   "border": { "width": 3, "radius": 16, "color": "accent" },
+  "hud": true,
   "app_workspaces": {
     "enabled": true,
     "apps": { "com.spotify.client": "9" }

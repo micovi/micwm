@@ -195,14 +195,15 @@ that left the layout while parked (minimized, app hidden) stays in `restore_fram
 ```rust
 struct Config { settings, bindings: BTreeMap<String, BTreeMap<KeyChord, Command>>, rules }
 enum UpdateCheck { Daily, Manual }
-struct Settings { gaps: u32, default_layout: LayoutKind, update_check: UpdateCheck }
+struct Settings { gaps: u32, default_layout: LayoutKind, update_check: UpdateCheck,
+                  border: Option<BorderStyle>, hud: bool }
 struct Rule { app: String, float: Option<bool>, workspace: Option<String> }
 const DEFAULT_MODE: &str = "default";
 impl Config { fn bind(&mut self, mode, chord, command); fn has_mode(&self, mode) -> bool;
               fn modes(&self) -> Vec<&str>; fn binding(&self, mode, chord) -> Option<&Command>; }
 ```
 
-The defaults are 8, `Bsp` and `Daily`. The daemon handles update scheduling.
+The defaults are 8, `Bsp`, `Daily`, no border and `hud` on. The daemon handles update scheduling.
 `default` exists even without an entry. Rules match the bundle ID without case.
 
 ## Layout engines

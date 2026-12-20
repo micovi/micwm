@@ -191,6 +191,47 @@ else: `MICWM_SOCKET=/tmp/m/d.sock MICWM_STATE=/tmp/m/state.json micwm server run
 `layout.json` next to the state file, whatever the state file is called.
 Two instances that both move windows would fight; do not run two real ones.
 
+### Workspace strip
+
+Hold the workspace modifier (alt with the built-in keys) for 200 ms and a strip fades
+in at the bottom of the screen. Release the modifier and it fades out.
+
+The strip has one pill per workspace: every workspace with a tiled or floating window,
+plus the visible one even when it is empty, in the order of the menu bar item. A pill
+shows the workspace name and the icon of each app on it. An app with several windows
+there has their count on its icon, and the app of the workspace's focused window has a
+dot under it. The pill of the visible workspace is filled with the focus border's
+colour (the accent colour when no border is set); the others are dimmed. When the
+strip would be wider than the screen, icons shrink, then the other pills show only
+their name and the number of apps, then pills are left out from the end with a `+N`.
+
+It is there to look at: it takes no clicks and never takes the focus.
+
+- A micwm key such as `alt-3` or `alt-h` leaves the strip up, and it follows what the
+  key did.
+- A key micwm does not bind, a click or a drag hides it until the modifier is released.
+  The same holds during the 200 ms, so typing `alt-t` or dragging with alt held never
+  shows it.
+- The trigger is the modifier, or modifiers, that every `workspace <name>` binding of
+  the default mode has: alt with the built-in keys, ctrl and alt together if you bind
+  `ctrl-alt-1` to `ctrl-alt-9`. If those bindings share no modifier, or there are
+  none, there is no strip, and the log says so.
+- It does not appear over micwm's own windows (settings, setup) or while the
+  [shortcuts overlay](#shortcuts-overlay) is open.
+
+To turn it off, use one of:
+
+```lua
+m.set { hud = false }   -- init.lua
+```
+
+```json
+{ "version": 1, "hud": false }
+```
+
+The second is `settings.json`; the "Workspace strip" switch on the General page of the
+settings window writes it for you.
+
 ### Settings window
 
 A window for the common settings, so they can be changed without editing Lua. Open it
@@ -207,8 +248,8 @@ choices again, so it shows what you changed elsewhere in the meantime. It has fo
 pages:
 
 - **General:** the gaps, the default layout, the focus border (on or off, width,
-  radius, and a colour from five swatches), starting at login, and the two telemetry
-  choices.
+  radius, and a colour from five swatches), the [workspace strip](#workspace-strip)
+  (on or off), starting at login, and the two telemetry choices.
 - **Workspaces:** which app opens on which workspace (see below).
 - **Keys:** the keys of `init.lua`, read-only, with a button that opens the file.
 - **Updates:** the running version, whether micwm looks for releases daily or only
@@ -263,6 +304,7 @@ script, then run `micwm reload`.
   "default_layout": "bsp",
   "update_check": "daily",
   "border": { "width": 3, "radius": 16, "color": "accent" },
+  "hud": true,
   "app_workspaces": {
     "enabled": true,
     "apps": { "com.spotify.client": "9" }
@@ -275,6 +317,8 @@ script, then run `micwm reload`.
   means no border.
 - `null` for `gaps`, `default_layout` or `update_check` means the same as leaving the
   key out: the built-in default.
+- `hud` is `true` or `false`: whether the [workspace strip](#workspace-strip) shows.
+  It is on when the key is left out.
 - Bundle IDs in `apps` are compared without case and written in lower case. The same
   bundle ID twice, in different case, is an error.
 - With `app_workspaces.enabled`, each app's new windows open on its workspace, like
