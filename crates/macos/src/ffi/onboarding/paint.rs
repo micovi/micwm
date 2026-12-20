@@ -312,6 +312,14 @@ impl Painter {
         self.dark.set(dark);
     }
 
+    /// Runs `draw` in the light palette whatever the appearance: what sits on a light
+    /// colour is drawn as it is by day, dark on light.
+    pub fn day(&self, draw: impl FnOnce()) {
+        let dark = self.dark.replace(false);
+        draw();
+        self.dark.set(dark);
+    }
+
     /// Draws a scene filling `rect`.
     pub fn scene(&self, which: Scene, rect: Box2) {
         scene::draw(which, rect, self.alpha.get());

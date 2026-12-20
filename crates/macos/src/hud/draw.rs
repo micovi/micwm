@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::ffi::border::Paint;
+use crate::ffi::border::{Paint, srgb};
 use crate::ffi::onboarding::{Align, Family, Font, Painter, Role, Weight};
 use crate::hud::layout::{HEIGHT, NAME_CHAR, Placed, PlacedPill};
 use crate::hud::{Pill, PillApp, Strip};
@@ -78,8 +78,48 @@ pub fn badge(windows: usize) -> Option<String> {
     }
 }
 
+/// One sRGB channel, 0 to 1, as linear light (WCAG 2).
+fn linear(channel: f64) -> f64 {
+    if channel <= 0.039_28 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The WCAG relative luminance above which white ink no longer reaches a contrast of
+/// 3 to 1, the least WCAG asks of large text and of marks: `1.05 / (L + 0.05) = 3`.
+const WHITE_INK_LIMIT: f64 = 0.3;
+
+/// The WCAG relative luminance of the sRGB colour `(r, g, b)`, each channel 0 to 1.
+fn luminance(r: f64, g: f64, b: f64) -> f64 {
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// Whether the sRGB colour `(r, g, b)`, each channel 0 to 1, is too light for white
+/// ink, so that what is drawn on it has to be dark.
+///
+/// White stays for as long as it has a contrast of 3 to 1. The point where black and
+/// white read alike (a luminance of 0.179) is not used: it would put dark ink on the
+/// system's blue and on a pure red, where white is what every app shows.
+#[must_use]
+pub fn light(r: f64, g: f64, b: f64) -> bool {
+    luminance(r, g, b) > WHITE_INK_LIMIT
+}
+
+/// What a pill is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ground {
+    /// The strip's paper: a workspace that is not on screen.
+    Strip,
+    /// The accent colour, dark enough for white ink.
+    DarkFill,
+    /// The accent colour, so light that the ink has to be dark.
+    LightFill,
+}
+
 /// The colours of a pill: the visible workspace is drawn on the strip's accent colour.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Ink {
     /// The name.
     name: Role,
@@ -87,25 +127,37 @@ struct Ink {
     detail: Role,
     /// The opacity of the icons.
     icons: f64,
-    /// Whether the pill is filled with the accent colour.
-    on_accent: bool,
+    /// The chip under `+N`: its colour and opacity.
+    chip: (Role, f64),
+    /// What the pill is drawn on.
+    ground: Ground,
 }
 
-const fn ink(visible: bool) -> Ink {
-    if visible {
-        Ink {
-            name: Role::White,
-            detail: Role::White,
-            icons: 1.0,
-            on_accent: true,
-        }
-    } else {
-        Ink {
+/// The ink of a pill. On a light fill everything is drawn with the day palette (see
+/// [`contents`]), where `Label` is the dark ink.
+const fn ink(visible: bool, light_fill: bool) -> Ink {
+    match (visible, light_fill) {
+        (false, _) => Ink {
             name: Role::Secondary,
             detail: Role::Tertiary,
             icons: DIMMED,
-            on_accent: false,
-        }
+            chip: (Role::Quaternary, 0.6),
+            ground: Ground::Strip,
+        },
+        (true, false) => Ink {
+            name: Role::White,
+            detail: Role::White,
+            icons: 1.0,
+            chip: (Role::White, 0.25),
+            ground: Ground::DarkFill,
+        },
+        (true, true) => Ink {
+            name: Role::Label,
+            detail: Role::Label,
+            icons: 1.0,
+            chip: (Role::Label, 0.15),
+            ground: Ground::LightFill,
+        },
     }
 }
 
@@ -151,11 +203,11 @@ fn app(p: &Painter, app: &PillApp, at: Box2, ink: Ink, icon: &dyn Fn(&str) -> Op
     let path = icon(&app.app_id);
     let fallback = letter(&app.app_id);
     p.set_alpha(ink.icons);
-    if ink.on_accent {
+    match ink.ground {
         // The letter of a missing icon has to be read on the accent colour.
-        p.night(|| p.app_icon(path.as_deref(), at, &fallback));
-    } else {
-        p.app_icon(path.as_deref(), at, &fallback);
+        Ground::DarkFill => p.night(|| p.app_icon(path.as_deref(), at, &fallback)),
+        // A light fill already has the day palette.
+        Ground::Strip | Ground::LightFill => p.app_icon(path.as_deref(), at, &fallback),
     }
     p.set_alpha(1.0);
     if let Some(text) = badge(app.windows) {
@@ -196,37 +248,61 @@ fn accent(strip: &Strip) -> Paint {
     crate::border::paint(strip.accent)
 }
 
-/// Draws one pill; the visible one is filled with `accent`.
-fn pill(
+/// The fill of the visible pill.
+#[derive(Debug, Clone, Copy)]
+struct Fill {
+    paint: Paint,
+    /// Whether the colour is so light that the ink on it has to be dark.
+    light: bool,
+}
+
+/// The fill of the visible pill of `strip`, worked out while drawing. A colour
+/// without an sRGB form counts as dark.
+fn fill(strip: &Strip) -> Fill {
+    let paint = accent(strip);
+    let light = srgb(paint).is_some_and(|(r, g, b)| light(r, g, b));
+    Fill { paint, light }
+}
+
+/// Draws what is on a pill: the name, the apps, `+N` and the number of apps.
+fn contents(
     p: &Painter,
     (pill, placed): (&Pill, &PlacedPill),
-    accent: Paint,
+    ink: Ink,
     icon: &dyn Fn(&str) -> Option<PathBuf>,
 ) {
-    let ink = ink(pill.visible);
-    if pill.visible {
-        p.fill_paint(placed.rect, PILL_RADIUS, accent);
-    }
     text_at(p, &placed.name, placed.name_at, (NAME, ink.name));
     for (shown, at) in pill.apps.iter().zip(&placed.icons) {
         app(p, shown, *at, ink, icon);
     }
     if let Some((chip, hidden)) = placed.more {
-        p.set_alpha(if pill.visible { 0.25 } else { 0.6 });
-        p.fill(
-            chip,
-            CHIP_RADIUS,
-            if pill.visible {
-                Role::White
-            } else {
-                Role::Quaternary
-            },
-        );
+        let (role, alpha) = ink.chip;
+        p.set_alpha(alpha);
+        p.fill(chip, CHIP_RADIUS, role);
         p.set_alpha(1.0);
         more(p, chip, hidden, ink.name);
     }
     if let Some((apps, at)) = placed.count {
         app_count(p, apps, at);
+    }
+}
+
+/// Draws one pill; the visible one is filled with `fill`, and what is on a light fill
+/// is drawn with the day palette whatever the appearance, dark on light.
+fn pill(
+    p: &Painter,
+    pair: (&Pill, &PlacedPill),
+    fill: Fill,
+    icon: &dyn Fn(&str) -> Option<PathBuf>,
+) {
+    let (pill, placed) = pair;
+    let ink = ink(pill.visible, fill.light);
+    if pill.visible {
+        p.fill_paint(placed.rect, PILL_RADIUS, fill.paint);
+    }
+    match ink.ground {
+        Ground::LightFill => p.day(|| contents(p, pair, ink, icon)),
+        Ground::Strip | Ground::DarkFill => contents(p, pair, ink, icon),
     }
 }
 
@@ -237,11 +313,11 @@ pub fn draw(p: &Painter, strip: &Strip, placed: &Placed, icon: &dyn Fn(&str) -> 
     p.fill(whole, RADIUS, Role::Paper);
     p.set_alpha(1.0);
     p.stroke(whole, RADIUS, Role::Separator, 1.0);
-    let accent = accent(strip);
+    let fill = fill(strip);
     for placed_pill in &placed.pills {
         // A placed pill always comes from the strip it was placed for.
         if let Some(shown) = strip.pills.get(placed_pill.index) {
-            pill(p, (shown, placed_pill), accent, icon);
+            pill(p, (shown, placed_pill), fill, icon);
         }
     }
     if let Some((chip, hidden)) = placed.left_out {
@@ -280,6 +356,81 @@ mod tests {
             ..Strip::default()
         };
         assert_eq!(accent(&strip), Paint::Srgb(1.0, 0.0, 0.2));
+    }
+
+    /// The channels of `0xRRGGBB`, each 0 to 1.
+    fn channels(hex: u32) -> (f64, f64, f64) {
+        let channel = |shift: u32| f64::from((hex >> shift) & 0xff) / 255.0;
+        (channel(16), channel(8), channel(0))
+    }
+
+    #[test]
+    fn a_colour_is_light_when_white_ink_on_it_falls_under_three_to_one() {
+        let cases = [
+            (0xff_dd_57, true),
+            (0xff_8c_00, true),
+            (0xff_00_33, false),
+            (0x0a_84_ff, false),
+            (0xff_ff_ff, true),
+            (0x00_00_00, false),
+        ];
+        for (hex, expected) in cases {
+            let (r, g, b) = channels(hex);
+            assert_eq!(light(r, g, b), expected, "#{hex:06x}");
+        }
+    }
+
+    #[test]
+    fn luminance_runs_from_black_to_white() {
+        assert!(luminance(0.0, 0.0, 0.0).abs() < 1e-9);
+        assert!((luminance(1.0, 1.0, 1.0) - 1.0).abs() < 1e-9);
+        // The two branches of the transfer curve meet.
+        assert!((linear(0.039_28) - linear(0.039_281)).abs() < 1e-5);
+        // Pure red and the system's blue are past 0.179 and still take white ink.
+        assert!(luminance(1.0, 0.0, 0.0) > 0.179);
+        assert!(!light(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_pill_that_is_not_on_screen_ignores_the_fill() {
+        assert_eq!(ink(false, true), ink(false, false));
+        assert_eq!(ink(false, false).ground, Ground::Strip);
+    }
+
+    #[test]
+    fn the_ink_on_the_fill_is_white_or_dark() {
+        let cases = [
+            (false, Ground::DarkFill, Role::White),
+            (true, Ground::LightFill, Role::Label),
+        ];
+        for (light_fill, ground, role) in cases {
+            let ink = ink(true, light_fill);
+            assert_eq!(ink.ground, ground);
+            assert_eq!((ink.name, ink.detail, ink.chip.0), (role, role, role));
+        }
+    }
+
+    #[test]
+    fn a_fixed_colour_is_its_own_srgb_form() {
+        assert_eq!(srgb(Paint::Srgb(1.0, 0.5, 0.0)), Some((1.0, 0.5, 0.0)));
+        let yellow = Strip {
+            accent: BorderColor::Rgb {
+                red: 255,
+                green: 221,
+                blue: 87,
+            },
+            ..Strip::default()
+        };
+        assert!(fill(&yellow).light);
+        let red = Strip {
+            accent: BorderColor::Rgb {
+                red: 255,
+                green: 0,
+                blue: 51,
+            },
+            ..Strip::default()
+        };
+        assert!(!fill(&red).light);
     }
 
     #[test]

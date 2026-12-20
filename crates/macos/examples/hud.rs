@@ -145,6 +145,25 @@ fn custom_colour() -> Strip {
     }
 }
 
+/// A crowded strip whose focus border is a light yellow, with apps that have no
+/// icon: everything on the visible pill has to be dark to be read.
+fn light_colour() -> Strip {
+    let mut strip = crowded();
+    strip.accent = BorderColor::Rgb {
+        red: 255,
+        green: 221,
+        blue: 87,
+    };
+    if let Some(busy) = strip.pills.first_mut() {
+        "web".clone_into(&mut busy.name);
+        if let Some(app) = busy.apps.get_mut(1) {
+            app.focused = true;
+            app.windows = 3;
+        }
+    }
+    strip
+}
+
 /// The width `strip` takes when every pill is drawn with `fit`.
 fn natural(strip: &Strip, fit: Fit) -> f64 {
     let mut width = 2.0 * layout::PAD;
@@ -172,6 +191,7 @@ fn cases() -> Vec<(&'static str, Strip, f64)> {
         ("empty-visible", empty_visible(), WIDE),
         ("long-name", long_name(), WIDE),
         ("custom-colour", custom_colour(), WIDE),
+        ("light-colour", light_colour(), WIDE),
     ]
 }
 
