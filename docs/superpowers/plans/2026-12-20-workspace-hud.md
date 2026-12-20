@@ -177,6 +177,7 @@ no characters. Its module doc says what to look for:
 1. Hold alt alone            -> "modifiers: alt", then "modifiers:" on release
 2. Type a letter with alt    -> "key"
 3. Press ctrl-alt-cmd-k      -> "hotkey" and NO "key" line
+3b. Hold ctrl-alt-cmd-k for two seconds -> only "hotkey" lines, no "key" lines
 4. Click somewhere           -> "pointer"
 No dialog asking for Input Monitoring may appear.
 ```
