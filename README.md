@@ -52,4 +52,4 @@ You can change both in the menu bar. [See what gets sent](docs/README.md#privacy
 
 ---
 
-[Command line](docs/README.md#command-line) · [Troubleshooting](docs/troubleshooting.md) · [Report a bug](https://github.com/micovi/micwm/issues/new?template=bug_report.md) · [Development](docs/development.md)
+[Command line](docs/README.md#command-line) · [Troubleshooting](docs/troubleshooting.md) · [Report a bug](https://github.com/micovi/micwm/issues/new?template=bug_report.md) · [Development](docs/development.md) · [MIT License](LICENSE)
