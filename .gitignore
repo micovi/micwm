@@ -1,5 +1,7 @@
 /target
 /dist
+# Local launch materials and video exports
+/promo/
 .claude/
 .DS_Store
 *.p12

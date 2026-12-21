@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>micwm Docs — Getting started and Lua configuration</title>
+  <link rel="canonical" href="https://wm.micovi.me/docs.html">
   <meta name="description" content="Install micwm on your Mac, grant Accessibility, and customize gaps, keyboard shortcuts, modes, workspaces and app rules with init.lua.">
   <link rel="icon" href="tile.svg">
   <link rel="stylesheet" href="docs.css">
@@ -63,23 +64,20 @@
         </div>
         <div class="book" aria-hidden="true"></div>
       </div>
-      <p data-before-dmg>The Apple Silicon DMG is still in development. For now, you can build micwm from the <a href="https://github.com/micovi/micwm">private repository</a> if you have access, or try the <a href="index.html#play">interactive playground</a> in your browser.</p>
-      <template data-dmg>
-        <h2 class="subheading" id="install-from-dmg">Install from the DMG</h2>
-        <p><a data-download>Download micwm for Apple Silicon</a>. The disk image is signed and notarized. On an Intel Mac, <a href="#build-from-source">build from source</a> instead.</p>
-        <ol>
-          <li>Open <code data-dmg-file></code> in Downloads.</li>
-          <li>Drag <strong>micwm</strong> onto the <strong>Applications</strong> folder in the disk image.</li>
-          <li>Open <strong>micwm</strong> from Applications. It starts the window manager and opens <a href="#first-run">Setup</a>.</li>
-        </ol>
-        <p>If you open micwm from the disk image, accept the offer to move it to Applications. To run it automatically when you sign in, choose <a href="#autostart">Start at login</a> in Setup.</p>
-        <h2 class="subheading" id="install-with-homebrew">Install with Homebrew</h2>
-        <p>Homebrew installs the same signed app and puts <code>micwm</code> on your <code>PATH</code>. Third-party taps must be trusted once.</p>
-        <pre><code>brew tap micovi/tap
+      <h2 class="subheading" id="install-from-dmg">Install from the DMG</h2>
+      <p><a data-download href="https://github.com/micovi/micwm/releases/latest">Download micwm for Apple Silicon</a>. The disk image is signed and notarized. On an Intel Mac, <a href="#build-from-source">build from source</a> instead.</p>
+      <ol>
+        <li>Open <span data-dmg-file>the disk image</span> in Downloads.</li>
+        <li>Drag <strong>micwm</strong> onto the <strong>Applications</strong> folder in the disk image.</li>
+        <li>Open <strong>micwm</strong> from Applications. It starts the window manager and opens <a href="#first-run">Setup</a>.</li>
+      </ol>
+      <p>If you open micwm from the disk image, accept the offer to move it to Applications. To run it automatically when you sign in, choose <a href="#autostart">Start at login</a> in Setup.</p>
+      <h2 class="subheading" id="install-with-homebrew">Install with Homebrew</h2>
+      <p>On Apple Silicon, Homebrew installs the same signed app and puts <code>micwm</code> on your <code>PATH</code>. Third-party taps must be trusted once.</p>
+      <pre><code>brew tap micovi/tap
 brew trust micovi/tap
 brew install --cask micovi/tap/micwm</code></pre>
-        <p>Update with <code>brew upgrade --cask micovi/tap/micwm</code>.</p>
-      </template>
+      <p>Update with <code>brew upgrade --cask micovi/tap/micwm</code>.</p>
       <h2 class="subheading" id="build-from-source">Build from source</h2>
       <p>You’ll need Git and Rust 1.98 or later on an Apple Silicon or Intel Mac. Already have the source? Open the micwm folder in Terminal and skip to <a href="#install-the-app">installation</a>.</p>
       <pre><code>git clone https://github.com/micovi/micwm.git
@@ -102,12 +100,10 @@ scripts/install.sh --yes</code></pre>
       <p>Open two windows and let micwm tile them. Press <kbd>Option</kbd> + <kbd>F</kbd> to zoom the focused window. Press it again to return to the split. To stop tiling, choose <strong>Quit micwm</strong> from the menu bar.</p>
       <h3 id="use-the-command-line">Use the command line</h3>
       <p>The app includes a <a href="#cli">command-line client</a>. To use <code>micwm</code> in this terminal, add the app’s executable directory to your <code>PATH</code> and check that the server is running.</p>
-      <template data-dmg>
-        <p>Homebrew already did this for you. For the DMG installed in <code>/Applications</code>, use this path.</p>
-        <pre><code>export PATH="/Applications/micwm.app/Contents/MacOS:$PATH"
+      <p>Homebrew already did this for you. For the DMG installed in <code>/Applications</code>, use this path.</p>
+      <pre><code>export PATH="/Applications/micwm.app/Contents/MacOS:$PATH"
 micwm server status</code></pre>
-        <p>For the source installer in <code>~/Applications</code>, use this path.</p>
-      </template>
+      <p>For the source installer in <code>~/Applications</code>, use this path.</p>
       <pre><code>export PATH="$HOME/Applications/micwm.app/Contents/MacOS:$PATH"
 micwm server status</code></pre>
       <p>For new terminals, add only the <code>export</code> line to <code>~/.zshrc</code> if you use zsh. Run <code>micwm onboarding</code> to reopen Setup at any time.</p>
@@ -434,15 +430,11 @@ micwm swap finder</code></pre>
 
     <section id="autostart">
       <h2>Start at login</h2>
-      <template data-dmg>
-        <p>With the DMG, starting at login is optional. Click <strong>Start at login</strong> in Setup or run <code>micwm service install</code> after <a href="#use-the-command-line">setting up the CLI</a>. To revisit Setup, run <code>micwm onboarding</code>.</p>
-      </template>
+      <p>With the DMG or Homebrew, starting at login is optional. Choose <strong>Start at Login</strong> in the menu bar or run <code>micwm service install</code> after <a href="#use-the-command-line">setting up the CLI</a>. To revisit Setup, run <code>micwm onboarding</code>.</p>
       <p>The <a href="#install-the-app">source installer</a> registers <code>~/Library/LaunchAgents/dev.micovi.micwm.plist</code>. macOS starts micwm immediately, at every login and after a crash. Running <code>scripts/install.sh</code> without <code>--yes</code> previews the installation plan.</p>
       <p>Choose <strong>Quit micwm</strong> from the menu bar or run <code>micwm server stop</code> to stop until the next login. Run <code>micwm server start</code> to bring it back sooner.</p>
       <h3>Turn off automatic startup</h3>
-      <template data-dmg>
-        <p>For a DMG installation, run <code>micwm service uninstall</code> to remove the login service.</p>
-      </template>
+      <p>For a DMG or Homebrew installation, run <code>micwm service uninstall</code> to remove the login service.</p>
       <p>For a source build, preview the change with <code>scripts/uninstall.sh</code> from the repository root. Run <code>scripts/uninstall.sh --yes</code> to stop micwm and remove the LaunchAgent. The app, config, logs and saved layout stay on disk.</p>
       <h3>Keep Accessibility across rebuilds</h3>
       <p>The default ad hoc signature changes with every build, so you may have to grant access again. For a stable signature, use <code>security find-identity -v -p codesigning</code> to find a signing identity. Replace the quoted name below and run these commands from the repository root.</p>

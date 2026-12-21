@@ -4,7 +4,7 @@
 # Without --yes it only prints what it would do. With --yes it copies the app to
 # ~/Applications and runs the copy's `micwm service install`, which writes the
 # LaunchAgent and (re)loads it with launchctl. Build the app first with
-# scripts/bundle.sh, signed with a real identity (see README, "Autostart").
+# scripts/bundle.sh, signed with a real identity (see docs/development.md).
 set -euo pipefail
 
 readonly LABEL="dev.micovi.micwm"

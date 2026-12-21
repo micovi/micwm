@@ -88,7 +88,7 @@ cask "micwm" do
   url "https://github.com/micovi/micwm/releases/download/v#{version}/micwm-#{version}-arm64.zip"
   name "micwm"
   desc "Small tiling window manager"
-  homepage "https://github.com/micovi/micwm"
+  homepage "https://wm.micovi.me/"
 
   depends_on arch: :arm64
   depends_on :macos

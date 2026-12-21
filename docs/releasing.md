@@ -10,7 +10,7 @@ A release is a pushed tag. `.github/workflows/release.yml` then:
    image, notarizes it, and staples its ticket;
 5. publishes a GitHub release with `micwm-<version>-arm64.zip`, `micwm-<version>-arm64.dmg`,
    and a `.sha256` for each;
-6. once the repository is public, writes `Casks/micwm.rb` to `micovi/homebrew-tap`.
+6. updates [the Homebrew cask](https://github.com/micovi/homebrew-tap/blob/main/Casks/micwm.rb).
 7. redeploys the landing page (`.github/workflows/site.yml`), which points its download
    links at the latest release; `site/release.js` keeps `publishedVersion` empty in git.
 
@@ -76,10 +76,9 @@ Set them in the repository's `release` environment
 
 ## Homebrew
 
-The cask installs from the release zip, not the disk image. It downloads the zip
-without credentials, so it works only once this repository is public. Then create the
-public `micovi/homebrew-tap` repository and add `TAP_TOKEN`; from the next release on,
-users install with
+The cask downloads the signed ZIP from the public GitHub release. The release
+workflow uses `TAP_TOKEN` to publish the cask to `micovi/homebrew-tap`.
+To install on Apple Silicon, run these commands.
 
 ```sh
 brew tap micovi/tap

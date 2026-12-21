@@ -190,11 +190,7 @@ kbd { border:1px solid #89a0b7; border-radius:5px; font:14px system-ui; padding:
 .install-links { color:#f5f7ff; font-size:15px; font-weight:550; text-shadow:0 1px 2px #000,0 2px 6px #000,0 1px 12px #000 }
 .install-links span { margin-inline:.36em }
 .install-links a { display:inline-block; padding-block:8px }
-#setup .note { margin-block:8px }
 #setup p a { color:#ffe49e; text-decoration:underline; text-underline-offset:3px }
-.source-install { width:min(90%,500px) }
-.commands { background:#020a29ce; padding:16px; width:min(400px,100%); margin:22px auto; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; font-size:clamp(12px,1.2vw,17px) }
-.note { font-size:15px }
 @media (prefers-reduced-motion:no-preference) {
   #setup.in-view .star-trail path:first-child { animation:trace 5s infinite linear reverse }
   #setup.in-view .install-demo:not(.dragging,.arrived) .app-icon { animation:drift 5s ease-in-out infinite }
@@ -285,7 +281,6 @@ footer a, #night-audio { width:max-content; display:flex; align-items:center; mi
 
 h2 { text-wrap:balance }
 .window img { object-position:76% 50% }
-#copy { display:block; font:600 14px system-ui; color:#ffe49e; margin-bottom:12px; text-decoration:underline; text-underline-offset:4px }
 @media (prefers-reduced-motion:no-preference) {
   @supports (animation-timeline:view()) {
     article,#play,#setup>div:first-child {

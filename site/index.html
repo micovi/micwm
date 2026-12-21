@@ -4,7 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>micwm — A small tiling window manager for macOS</title>
+  <link rel="canonical" href="https://wm.micovi.me/">
   <meta name="description" content="Meet micwm, a small tiling window manager for macOS written in Rust. Try its keyboard shortcuts in an interactive desktop preview.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://wm.micovi.me/">
+  <meta property="og:title" content="micwm — A small tiling window manager for macOS">
+  <meta property="og:description" content="Open a window and the others make room. Try the keyboard shortcuts in your browser.">
+  <meta property="og:image" content="https://wm.micovi.me/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="micwm, a small tiling window manager for macOS, above a pixel art meadow.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="tile.svg">
   <link rel="stylesheet" href="style.css">
   <script defer src="release.js"></script>
@@ -136,7 +146,7 @@
       <div class="desktop">
         <button class="window" data-slot="0" aria-pressed="true"><span>Lake.webp</span><img src="lake.webp" loading="lazy" alt="A canoe on a mountain lake"></button>
         <button class="window" data-slot="1"><span>Notes</span><strong>Sunday</strong>Walk to the lake<br>Pack a picnic</button>
-        <button class="window terminal" data-slot="2"><span>Terminal</span><code>~ $ micwm -V<br>micwm <bdi data-version>0.1.0</bdi><br>~ $ ▮</code></button>
+        <button class="window terminal" data-slot="2"><span>Terminal</span><code>~ $ micwm -V<br>micwm <bdi data-version>0.2.0</bdi><br>~ $ ▮</code></button>
         <div id="divider" role="separator" aria-label="Resize windows" aria-orientation="vertical"
           tabindex="0" aria-valuenow="50" aria-valuemin="35" aria-valuemax="65"></div>
       </div>
@@ -161,11 +171,9 @@
         </a>
         <p class="install-links">Apple Silicon <span>·</span> <a href="docs.html#install-from-dmg">Install guide</a> <span>·</span> <a href="docs.html#install-with-homebrew">Homebrew</a> <span>·</span> <a href="docs.html#build-from-source">Intel Macs</a></p>
       </template>
-      <div class="source-install" data-before-dmg>
-        <p>To <a href="docs.html#getting-started">install from source</a>, you’ll need Rust 1.98+ and access to the private repository. Run these commands from the micwm folder.</p>
-        <div class="commands"><button id="copy" aria-live="polite">Copy commands</button><code>scripts/bundle.sh &amp;&amp;
-scripts/install.sh --yes</code></div>
-        <p class="note">micwm starts now and at every login. <a href="docs.html#first-run">Follow Setup</a> to grant Accessibility and try your first shortcut.</p>
+      <div data-before-dmg>
+        <a class="cta" href="https://github.com/micovi/micwm/releases/latest">Download on GitHub</a>
+        <p class="install-links">Apple Silicon <span>·</span> <a href="docs.html#install-with-homebrew">Homebrew</a> <span>·</span> <a href="docs.html#build-from-source">Build from source</a></p>
       </div>
     </div>
     <canvas id="dusk" width="836" height="470" aria-hidden="true"></canvas>

@@ -138,19 +138,3 @@ function toggleSound() {
 }
 
 for (const control of controls) control.onclick = toggleSound
-
-const copy = document.querySelector('#copy')
-let reset
-copy?.addEventListener('click', async () => {
-  const commands = document.querySelector('.commands code')
-  try {
-    await navigator.clipboard.writeText(commands.textContent)
-    copy.textContent = 'Copied'
-  } catch {
-    const selection = window.getSelection()
-    selection.selectAllChildren(commands)
-    copy.textContent = 'Selected for manual copy'
-  }
-  clearTimeout(reset)
-  reset = setTimeout(() => { copy.textContent = 'Copy commands' }, 2500)
-})
