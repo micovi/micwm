@@ -107,8 +107,9 @@ struct Window {
     /// to shrink to. Zero on an axis without a known minimum.
     minimum: Size,
     /// The latest minimum learned. A larger one takes effect at once; a smaller one
-    /// only at the next input that is not a frame report, so that frame reports alone
-    /// can never lead back and forth between two layouts.
+    /// only at the next input that is no frame report, `WindowSettled` or
+    /// `PointerReleased`, so that frame reports alone can never lead back and forth
+    /// between two layouts.
     learned: Size,
     /// The frames written before the last one, oldest first, at most
     /// [`EARLIER_REQUESTS`]. A report of one of them is a late answer to an old

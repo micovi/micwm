@@ -100,8 +100,8 @@ opens on: the monitor holding the center of its frame, else the one sharing the 
 area with it, else the primary one.
 
 An app may move a window just after opening it. While a new window is settling, a tiled
-one that reports another frame than the one requested is asked for its frame again, a
-limited number of times. The platform ends this with `WindowSettled`: by `Time` one
+one that its app put at another place, or changed after it had taken its frame, is asked
+for that frame again, at most four times. The platform ends this with `WindowSettled`: by `Time` one
 second after the window appeared, or after an ignored window became tiled or floating,
 following its current frame; by `User` as soon as the user moves or resizes it with the
 mouse, before the `FrameObserved` with the frame the user gave it. From then on the
@@ -158,8 +158,8 @@ Layout honours minimums: within a split a child gets at least its subtree's mini
 (sum along the split plus gaps, maximum across it) and the sibling the rest; stored
 ratios do not change. If both children's minimums cannot fit, the ratio decides and
 windows overlap. A minimum that grows relays out in the same `apply` (`SetFrame` only
-for frames that changed, never the same frame twice in a row); one that shrinks takes
-effect at the next input that is neither `FrameObserved` nor `PointerReleased`. Frame reports alone therefore
+for frames that changed); one that shrinks takes effect at the next input that is none of
+`FrameObserved`, `WindowSettled` and `PointerReleased`. Frame reports alone therefore
 only ever grow minimums, which bounds the exchange with an app that keeps answering
 larger. Smaller-than-requested windows are left as they are and not asked again.
 Floating and parked windows behave as before. Minimums belong to the window and go

@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use micwm_core::{SettledBy, WindowId, WindowKind};
+use micwm_core::{Rect, SettledBy, WindowId, WindowKind};
 
 /// How long an app may take to place a window it has just opened.
 pub const SETTLING_PERIOD: Duration = Duration::from_secs(1);
@@ -44,11 +44,34 @@ pub enum Reading {
     PeriodOver(LeftButton),
 }
 
-/// Whether a frame differs from the last known one.
+/// What reading a frame showed, compared with the last known one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     Changed,
     Unchanged,
+    /// The app did not answer.
+    Unreadable,
+}
+
+impl Change {
+    /// Compares a frame just read with the last known one.
+    #[must_use]
+    pub fn between(known: Rect, read: Rect) -> Self {
+        if known == read {
+            Self::Unchanged
+        } else {
+            Self::Changed
+        }
+    }
+}
+
+/// Something to tell the daemon about a window whose frame was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    /// The frame.
+    Frame,
+    /// The settling period is over.
+    Settled(SettledBy),
 }
 
 impl Settling {
@@ -84,6 +107,36 @@ impl Settling {
             (Reading::PeriodOver(_), _) => Some(SettledBy::Time),
             (Reading::Written | Reading::Notified(_) | Reading::PointerReleased, _) => None,
         }
+    }
+
+    /// What the daemon is told after a frame was read, in order. A frame the user gave
+    /// the window goes after the word that it is settled, so the daemon leaves it there;
+    /// when the period ran out the frame goes first, so the daemon can still correct it.
+    #[must_use]
+    pub fn reports(self, reading: Reading, change: Change) -> Vec<Report> {
+        let mut reports = Vec::new();
+        if is_news(reading, change) {
+            reports.push(Report::Frame);
+        }
+        match self.ended_by(reading, change) {
+            Some(SettledBy::User) => reports.insert(0, Report::Settled(SettledBy::User)),
+            Some(SettledBy::Time) => reports.push(Report::Settled(SettledBy::Time)),
+            None => {}
+        }
+        reports
+    }
+}
+
+/// Whether a frame goes to the daemon. It waits for an answer to every write; otherwise
+/// only a change is news.
+fn is_news(reading: Reading, change: Change) -> bool {
+    match (reading, change) {
+        (Reading::Written, Change::Unchanged) | (_, Change::Changed) => true,
+        (_, Change::Unreadable)
+        | (
+            Reading::Notified(_) | Reading::PointerReleased | Reading::PeriodOver(_),
+            Change::Unchanged,
+        ) => false,
     }
 }
 
@@ -241,6 +294,55 @@ mod tests {
             ] {
                 assert_eq!(settling.ended_by(reading, Change::Changed), None);
             }
+        }
+    }
+
+    #[test]
+    fn a_frame_the_user_gave_goes_after_the_word_that_the_window_is_settled() {
+        let user = vec![Report::Settled(SettledBy::User), Report::Frame];
+        let settling = Settling::Until(Instant::now());
+        for reading in [
+            Reading::Notified(LeftButton::Down),
+            Reading::PointerReleased,
+            Reading::PeriodOver(LeftButton::Down),
+        ] {
+            assert_eq!(settling.reports(reading, Change::Changed), user);
+        }
+    }
+
+    #[test]
+    fn the_last_frame_goes_before_the_word_that_the_time_is_over() {
+        let settling = Settling::Until(Instant::now());
+        let over = Reading::PeriodOver(LeftButton::Up);
+        let time = Report::Settled(SettledBy::Time);
+        assert_eq!(
+            settling.reports(over, Change::Changed),
+            vec![Report::Frame, time]
+        );
+        assert_eq!(settling.reports(over, Change::Unchanged), vec![time]);
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_read_when_its_time_is_over_is_settled_all_the_same() {
+        let settling = Settling::Until(Instant::now());
+        for button in [LeftButton::Up, LeftButton::Down] {
+            let reports = settling.reports(Reading::PeriodOver(button), Change::Unreadable);
+            assert_eq!(reports, vec![Report::Settled(SettledBy::Time)]);
+        }
+    }
+
+    #[test]
+    fn a_frame_is_reported_after_every_write_and_otherwise_when_it_changed() {
+        let settled = Settling::Settled;
+        let frame = vec![Report::Frame];
+        assert_eq!(settled.reports(Reading::Written, Change::Unchanged), frame);
+        for reading in [
+            Reading::Notified(LeftButton::Up),
+            Reading::PointerReleased,
+            Reading::PeriodOver(LeftButton::Up),
+        ] {
+            assert_eq!(settled.reports(reading, Change::Changed), frame);
+            assert_eq!(settled.reports(reading, Change::Unchanged), vec![]);
         }
     }
 }

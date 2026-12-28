@@ -23,7 +23,7 @@ use crate::ffi::ax::{self, Element, Observer, ObserverEvent};
 use crate::ffi::runloop::{RunEnd, WakeSource, run_once};
 use crate::names::{self, Notification};
 use crate::registry::{Unlisted, unlisted};
-use crate::settling::{self, Change, Reading, Settling};
+use crate::settling::{self, Change, Reading, Report, Settling};
 use crate::shared::{Shared, lock};
 use crate::window;
 
@@ -365,8 +365,8 @@ impl Worker {
         let before = previous.as_ref().map(|tracked| tracked.info.clone());
         let was_observed = previous.as_ref().is_some_and(|tracked| tracked.observed);
         let observed = was_observed || self.observe_window(id, &element);
-        let settling = previous.as_ref().map(|tracked| tracked.settling);
-        let settling = Settling::described(settling, info.kind, Instant::now());
+        let was_settling = previous.as_ref().map(|tracked| tracked.settling);
+        let settling = Settling::described(was_settling, info.kind, Instant::now());
         let reported = previous.map_or(NativeState::Normal, |tracked| tracked.reported);
         let tracked = Tracked {
             element,
@@ -378,11 +378,18 @@ impl Worker {
             settling,
         };
         self.windows.insert(id, tracked);
-        if before.is_some() {
+        if let (Some(before), Some(was_settling)) = (&before, was_settling) {
+            // The click that starts a drag can have the window described again before
+            // its move is reported.
+            let reading = Reading::Notified(appkit::left_button());
+            let change = Change::between(before.frame, info.frame);
+            if let Some(by) = was_settling.ended_by(reading, change) {
+                self.settle(id, by);
+            }
             // A window coming back is no longer minimized before its description
             // changes, so the daemon sees an ordinary window being promoted.
             self.sync_native(id);
-            self.report_description(before.as_ref(), &info);
+            self.report_description(Some(before), &info);
         } else {
             // The daemon drops inputs about windows it does not know yet.
             self.report_description(None, &info);
@@ -659,40 +666,30 @@ impl Worker {
         }
     }
 
-    /// Takes in a frame just read. A frame the user gave a settling window is reported
-    /// after the window counts as settled, so the daemon leaves it there; when the
-    /// period is over the frame goes first, so the daemon can still correct it.
+    /// Takes in a frame just read and reports what is new about its window.
     fn observe_frame(&mut self, id: WindowId, frame: Rect, reading: Reading) {
         let Some(tracked) = self.windows.get_mut(&id) else {
             return;
         };
-        let change = if tracked.info.frame == frame {
-            Change::Unchanged
-        } else {
-            Change::Changed
-        };
+        let change = Change::between(tracked.info.frame, frame);
         tracked.info.frame = frame;
-        let report = report_for(reading, change);
-        match tracked.settling.ended_by(reading, change) {
-            Some(SettledBy::User) => {
-                self.settle(id, SettledBy::User);
-                self.report_frame(id, frame, report);
-            }
-            Some(SettledBy::Time) => {
-                self.report_frame(id, frame, report);
-                self.settle(id, SettledBy::Time);
-            }
-            None => self.report_frame(id, frame, report),
-        }
+        self.report(id, reading, change);
     }
 
-    fn report_frame(&self, id: WindowId, frame: Rect, report: Report) {
-        match report {
-            Report::Skip => {}
-            Report::Send => self.shared.publish(
-                |registry| registry.set_frame(id, frame),
-                Input::FrameObserved { id, frame },
-            ),
+    /// Tells the daemon what reading the frame of a window showed.
+    fn report(&mut self, id: WindowId, reading: Reading, change: Change) {
+        let Some(tracked) = self.windows.get(&id) else {
+            return;
+        };
+        let frame = tracked.info.frame;
+        for report in tracked.settling.reports(reading, change) {
+            match report {
+                Report::Frame => self.shared.publish(
+                    |registry| registry.set_frame(id, frame),
+                    Input::FrameObserved { id, frame },
+                ),
+                Report::Settled(by) => self.settle(id, by),
+            }
         }
     }
 
@@ -727,7 +724,7 @@ impl Worker {
             Ok(frame) => self.observe_frame(id, frame, Reading::PeriodOver(button)),
             Err(error) => {
                 self.note(error);
-                self.settle(id, SettledBy::Time);
+                self.report(id, Reading::PeriodOver(button), Change::Unreadable);
             }
         }
     }
@@ -906,24 +903,6 @@ fn settled_kind(classified: WindowKind, concealed: bool, known: Option<WindowKin
     }
 }
 
-/// Whether a frame that was read goes to the daemon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Report {
-    Send,
-    Skip,
-}
-
-/// The daemon waits for an answer to every write; otherwise only a change is news.
-fn report_for(reading: Reading, change: Change) -> Report {
-    match (reading, change) {
-        (Reading::Written, _) | (_, Change::Changed) => Report::Send,
-        (
-            Reading::Notified(_) | Reading::PointerReleased | Reading::PeriodOver(_),
-            Change::Unchanged,
-        ) => Report::Skip,
-    }
-}
-
 fn add_all(
     observer: &Observer,
     element: &Element,
@@ -965,7 +944,6 @@ pub fn dump_focused(app: &Element, bundle_id: &str) -> AxResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settling::LeftButton;
 
     fn info(title: &str, frame: Rect, kind: WindowKind) -> WindowInfo {
         WindowInfo {
@@ -1005,22 +983,6 @@ mod tests {
             let sleep = Sleep::new(RECHECK_SECONDS, until_settled);
             assert_eq!(sleep.timeout, Timeout::Quiet);
             assert!((sleep.seconds - RECHECK_SECONDS).abs() < f64::EPSILON);
-        }
-    }
-
-    #[test]
-    fn a_frame_is_reported_after_every_write_and_otherwise_when_it_changed() {
-        assert_eq!(
-            report_for(Reading::Written, Change::Unchanged),
-            Report::Send
-        );
-        for reading in [
-            Reading::Notified(LeftButton::Up),
-            Reading::PointerReleased,
-            Reading::PeriodOver(LeftButton::Up),
-        ] {
-            assert_eq!(report_for(reading, Change::Changed), Report::Send);
-            assert_eq!(report_for(reading, Change::Unchanged), Report::Skip);
         }
     }
 
