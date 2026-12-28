@@ -1,9 +1,10 @@
 //! When a new window counts as settled, and who moved it until then.
 //!
-//! Some apps move a window again just after opening it: Chrome puts it at the bounds it
-//! remembers. For a short period after a window appears the daemon therefore asks for
-//! its frame again when the window leaves it. The period ends by itself, or as soon as
-//! the user moves the window, and the daemon learns which of the two it was.
+//! A window that was just opened may not stay in the frame it is given: its app moves it
+//! again, or takes the size but ends up at another place, as Chrome does now and then.
+//! For a short period after a window appears the daemon therefore asks for its frame
+//! again when the window is not in it. The period ends by itself, or as soon as the user
+//! moves the window, and the daemon learns which of the two it was.
 
 use std::time::{Duration, Instant};
 

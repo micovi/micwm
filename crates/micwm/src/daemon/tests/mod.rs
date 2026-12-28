@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, sync_channel};
 
 use micwm_core::{
     BorderStyle, Config, Input, LockState, MonitorId, MonitorInfo, NativeState, Pid, PlatformError,
-    Rect, WindowId, WindowInfo,
+    Rect, SettledBy, WindowId, WindowInfo,
 };
 use micwm_ipc::{ErrorKind, Event, EventKind, Outcome, Reply, Request, Response, WindowState};
 

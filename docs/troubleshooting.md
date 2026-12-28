@@ -111,9 +111,9 @@ If recovery refuses, keep both copies and the transaction record for diagnosis.
 - Layout: binary split only. `layout niri` is refused.
 - A window that refuses its size (fixed-size or with a minimum size) keeps the size it
   chose; the rest of the layout is not rearranged around it, so it can overlap.
-- An app that moves a new window by itself within the first second gets its frame
-  requested again. A tiled window that its app moves later stays where the app put it;
-  `retile` puts it back.
+- A new tiled window that its app moves within the first second is put back, up to four
+  times. One that its app moves later stays where the app put it until `retile` or the
+  next layout change.
 - Parked windows leave a one-point sliver in a corner and appear small in Mission
   Control.
 - Bound chords are taken from every app while the daemon runs (`alt-h` no longer types
