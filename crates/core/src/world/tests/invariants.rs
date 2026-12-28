@@ -374,7 +374,7 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
 fn step(world: &mut World, input: Input) -> Result<(), String> {
     let before = snapshot(world);
     let report = match &input {
-        Input::FrameObserved { .. } => true,
+        Input::FrameObserved { .. } | Input::WindowSettled { .. } => true,
         Input::WindowAppeared(_)
         | Input::WindowGone(_)
         | Input::WindowFocused(_)

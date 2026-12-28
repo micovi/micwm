@@ -235,7 +235,9 @@ impl World {
         // Minimums that went down take effect with anything but a frame report and the
         // end of a drag, which says no more than the frame reports before it.
         let settle = match &input {
-            Input::FrameObserved { .. } | Input::PointerReleased => false,
+            Input::FrameObserved { .. } | Input::WindowSettled { .. } | Input::PointerReleased => {
+                false
+            }
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::WindowFocused(_)
@@ -252,6 +254,8 @@ impl World {
             Input::WindowFocused(id) => self.window_focused(id, &mut out),
             Input::NativeStateChanged { id, state } => self.native_changed(id, state, &mut out),
             Input::FrameObserved { id, frame } => self.frame_observed(id, frame, &mut out),
+            // The world does not use this yet.
+            Input::WindowSettled { .. } => {}
             Input::PointerReleased => self.pointer_released(&mut out),
             Input::MonitorsChanged(list) => self.monitors_changed(list, &mut out),
             Input::Sweep(infos) => self.sweep(infos, &mut out),

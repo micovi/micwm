@@ -38,8 +38,8 @@ impl Gate {
     /// Takes an input and returns what goes to the daemon now, in order.
     ///
     /// While holding:
-    /// - `WindowAppeared`, `WindowGone`, and `FrameObserved` are dropped: the registry
-    ///   has the change and the sweep is taken from the registry.
+    /// - `WindowAppeared`, `WindowGone`, `FrameObserved`, and `WindowSettled` are
+    ///   dropped: the registry has the change and the sweep is taken from the registry.
     /// - `PointerReleased` is dropped: it ends a drag the daemon saw no frame of.
     /// - `NativeStateChanged` and `WindowFocused` wait, since the daemon ignores them
     ///   for windows it does not know yet.
@@ -54,6 +54,7 @@ impl Gate {
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::FrameObserved { .. }
+            | Input::WindowSettled { .. }
             | Input::PointerReleased => Vec::new(),
             Input::NativeStateChanged { .. } | Input::WindowFocused(_) => {
                 waiting.push(input);
@@ -82,6 +83,7 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::FrameObserved { .. }
+            | Input::WindowSettled { .. }
             | Input::PointerReleased
             | Input::MonitorsChanged(_)
             | Input::Sweep(_)

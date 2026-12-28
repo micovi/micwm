@@ -277,7 +277,7 @@ pub use crate::config::{
     BorderColor, BorderStyle, Config, DEFAULT_MODE, Rule, Settings, UpdateCheck,
 };
 pub use crate::error::{Error, ParseError};
-pub use crate::event::{Effect, Event, EventKind, Input, LockState};
+pub use crate::event::{Effect, Event, EventKind, Input, LockState, SettledBy};
 pub use crate::geometry::{Direction, Orientation, Ratio, RatioOutOfRange, Rect, Size};
 pub use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 pub use crate::key::{Key, KeyChord, Modifier, Modifiers};

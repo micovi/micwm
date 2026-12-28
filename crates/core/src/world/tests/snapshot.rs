@@ -524,6 +524,7 @@ fn no_native_changes() -> impl Strategy<Value = Vec<Input>> {
                 | Input::WindowGone(_)
                 | Input::WindowFocused(_)
                 | Input::FrameObserved { .. }
+                | Input::WindowSettled { .. }
                 | Input::PointerReleased
                 | Input::MonitorsChanged(_)
                 | Input::Sweep(_)
