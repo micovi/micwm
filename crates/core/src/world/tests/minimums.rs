@@ -99,6 +99,7 @@ fn the_same_refusal_again_requests_nothing() {
 #[test]
 fn minimums_that_cannot_fit_keep_the_ratio() {
     let mut world = world_with(2);
+    settle_windows(&mut world, &[1, 2]);
     observe(&mut world, 1, Rect::new(0, 0, 600, 600));
     let effects = observe(&mut world, 2, Rect::new(400, 0, 600, 600));
     // Both need 600 of 1000: back to the user's split, and they overlap.

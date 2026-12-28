@@ -3,12 +3,13 @@ use proptest::prelude::*;
 use super::minimums::{app, settle_with};
 use super::*;
 
-/// Monitor A with tiled windows 1 and 2 on workspace 1, monitor B to its right.
+/// Monitor A with settled tiled windows 1 and 2 on workspace 1, monitor B to its right.
 pub(super) fn two() -> World {
     let mut world = World::new(config(), a());
     world.apply(monitors_changed(vec![a(), b()])).unwrap();
     world.apply(appear(1, WindowKind::Tiled)).unwrap();
     world.apply(appear(2, WindowKind::Tiled)).unwrap();
+    settle_windows(&mut world, &[1, 2]);
     world
 }
 
@@ -550,6 +551,7 @@ fn unplugged_after_the_frame_reports() -> World {
             .apply(appear_at(n, Rect::new(1100, 100, 400, 300)))
             .unwrap();
     }
+    settle_windows(&mut world, &[3, 4]);
     for n in [3, 4] {
         assert_eq!(
             observe(&mut world, n, Rect::new(100, 100, 400, 300)),

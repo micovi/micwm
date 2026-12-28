@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use super::settle::Answer;
 use super::workspace::Workspace;
 use super::{EARLIER_REQUESTS, Out, PARKING_PLACES, Window, World};
 use crate::geometry::{Rect, Size};
@@ -78,7 +79,9 @@ impl World {
     }
 
     /// Requests a frame for every window whose requested frame differs from the desired
-    /// one. A window that did not take its frame is not asked again.
+    /// one. A window that did not take its frame is asked again only when its requested
+    /// frame was forgotten: by `retile`, or because it is new and its app put it
+    /// elsewhere.
     pub(super) fn sync_frames(&mut self, out: &mut Out) {
         for (id, frame, place) in self.desired_frames() {
             let Some(window) = self.windows.get_mut(&id) else {
@@ -132,6 +135,7 @@ fn request(window: &mut Window, frame: Rect, place: Place) {
     }
     window.requested = Some(frame);
     window.moved = false;
+    window.settling = window.settling.answered(Answer::Awaited);
     let position = (frame.x, frame.y);
     match place {
         Place::Shown => {}

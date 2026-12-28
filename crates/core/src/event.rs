@@ -44,7 +44,8 @@ pub enum Input {
         /// Its new native state.
         state: NativeState,
     },
-    /// The real frame of a window, read back after a write or after the user moved it.
+    /// The real frame of a window, read back after a write or after the user or its app
+    /// moved it.
     FrameObserved {
         /// The window.
         id: WindowId,

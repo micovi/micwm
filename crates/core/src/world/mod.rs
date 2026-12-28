@@ -7,11 +7,13 @@ mod monitors;
 mod park;
 mod query;
 mod restore;
+mod settle;
 mod workspace;
 
 use std::collections::BTreeMap;
 
 pub use self::query::{WindowView, WorkspaceView};
+use self::settle::Settling;
 use self::workspace::Workspace;
 use crate::config::{Config, DEFAULT_MODE};
 use crate::error::Error;
@@ -92,7 +94,8 @@ struct Window {
     kind: WindowKind,
     native: NativeState,
     /// The frame last requested for the window, or the observed one before any request.
-    /// `None` after the window was out of the layout: its real frame is unknown.
+    /// `None` after the window was out of the layout, when its real frame is unknown,
+    /// and while an input is applied that has the frame requested again.
     requested: Option<Rect>,
     /// Where the window sits on screen while it floats.
     floating: Placed,
@@ -121,6 +124,8 @@ struct Window {
     /// for put it: the user is moving it. Ends with the next frame request for the
     /// window and with every change of the monitors.
     moved: bool,
+    /// Whether its app may still be placing the window by itself.
+    settling: Settling,
 }
 
 /// How many earlier frame requests a window remembers.
@@ -232,8 +237,9 @@ impl World {
     /// world as it was. Inputs about unknown windows are dropped without error.
     pub fn apply(&mut self, input: Input) -> Result<Vec<Effect>, Error> {
         let mut out = Out::default();
-        // Minimums that went down take effect with anything but a frame report and the
-        // end of a drag, which says no more than the frame reports before it.
+        // Minimums that went down take effect with anything but a frame report, the
+        // word that a window is settled, and the end of a drag: those two say no more
+        // than the frame reports before them.
         let settle = match &input {
             Input::FrameObserved { .. } | Input::WindowSettled { .. } | Input::PointerReleased => {
                 false
@@ -254,8 +260,7 @@ impl World {
             Input::WindowFocused(id) => self.window_focused(id, &mut out),
             Input::NativeStateChanged { id, state } => self.native_changed(id, state, &mut out),
             Input::FrameObserved { id, frame } => self.frame_observed(id, frame, &mut out),
-            // The world does not use this yet.
-            Input::WindowSettled { .. } => {}
+            Input::WindowSettled { id, by } => self.window_settled(id, by),
             Input::PointerReleased => self.pointer_released(&mut out),
             Input::MonitorsChanged(list) => self.monitors_changed(list, &mut out),
             Input::Sweep(infos) => self.sweep(infos, &mut out),
