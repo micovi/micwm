@@ -112,7 +112,7 @@ pub fn effect(effect: &Effect) -> String {
 mod tests {
     use std::sync::mpsc;
 
-    use micwm_core::{Modifier, Modifiers, Rect, WindowId};
+    use micwm_core::{Modifier, Modifiers, Rect, SettledBy, WindowId};
     use micwm_ipc::Request;
 
     use super::*;
@@ -125,6 +125,13 @@ mod tests {
             (
                 DaemonInput::Platform(Input::WindowGone(WindowId(7))),
                 "window gone: window:7",
+            ),
+            (
+                DaemonInput::Platform(Input::WindowSettled {
+                    id: WindowId(7),
+                    by: SettledBy::Time,
+                }),
+                "window:7 settled, by: Time",
             ),
             (DaemonInput::Hotkey(3), "hotkey 3 pressed"),
             (DaemonInput::Shutdown, "shutdown (signal)"),

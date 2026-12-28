@@ -50,6 +50,8 @@
 //! | A window was minimized, restored, or entered or left native fullscreen | `NativeStateChanged` |
 //! | A window stopped or started being shown: a background tab, another Space, a hidden app | `NativeStateChanged` with `Minimized` or `Normal` |
 //! | A window moved or changed size, and after every frame write | `FrameObserved` |
+//! | One second after a new window was described, or an ignored one became a tiled or floating one, after its frame if that changed | `WindowSettled` by `Time` |
+//! | The user moved or resized such a window with the mouse before that, ahead of its new frame | `WindowSettled` by `User` |
 //! | The left mouse button was released in another app, after the frame of the frontmost app's focused window | `PointerReleased` |
 //! | Screens, the Dock, or the menu bar changed | `MonitorsChanged` with every screen |
 //! | The screen was locked or unlocked | `LockChanged` |
@@ -73,9 +75,9 @@
 //!
 //! [`mod@classify`], [`keycode`], [`coalesce`], [`geometry`], [`ax_error`], [`registry`],
 //! [`failures`], [`apps`], `onboarding::art`, [`hud::layout`], and of the settings window
-//! [`settings::board`], [`settings::layout`], [`settings::drag`] and `settings::state`
-//! contain no system calls and are unit tested. All `unsafe` code is in the private
-//! `ffi` module.
+//! [`settings::board`], [`settings::layout`], [`settings::drag`] and `settings::state`,
+//! and the private `enhanced`, `gate` and `settling` contain no system calls and are
+//! unit tested. All `unsafe` code is in the private `ffi` module.
 
 pub mod alert;
 pub mod apps;
@@ -102,6 +104,7 @@ pub mod probe;
 pub mod registry;
 mod reopen;
 pub mod settings;
+mod settling;
 mod shared;
 pub mod shortcuts;
 mod window;
