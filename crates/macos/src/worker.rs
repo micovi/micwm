@@ -7,9 +7,11 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use micwm_core::{Input, NativeState, Pid, PlatformError, Rect, WindowId, WindowInfo, WindowKind};
+use micwm_core::{
+    Input, NativeState, Pid, PlatformError, Rect, SettledBy, WindowId, WindowInfo, WindowKind,
+};
 
 use crate::apps::AppInfo;
 use crate::ax_error::{AxError, AxFailure, AxResult};
@@ -21,6 +23,7 @@ use crate::ffi::ax::{self, Element, Observer, ObserverEvent};
 use crate::ffi::runloop::{RunEnd, WakeSource, run_once};
 use crate::names::{self, Notification};
 use crate::registry::{Unlisted, unlisted};
+use crate::settling::{self, Change, Reading, Report, Settling};
 use crate::shared::{Shared, lock};
 use crate::window;
 
@@ -128,6 +131,8 @@ struct Tracked {
     reported: NativeState,
     /// Whether the per-window notifications are registered.
     observed: bool,
+    /// Whether the app may still be placing the window it opened.
+    settling: Settling,
 }
 
 /// A window as just read from the app.
@@ -196,19 +201,26 @@ impl Worker {
         source.invalidate();
     }
 
-    /// One round: requests, writes, notifications, then sleep in the run loop.
+    /// One round: requests, writes, notifications, a window that is due to settle, then
+    /// sleep in the run loop.
     fn turn(&mut self, rx: &Receiver<Request>) -> Flow {
         if self.drain(rx) == Flow::Stop {
             return Flow::Stop;
         }
         self.perform_writes();
         self.handle_events(ax::take_events());
+        self.settle_due();
         let waiting_to_observe = !self.app_observed && self.retries < MAX_RETRIES;
-        match run_once(sleep_seconds(self.recheck, waiting_to_observe)) {
-            RunEnd::HandledSource => {}
-            RunEnd::TimedOut => self.on_quiet(waiting_to_observe),
+        let sleep = Sleep::new(
+            sleep_seconds(self.recheck, waiting_to_observe),
+            self.until_next_settles(),
+        );
+        match (run_once(sleep.seconds), sleep.timeout) {
+            // The next round settles the window.
+            (RunEnd::HandledSource, _) | (RunEnd::TimedOut, Timeout::Settling) => {}
+            (RunEnd::TimedOut, Timeout::Quiet) => self.on_quiet(waiting_to_observe),
             // Not expected while the wake source is installed; do not spin if it happens.
-            RunEnd::Stopped => thread::sleep(Duration::from_millis(50)),
+            (RunEnd::Stopped, _) => thread::sleep(Duration::from_millis(50)),
         }
         Flow::Continue
     }
@@ -353,6 +365,8 @@ impl Worker {
         let before = previous.as_ref().map(|tracked| tracked.info.clone());
         let was_observed = previous.as_ref().is_some_and(|tracked| tracked.observed);
         let observed = was_observed || self.observe_window(id, &element);
+        let was_settling = previous.as_ref().map(|tracked| tracked.settling);
+        let settling = Settling::described(was_settling, info.kind, Instant::now());
         let reported = previous.map_or(NativeState::Normal, |tracked| tracked.reported);
         let tracked = Tracked {
             element,
@@ -361,13 +375,21 @@ impl Worker {
             unlisted: false,
             reported,
             observed,
+            settling,
         };
         self.windows.insert(id, tracked);
-        if before.is_some() {
+        if let (Some(before), Some(was_settling)) = (&before, was_settling) {
+            // The click that starts a drag can have the window described again before
+            // its move is reported.
+            let reading = Reading::Notified(appkit::left_button());
+            let change = Change::between(before.frame, info.frame);
+            if let Some(by) = was_settling.ended_by(reading, change) {
+                self.settle(id, by);
+            }
             // A window coming back is no longer minimized before its description
             // changes, so the daemon sees an ordinary window being promoted.
             self.sync_native(id);
-            self.report_description(before.as_ref(), &info);
+            self.report_description(Some(before), &info);
         } else {
             // The daemon drops inputs about windows it does not know yet.
             self.report_description(None, &info);
@@ -552,7 +574,8 @@ impl Worker {
                 Notification::Deminiaturized => self.refresh_known(id),
                 Notification::Moved | Notification::Resized => {
                     if frames_read.insert(id) {
-                        self.on_frame_changed(id);
+                        let button = appkit::left_button();
+                        self.on_frame_changed(id, Reading::Notified(button));
                     }
                 }
             }
@@ -605,7 +628,7 @@ impl Worker {
         match self.app.element(names::FOCUSED_WINDOW) {
             Ok(Some(element)) => {
                 if let Ok(id) = element.window_id() {
-                    self.on_frame_changed(WindowId(id));
+                    self.on_frame_changed(WindowId(id), Reading::PointerReleased);
                 }
             }
             Ok(None) => {}
@@ -625,7 +648,7 @@ impl Worker {
 
     /// A window moved or changed size. Ignored windows are classified again; others
     /// report their frame and a change of native fullscreen.
-    fn on_frame_changed(&mut self, id: WindowId) {
+    fn on_frame_changed(&mut self, id: WindowId, reading: Reading) {
         let Some(tracked) = self.windows.get(&id) else {
             return;
         };
@@ -634,7 +657,7 @@ impl Worker {
         }
         let element = tracked.element.clone();
         match window::read_frame(&element) {
-            Ok(frame) => self.observe_frame(id, frame, Report::WhenChanged),
+            Ok(frame) => self.observe_frame(id, frame, reading),
             Err(error) => return self.note(error),
         }
         match window::read_native(&element) {
@@ -643,18 +666,76 @@ impl Worker {
         }
     }
 
-    fn observe_frame(&mut self, id: WindowId, frame: Rect, report: Report) {
+    /// Takes in a frame just read and reports what is new about its window.
+    fn observe_frame(&mut self, id: WindowId, frame: Rect, reading: Reading) {
         let Some(tracked) = self.windows.get_mut(&id) else {
             return;
         };
-        if tracked.info.frame == frame && report == Report::WhenChanged {
-            return;
-        }
+        let change = Change::between(tracked.info.frame, frame);
         tracked.info.frame = frame;
-        self.shared.publish(
-            |registry| registry.set_frame(id, frame),
-            Input::FrameObserved { id, frame },
-        );
+        self.report(id, reading, change);
+    }
+
+    /// Tells the daemon what reading the frame of a window showed.
+    fn report(&mut self, id: WindowId, reading: Reading, change: Change) {
+        let Some(tracked) = self.windows.get(&id) else {
+            return;
+        };
+        let frame = tracked.info.frame;
+        for report in tracked.settling.reports(reading, change) {
+            match report {
+                Report::Frame => self.shared.publish(
+                    |registry| registry.set_frame(id, frame),
+                    Input::FrameObserved { id, frame },
+                ),
+                Report::Settled(by) => self.settle(id, by),
+            }
+        }
+    }
+
+    // Settling
+
+    /// How long until the next settling period is over; `None` when none runs.
+    fn until_next_settles(&self) -> Option<Duration> {
+        let (_, deadline) = settling::next_deadline(self.settling_windows())?;
+        Some(deadline.saturating_duration_since(Instant::now()))
+    }
+
+    fn settling_windows(&self) -> impl Iterator<Item = (WindowId, Settling)> + '_ {
+        self.windows
+            .iter()
+            .map(|(id, tracked)| (*id, tracked.settling))
+    }
+
+    /// Ends the settling period of a window whose time is over, after reporting where
+    /// the window is. One window per round, so that requests are not kept waiting when
+    /// the app answers slowly; the run loop does not sleep while another one is due.
+    fn settle_due(&mut self) {
+        let Some(id) = settling::due(self.settling_windows(), Instant::now()) else {
+            return;
+        };
+        // A frame requested meanwhile is in place before the window is looked at.
+        self.perform_writes();
+        let Some(element) = self.element_of(id) else {
+            return;
+        };
+        let button = appkit::left_button();
+        match window::read_frame(&element) {
+            Ok(frame) => self.observe_frame(id, frame, Reading::PeriodOver(button)),
+            Err(error) => {
+                self.note(error);
+                self.report(id, Reading::PeriodOver(button), Change::Unreadable);
+            }
+        }
+    }
+
+    /// Ends the settling period of a window and tells the daemon.
+    fn settle(&mut self, id: WindowId, by: SettledBy) {
+        let Some(tracked) = self.windows.get_mut(&id) else {
+            return;
+        };
+        tracked.settling = Settling::Settled;
+        self.send(Input::WindowSettled { id, by });
     }
 
     // Effects
@@ -716,7 +797,7 @@ impl Worker {
             window::write_frame(&element, frame).and_then(|()| window::read_frame(&element));
         match result {
             Ok(actual) => {
-                self.observe_frame(id, actual, Report::Always);
+                self.observe_frame(id, actual, Reading::Written);
                 Ok(())
             }
             Err(error) => {
@@ -757,6 +838,40 @@ fn sleep_seconds(recheck: bool, waiting_to_observe: bool) -> f64 {
     }
 }
 
+/// How long the run loop sleeps, and what it means when nothing ends the sleep early.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sleep {
+    seconds: f64,
+    timeout: Timeout,
+}
+
+/// What a sleep that lasted its full time means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Timeout {
+    /// Nothing happened for as long as the pending recheck or retry waits.
+    Quiet,
+    /// The settling period of a window is over. This says nothing about a pending
+    /// recheck or retry, which goes on waiting.
+    Settling,
+}
+
+impl Sleep {
+    /// Sleeps for `quiet` seconds, or less when a window settles before that.
+    fn new(quiet: f64, until_settled: Option<Duration>) -> Self {
+        let settles = until_settled.map(|left| left.as_secs_f64());
+        match settles {
+            Some(seconds) if seconds < quiet => Self {
+                seconds,
+                timeout: Timeout::Settling,
+            },
+            Some(_) | None => Self {
+                seconds: quiet,
+                timeout: Timeout::Quiet,
+            },
+        }
+    }
+}
+
 /// How much of a listed window is read again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Depth {
@@ -786,13 +901,6 @@ fn settled_kind(classified: WindowKind, concealed: bool, known: Option<WindowKin
         (true, Some(known)) => known,
         (true, None) => WindowKind::Ignored,
     }
-}
-
-/// Whether a frame is reported only when it differs from the last known one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Report {
-    WhenChanged,
-    Always,
 }
 
 fn add_all(
@@ -854,6 +962,28 @@ mod tests {
         assert!((sleep_seconds(true, true) - RECHECK_SECONDS).abs() < f64::EPSILON);
         assert!((sleep_seconds(false, true) - RETRY_SECONDS).abs() < f64::EPSILON);
         assert!((sleep_seconds(false, false) - IDLE_SECONDS).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_window_that_settles_sooner_shortens_the_sleep_without_counting_as_quiet() {
+        let soon = Some(Duration::from_millis(100));
+        for quiet in [RECHECK_SECONDS, RETRY_SECONDS, IDLE_SECONDS] {
+            let sleep = Sleep::new(quiet, soon);
+            assert_eq!(sleep.timeout, Timeout::Settling);
+            assert!((sleep.seconds - 0.1).abs() < 1e-9);
+        }
+        let overdue = Sleep::new(IDLE_SECONDS, Some(Duration::ZERO));
+        assert_eq!(overdue.timeout, Timeout::Settling);
+        assert!(overdue.seconds.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_sleep_without_a_window_that_settles_sooner_ends_quiet() {
+        for until_settled in [None, Some(Duration::from_secs(1))] {
+            let sleep = Sleep::new(RECHECK_SECONDS, until_settled);
+            assert_eq!(sleep.timeout, Timeout::Quiet);
+            assert!((sleep.seconds - RECHECK_SECONDS).abs() < f64::EPSILON);
+        }
     }
 
     #[test]

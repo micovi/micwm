@@ -2,6 +2,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::config::Rule;
+use crate::event::SettledBy;
 use crate::geometry::Size;
 use crate::monitor::MonitorId;
 use crate::testing::check_tiling;
@@ -311,12 +312,14 @@ pub(super) fn input() -> impl Strategy<Value = Input> {
         NativeState::Minimized,
     ]);
     let lock = prop::sample::select(vec![LockState::Locked, LockState::Unlocked]);
+    let settled_by = prop::sample::select(vec![SettledBy::Time, SettledBy::User]);
     prop_oneof![
         6 => window_info().prop_map(Input::WindowAppeared),
         2 => (0u32..7).prop_map(|n| Input::WindowGone(id(n))),
         3 => (0u32..7).prop_map(|n| Input::WindowFocused(id(n))),
         3 => (0u32..7, native).prop_map(|(n, state)| Input::NativeStateChanged { id: id(n), state }),
         2 => (0u32..7, rect()).prop_map(|(n, frame)| Input::FrameObserved { id: id(n), frame }),
+        2 => (0u32..7, settled_by).prop_map(|(n, by)| Input::WindowSettled { id: id(n), by }),
         2 => Just(Input::PointerReleased),
         1 => monitor_list().prop_map(Input::MonitorsChanged),
         1 => prop::collection::vec(window_info(), 0..6).prop_map(Input::Sweep),
@@ -374,7 +377,7 @@ fn check_effects(world: &World, before: &Snapshot, effects: &[Effect]) -> Result
 fn step(world: &mut World, input: Input) -> Result<(), String> {
     let before = snapshot(world);
     let report = match &input {
-        Input::FrameObserved { .. } => true,
+        Input::FrameObserved { .. } | Input::WindowSettled { .. } => true,
         Input::WindowAppeared(_)
         | Input::WindowGone(_)
         | Input::WindowFocused(_)

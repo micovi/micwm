@@ -18,6 +18,15 @@ pub enum LockState {
     Locked,
 }
 
+/// Why a new window counts as settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettledBy {
+    /// It has been open long enough for its app to be done placing it.
+    Time,
+    /// The user moved or resized it with the mouse.
+    User,
+}
+
 /// Something that happened. The only way to change a world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
@@ -35,12 +44,23 @@ pub enum Input {
         /// Its new native state.
         state: NativeState,
     },
-    /// The real frame of a window, read back after a write or after the user moved it.
+    /// The real frame of a window, read back after a write or after the user or its app
+    /// moved it.
     FrameObserved {
         /// The window.
         id: WindowId,
         /// Its frame on screen.
         frame: Rect,
+    },
+    /// A window that appeared a moment ago is settled: from now on a frame it reports is
+    /// left alone. Sent once for each window that appeared outside a sweep, after its
+    /// current frame when the reason is time, and before the frame the user gave it
+    /// when the reason is the user.
+    WindowSettled {
+        /// The window.
+        id: WindowId,
+        /// Why it is settled.
+        by: SettledBy,
     },
     /// The left mouse button was released somewhere: a drag, if there was one, is
     /// over. A window on screen that the user left with its center on another monitor

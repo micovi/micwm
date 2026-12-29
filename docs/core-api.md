@@ -47,6 +47,8 @@ enum Input {
     NativeStateChanged { id: WindowId, state: NativeState },
     FrameObserved { id: WindowId, frame: Rect },   // recorded; may teach a minimum size;
                                   // never moves a window to another workspace
+    WindowSettled { id: WindowId, by: SettledBy }, // a window that appeared a moment ago
+                                  // is settled: its frame is not asked for again
     PointerReleased,              // the left mouse button was released: a window dragged
                                   // to another monitor joins its workspace
     MonitorsChanged(Vec<MonitorInfo>),  // every connected monitor; an empty list is
@@ -56,6 +58,7 @@ enum Input {
     Command(Command),
     ConfigLoaded(Config),
 }
+enum SettledBy { Time, User }     // open long enough; moved or resized with the mouse
 enum Effect {
     SetFrame { window: WindowId, frame: Rect },
     Focus(WindowId),
@@ -95,6 +98,14 @@ workspace shown on another monitor than the focused one gets the focus when its
 A new window without a `workspace` rule joins the workspace shown on the monitor it
 opens on: the monitor holding the center of its frame, else the one sharing the largest
 area with it, else the primary one.
+
+An app may move a window just after opening it. While a new window is settling, a tiled
+one that its app put at another place, or changed after it had taken its frame, is asked
+for that frame again, at most four times. The platform ends this with `WindowSettled`: by `Time` one
+second after the window appeared, or after an ignored window became tiled or floating,
+following its current frame; by `User` as soon as the user moves or resizes it with the
+mouse, before the `FrameObserved` with the frame the user gave it. From then on the
+window stays where it reports itself until `retile` or the next layout change.
 
 A window changes monitors by the mouse only on `PointerReleased`, which the platform
 sends when the left mouse button is released anywhere. Every tiled or floating window
@@ -147,8 +158,8 @@ Layout honours minimums: within a split a child gets at least its subtree's mini
 (sum along the split plus gaps, maximum across it) and the sibling the rest; stored
 ratios do not change. If both children's minimums cannot fit, the ratio decides and
 windows overlap. A minimum that grows relays out in the same `apply` (`SetFrame` only
-for frames that changed, never the same frame twice in a row); one that shrinks takes
-effect at the next input that is neither `FrameObserved` nor `PointerReleased`. Frame reports alone therefore
+for frames that changed); one that shrinks takes effect at the next input that is none of
+`FrameObserved`, `WindowSettled` and `PointerReleased`. Frame reports alone therefore
 only ever grow minimums, which bounds the exchange with an app that keeps answering
 larger. Smaller-than-requested windows are left as they are and not asked again.
 Floating and parked windows behave as before. Minimums belong to the window and go

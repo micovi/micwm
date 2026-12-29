@@ -38,8 +38,8 @@ impl Gate {
     /// Takes an input and returns what goes to the daemon now, in order.
     ///
     /// While holding:
-    /// - `WindowAppeared`, `WindowGone`, and `FrameObserved` are dropped: the registry
-    ///   has the change and the sweep is taken from the registry.
+    /// - `WindowAppeared`, `WindowGone`, `FrameObserved`, and `WindowSettled` are
+    ///   dropped: the registry has the change and the sweep is taken from the registry.
     /// - `PointerReleased` is dropped: it ends a drag the daemon saw no frame of.
     /// - `NativeStateChanged` and `WindowFocused` wait, since the daemon ignores them
     ///   for windows it does not know yet.
@@ -54,6 +54,7 @@ impl Gate {
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::FrameObserved { .. }
+            | Input::WindowSettled { .. }
             | Input::PointerReleased => Vec::new(),
             Input::NativeStateChanged { .. } | Input::WindowFocused(_) => {
                 waiting.push(input);
@@ -82,6 +83,7 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::FrameObserved { .. }
+            | Input::WindowSettled { .. }
             | Input::PointerReleased
             | Input::MonitorsChanged(_)
             | Input::Sweep(_)
@@ -98,7 +100,7 @@ fn about_listed(windows: &[WindowInfo], waiting: Vec<Input>) -> Vec<Input> {
 
 #[cfg(test)]
 mod tests {
-    use micwm_core::{LockState, MonitorInfo, NativeState, Pid, Rect, WindowKind};
+    use micwm_core::{LockState, MonitorInfo, NativeState, Pid, Rect, SettledBy, WindowKind};
 
     use super::*;
 
@@ -127,6 +129,13 @@ mod tests {
         }
     }
 
+    fn settled(id: u32, by: SettledBy) -> Input {
+        Input::WindowSettled {
+            id: WindowId(id),
+            by,
+        }
+    }
+
     #[test]
     fn an_open_gate_passes_everything_unchanged() {
         let mut gate = Gate::default();
@@ -136,6 +145,8 @@ mod tests {
             Input::WindowFocused(WindowId(1)),
             minimized(1),
             moved(1),
+            settled(1, SettledBy::Time),
+            settled(1, SettledBy::User),
             Input::PointerReleased,
             Input::Sweep(vec![window(1)]),
         ] {
@@ -152,6 +163,17 @@ mod tests {
         assert!(gate.admit(moved(1)).is_empty());
         assert!(gate.admit(Input::PointerReleased).is_empty());
         assert!(gate.admit(Input::WindowGone(WindowId(2))).is_empty());
+        let sweep = Input::Sweep(vec![window(1)]);
+        assert_eq!(gate.admit(sweep.clone()), vec![sweep]);
+    }
+
+    #[test]
+    fn a_window_that_settles_before_the_first_sweep_is_not_reported() {
+        let mut gate = Gate::default();
+        gate.hold();
+        for by in [SettledBy::Time, SettledBy::User] {
+            assert!(gate.admit(settled(1, by)).is_empty());
+        }
         let sweep = Input::Sweep(vec![window(1)]);
         assert_eq!(gate.admit(sweep.clone()), vec![sweep]);
     }

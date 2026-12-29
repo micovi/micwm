@@ -179,27 +179,34 @@ look at `micwm server status` (`ax errors`, `hotkeys`) and the log.
     `micwm ls`. `kill -CONT <pid>`, then `micwm sync`: the window is placed again.
 12. **Dock show and hide.** Toggle Dock hiding (`alt-cmd-d`). The layout takes the new
     usable area; if not, `micwm sync` does it.
+13. **A second Chrome profile.** With one Chrome window tiled, open a window of another
+    profile from the Profiles menu, once with that profile already loaded and once
+    after closing all its windows. Each time the two windows end up side by side
+    without any action, and the log shows `window:<id> settled, by: Time` about a
+    second after `window appeared`. Then open another window and drag it by its title
+    bar within that second: it stays where you drop it, and the log shows
+    `settled, by: User`.
 
 With two displays, also:
 
-13. **Two displays.** After the start each display shows a workspace of its own
+14. **Two displays.** After the start each display shows a workspace of its own
     (`micwm ls` ends with the monitors). Put one window on each display. On the first
     display press `alt-3`, then `alt-1`: the window there is parked and comes back,
     and the window on the other display never moves. While workspace 3 is shown, look
     at both displays: no sliver of the parked window on the other display.
-14. **Drag to the other display.** Drag a tiled window so that its center is on the
+15. **Drag to the other display.** Drag a tiled window so that its center is on the
     other display. Nothing is tiled while you drag. On release it is tiled there, the
     display it left closes the gap, and `micwm ls` lists it on the workspace shown
     there.
-15. **Monitor commands.** `micwm focus-monitor next`, `micwm move-to-monitor next`,
+16. **Monitor commands.** `micwm focus-monitor next`, `micwm move-to-monitor next`,
     and `micwm move-workspace-to-monitor next` each do what [Monitors](workspaces.md#monitors)
     says. With no display on that side (`micwm focus-monitor up` with displays side
     by side) nothing happens and the exit code is 0.
-16. **Unplug and replug.** Unplug the second display: its windows are parked, and
+17. **Unplug and replug.** Unplug the second display: its windows are parked, and
     `micwm ls` lists its workspaces on the remaining display with `VISIBLE` `no`.
     Show one of them with `micwm workspace <name>`. Replug: the workspaces and their
     windows are back on the second display where they were.
-17. **Crash with two displays.** With a hidden workspace that has windows on each
+18. **Crash with two displays.** With a hidden workspace that has windows on each
     display, run `kill -9 <pid>`, start again, then `micwm server stop`: every window
     is on screen on the display it was on.
 

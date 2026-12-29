@@ -7,12 +7,14 @@ mod minimums;
 mod monitors;
 mod queries;
 mod races;
+mod settling;
 mod snapshot;
 mod workspaces;
 
 use super::*;
 use crate::command::Command;
 use crate::config::Settings;
+use crate::event::SettledBy;
 use crate::layout::LayoutKind;
 use crate::monitor::{MonitorId, MonitorInfo};
 use crate::testing::info;
@@ -92,6 +94,17 @@ fn world_with(count: u32) -> World {
 
 fn appear(id: u32, kind: WindowKind) -> Input {
     Input::WindowAppeared(info(id, &format!("com.example.app{id}"), kind))
+}
+
+/// Ends the settling of new windows without a request, as a drag by the user does.
+fn settle_windows(world: &mut World, ids: &[u32]) {
+    for n in ids {
+        assert_eq!(world.apply(settled(*n, SettledBy::User)).unwrap(), vec![]);
+    }
+}
+
+fn settled(window: u32, by: SettledBy) -> Input {
+    Input::WindowSettled { id: id(window), by }
 }
 
 fn command(text: &str) -> Input {

@@ -1,6 +1,6 @@
 //! Inputs from the platform: windows appearing, leaving, and changing.
 
-use super::{Echo, FocusRequest, Out, Placed, Request, Window, World};
+use super::{Echo, FocusRequest, Out, Placed, Request, Settling, Window, World};
 use crate::config::{Config, DEFAULT_MODE};
 use crate::event::{EventKind, LockState};
 use crate::geometry::{Rect, Size};
@@ -20,6 +20,8 @@ impl World {
     /// system reported it as focused before describing it, that report was dropped as
     /// one about an unknown window and its repeats will be too: the focus goes to the
     /// window now.
+    ///
+    /// Its app may still place it: the window is new until it is settled.
     pub(super) fn new_window(&mut self, info: WindowInfo, out: &mut Out) {
         let id = info.id;
         let arranged = |world: &Self| {
@@ -31,6 +33,7 @@ impl World {
         if before || !arranged(self) {
             return;
         }
+        self.start_settling(id);
         if self.parked_in_layout(id) {
             if !parked && self.native_focus.is_some() {
                 self.native_focus = Some(id);
@@ -102,6 +105,7 @@ impl World {
             earlier: Vec::new(),
             parks: Vec::new(),
             moved: false,
+            settling: Settling::Settled,
         };
         self.windows.insert(id, window);
         out.touch();
@@ -349,13 +353,17 @@ impl World {
         }
     }
 
-    /// A frame report. A tiled window on screen that is larger than requested has
-    /// that size as its minimum. Where the window is now is remembered; whether it
-    /// changes workspace is decided when the pointer is released.
+    /// A frame report. The frame of a new window that its app put elsewhere is requested
+    /// again, and such a report teaches nothing. Any other tiled window on screen that is
+    /// larger than requested has that size as its minimum. Where the window is now is
+    /// remembered; whether it changes workspace is decided when the pointer is released.
     pub(super) fn frame_observed(&mut self, id: WindowId, frame: Rect, out: &mut Out) {
         let moved = self.is_moved_to(id, frame);
-        self.learn_minimum(id, frame, out);
+        if !self.repeat_request(id, frame) {
+            self.learn_minimum(id, frame, out);
+        }
         self.record_frame(id, frame, out);
+        self.note_answer(id, frame);
         if let Some(window) = self.windows.get_mut(&id) {
             window.moved = moved;
         }
@@ -556,6 +564,7 @@ impl World {
                 window.requested = Some(frame);
                 window.moved = false;
             }
+            self.note_answer(id, frame);
         }
         match self.lock {
             LockState::Locked => return,

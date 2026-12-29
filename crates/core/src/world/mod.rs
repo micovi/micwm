@@ -7,11 +7,13 @@ mod monitors;
 mod park;
 mod query;
 mod restore;
+mod settle;
 mod workspace;
 
 use std::collections::BTreeMap;
 
 pub use self::query::{WindowView, WorkspaceView};
+use self::settle::Settling;
 use self::workspace::Workspace;
 use crate::config::{Config, DEFAULT_MODE};
 use crate::error::Error;
@@ -92,7 +94,8 @@ struct Window {
     kind: WindowKind,
     native: NativeState,
     /// The frame last requested for the window, or the observed one before any request.
-    /// `None` after the window was out of the layout: its real frame is unknown.
+    /// `None` after the window was out of the layout, when its real frame is unknown,
+    /// and while an input is applied that has the frame requested again.
     requested: Option<Rect>,
     /// Where the window sits on screen while it floats.
     floating: Placed,
@@ -104,8 +107,9 @@ struct Window {
     /// to shrink to. Zero on an axis without a known minimum.
     minimum: Size,
     /// The latest minimum learned. A larger one takes effect at once; a smaller one
-    /// only at the next input that is not a frame report, so that frame reports alone
-    /// can never lead back and forth between two layouts.
+    /// only at the next input that is no frame report, `WindowSettled` or
+    /// `PointerReleased`, so that frame reports alone can never lead back and forth
+    /// between two layouts.
     learned: Size,
     /// The frames written before the last one, oldest first, at most
     /// [`EARLIER_REQUESTS`]. A report of one of them is a late answer to an old
@@ -121,6 +125,8 @@ struct Window {
     /// for put it: the user is moving it. Ends with the next frame request for the
     /// window and with every change of the monitors.
     moved: bool,
+    /// Whether its app may still be placing the window by itself.
+    settling: Settling,
 }
 
 /// How many earlier frame requests a window remembers.
@@ -232,10 +238,13 @@ impl World {
     /// world as it was. Inputs about unknown windows are dropped without error.
     pub fn apply(&mut self, input: Input) -> Result<Vec<Effect>, Error> {
         let mut out = Out::default();
-        // Minimums that went down take effect with anything but a frame report and the
-        // end of a drag, which says no more than the frame reports before it.
+        // Minimums that went down take effect with anything but a frame report, the
+        // word that a window is settled, and the end of a drag: those two say no more
+        // than the frame reports before them.
         let settle = match &input {
-            Input::FrameObserved { .. } | Input::PointerReleased => false,
+            Input::FrameObserved { .. } | Input::WindowSettled { .. } | Input::PointerReleased => {
+                false
+            }
             Input::WindowAppeared(_)
             | Input::WindowGone(_)
             | Input::WindowFocused(_)
@@ -252,6 +261,7 @@ impl World {
             Input::WindowFocused(id) => self.window_focused(id, &mut out),
             Input::NativeStateChanged { id, state } => self.native_changed(id, state, &mut out),
             Input::FrameObserved { id, frame } => self.frame_observed(id, frame, &mut out),
+            Input::WindowSettled { id, by } => self.window_settled(id, by),
             Input::PointerReleased => self.pointer_released(&mut out),
             Input::MonitorsChanged(list) => self.monitors_changed(list, &mut out),
             Input::Sweep(infos) => self.sweep(infos, &mut out),

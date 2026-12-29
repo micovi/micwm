@@ -106,6 +106,10 @@ fn a_window_follows_to_another_monitor_when_the_pointer_is_released() {
     let mut rig = rig_with_monitors(vec![left(), right()]);
     rig.input(Input::WindowAppeared(on(&left(), 1)));
     let dropped = on(&right(), 1).frame;
+    rig.input(Input::WindowSettled {
+        id: WindowId(1),
+        by: SettledBy::User,
+    });
     rig.input(Input::FrameObserved {
         id: WindowId(1),
         frame: dropped,

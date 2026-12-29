@@ -30,6 +30,7 @@ use micwm_core::{Modifier, Modifiers};
 
 use crate::apps::{ActivationPolicy, AppInfo};
 use crate::geometry::FloatRect;
+use crate::settling::LeftButton;
 
 /// Proof of being on the main thread, or `None`.
 #[must_use]
@@ -386,6 +387,17 @@ fn watched(event: &NSEvent) -> Option<Watched> {
 /// The modifiers held right now, from the state of the keyboard.
 pub fn modifiers_held() -> Modifiers {
     modifiers(NSEvent::modifierFlags_class())
+}
+
+/// Whether the left mouse button is held right now, whichever app has the pointer. Can
+/// be asked on any thread.
+pub fn left_button() -> LeftButton {
+    // Bit 0 is the left button.
+    if NSEvent::pressedMouseButtons() & 1 == 0 {
+        LeftButton::Up
+    } else {
+        LeftButton::Down
+    }
 }
 
 /// The four modifiers micwm knows. Caps lock, fn and the keypad flag are left out.

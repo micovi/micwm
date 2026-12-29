@@ -40,7 +40,8 @@
 //! | `WindowGone(WindowId)` | The window is gone for certain (never send this for a timeout). Dropped while locked. Focus goes to the window of the workspace that had it before, else a neighbor in layout order. |
 //! | `WindowFocused(WindowId)` | The system focused a window. Its workspace becomes the focused one: a hidden workspace is shown on its monitor, and that monitor gets the focus. A window on another workspace than the focused one is not followed when the report repeats the previous one, is the first after a `Focus` effect for another window, or is the first after the focused workspace lost its last window (see [Focus](#focus)). |
 //! | `NativeStateChanged { id, state }` | Fullscreen and minimized windows leave the layout and are inserted again, next to the focused window, when they return to `Normal`. A minimized window hands the focus on like a closed one. |
-//! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window on screen that is larger than requested gets that size as its minimum and the layout makes room (see [Minimum sizes](#minimum-sizes)); one that is smaller is not asked again; a floating window on screen keeps the observed frame as its place while that frame is on the monitor of its workspace. No frame report moves a window to another workspace. |
+//! | `FrameObserved { id, frame }` | The real frame. It is recorded. A tiled window on screen that is larger than requested gets that size as its minimum and the layout makes room (see [Minimum sizes](#minimum-sizes)); one that is smaller is not asked again. The frame of a new tiled window that its app put elsewhere is requested again instead (see [New windows](#new-windows)). A floating window on screen keeps the observed frame as its place while that frame is on the monitor of its workspace. No frame report moves a window to another workspace. |
+//! | `WindowSettled { id, by }` | A window that appeared a moment ago is settled, because of the time or because the user moved or resized it. From now on its frame is not requested again because of a frame report. With `SettledBy::Time` a tiled window on screen that is elsewhere now gets one last request. Dropped for a window that is settled already. See [New windows](#new-windows). |
 //! | `PointerReleased` | The left mouse button was released: a drag, if there was one, is over. Each tiled or floating window of a shown workspace whose last frame report shows it where the user put it, with its center on another monitor, joins the workspace shown there; it takes the focus along when it had it, and else leaves focus and zoom there alone. A report from a place the window was parked at, or with the position of the frame last requested or of one of the four requests before it, does not show the user's doing, and neither does any report from before the last frame request for the window or the last `MonitorsChanged`. |
 //! | `MonitorsChanged(Vec<MonitorInfo>)` | The connected monitors, all of them: sent at start and whenever displays, the Dock, or the menu bar change. A monitor that stays keeps the workspace it shows; a new one shows the workspace it showed when it was last connected, else another workspace at home there, else a new empty one named with the lowest unused number. Workspaces of a monitor that is gone are hidden on the primary monitor until it returns. Layouts fill the usable area of their monitor again and parked windows move to the new parking places. The focus stays with the focused workspace on whichever monitor shows it now, and goes to the primary monitor when that workspace is hidden now; a change of the focused workspace or window comes with `WorkspaceChanged`, `WindowFocused`, and a `Focus` effect, as after `workspace <name>`. A monitor listed twice counts as listed first. An empty list is dropped. |
 //! | `Sweep(Vec<WindowInfo>)` | Full reconcile: unknown windows appear, missing ones are removed (not while locked), and every frame that is off is written again. Each window gets at most one `SetFrame`, its final one, however many windows the sweep adds. Frames in a sweep teach no minimum sizes. Send `WindowFocused` for the frontmost window afterwards. |
@@ -58,8 +59,10 @@
 //! [`Effect::Focus`], at most one [`Effect::Close`], at most one [`Effect::Exec`], at
 //! most one [`Effect::ToggleShortcuts`], at most one [`Effect::OpenSettings`], then
 //! [`Effect::Publish`] events.
-//! A `SetFrame` is emitted only when the frame differs from the last one requested for
-//! that window.
+//! A `SetFrame` is emitted when the frame differs from the last one requested for that
+//! window. The same frame is requested again only by `retile`, by a `Sweep` that finds
+//! the window elsewhere, for a window that returns to the layout, and for a new window
+//! that its app put elsewhere.
 //!
 //! The model follows focus optimistically: a new window takes the focus of its
 //! workspace without a `Focus` effect, because macOS focuses new windows itself, and
@@ -102,9 +105,32 @@
 //! A report whose length an earlier request of the window asked for is a late answer
 //! and teaches nothing. A minimum that grows lays out again at once, which writes only
 //! frames that changed; one that shrinks takes effect with the next input that is
-//! neither a `FrameObserved` nor a `PointerReleased`, so frame reports alone never go
-//! back and forth. Minimums go
-//! with the window when it leaves the model.
+//! none of `FrameObserved`, `WindowSettled` and `PointerReleased`, so frame reports alone
+//! never go back and forth. Minimums go with the window when it leaves the model.
+//!
+//! # New windows
+//!
+//! Some apps place a window themselves just after opening it, for example where it was
+//! when it was last closed. A window that joins the layout with a `WindowAppeared` is
+//! therefore *new* until its `WindowSettled`. A window first known from a `Sweep` or a
+//! snapshot is settled from the start.
+//!
+//! While a tiled window of a shown workspace is new, zoomed or not, its frame is
+//! requested again when a report shows that its app put it elsewhere:
+//!
+//! - at another position than requested, or
+//! - at any other frame, once the window has reported exactly the requested one.
+//!
+//! Such a report teaches no minimum size. A window that answers at the requested
+//! position with another size has refused that size: it is treated like any other.
+//! Reports from a parking place do not count, and neither do reports with the position
+//! of an earlier request while the window has not taken the last one: they may be late.
+//!
+//! Frame reports lead to at most three repeated requests per window. After that its
+//! reports are treated like those of any other window. `WindowSettled` with
+//! `SettledBy::Time` leads to at most one more, by the same two conditions for the frame
+//! the window has then. With `SettledBy::User` nothing is requested, so a window the
+//! user drags stays where it was dropped until `retile` or the next layout change.
 //!
 //! # Snapshots
 //!
@@ -277,7 +303,7 @@ pub use crate::config::{
     BorderColor, BorderStyle, Config, DEFAULT_MODE, Rule, Settings, UpdateCheck,
 };
 pub use crate::error::{Error, ParseError};
-pub use crate::event::{Effect, Event, EventKind, Input, LockState};
+pub use crate::event::{Effect, Event, EventKind, Input, LockState, SettledBy};
 pub use crate::geometry::{Direction, Orientation, Ratio, RatioOutOfRange, Rect, Size};
 pub use crate::ids::{Pid, Revision, WindowId, WorkspaceId};
 pub use crate::key::{Key, KeyChord, Modifier, Modifiers};

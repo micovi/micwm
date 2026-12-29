@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::workspace::Workspace;
-use super::{Echo, Out, Placed, Window, World};
+use super::{Echo, Out, Placed, Settling, Window, World};
 use crate::event::Effect;
 use crate::geometry::Rect;
 use crate::ids::{WindowId, WorkspaceId};
@@ -276,6 +276,7 @@ impl World {
             earlier: Vec::new(),
             parks: Vec::new(),
             moved: false,
+            settling: Settling::Settled,
         }
     }
 
